@@ -28,16 +28,18 @@ namespace {
 
 int WorldCatalog::object_index(ObjVnum number) const
 {
+    const int requested = number.value();
     const int upper = static_cast<int>(data.objects.size()) - 1;
-    return resolve(number.value(), upper, [this](int index) -> int {
+    return resolve(requested, upper, [this](int index) -> int {
         return data.objects[index].number.value();
     });
 }
 
 int WorldCatalog::mobile_index(MobVnum number) const
 {
+    const int requested = number.value();
     const int upper = static_cast<int>(data.mobiles.size()) - 1;
-    return resolve(number.value(), upper, [this](int index) -> int {
+    return resolve(requested, upper, [this](int index) -> int {
         return data.mobiles[index].number.value();
     });
 }
@@ -45,11 +47,12 @@ int WorldCatalog::mobile_index(MobVnum number) const
 RoomRnum WorldCatalog::resolve_load_room(RoomVnum number) const
 {
     // The dummy room the server keeps after the last real one takes part in the search.
+    const int requested = number.value();
     const int upper = static_cast<int>(data.rooms.size());
-    const int result = resolve(number.value(), upper, [this](int index) -> int {
-        constexpr int extension_head = 100000; // EXTENSION_ROOM_HEAD, the dummy room's number.
+    const int result = resolve(requested, upper, [this](int index) -> int {
+        constexpr int EXTENSION_HEAD = 100000; // EXTENSION_ROOM_HEAD, the dummy room's number.
         if (static_cast<std::size_t>(index) == data.rooms.size()) {
-            return extension_head;
+            return EXTENSION_HEAD;
         }
         return data.rooms[index].definition.number.value();
     });

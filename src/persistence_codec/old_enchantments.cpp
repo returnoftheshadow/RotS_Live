@@ -31,9 +31,9 @@ namespace {
     std::int32_t caster_alignment(
         bit_flags::BitFlags object_flags, bit_flags::BitFlags prototype_flags)
     {
-        constexpr bit_flags::BitFlags both_flags = ITEM_ANTI_GOOD | ITEM_ANTI_EVIL;
-        bit_flags::BitFlags caster_flags = object_flags & both_flags;
-        if (caster_flags == both_flags) {
+        constexpr bit_flags::BitFlags BOTH_FLAGS = ITEM_ANTI_GOOD | ITEM_ANTI_EVIL;
+        bit_flags::BitFlags caster_flags = object_flags & BOTH_FLAGS;
+        if (caster_flags == BOTH_FLAGS) {
             caster_flags &= ~prototype_flags;
         }
 
@@ -44,6 +44,7 @@ namespace {
         if (caster_flags == ITEM_ANTI_GOOD) {
             return ENCHANT_ALIGN_EVIL;
         }
+
         return ENCHANT_ALIGN_NEUTRAL;
     }
 

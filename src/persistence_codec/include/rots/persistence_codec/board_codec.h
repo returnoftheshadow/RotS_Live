@@ -22,13 +22,13 @@ struct BoardDefinition {
     std::size_t capacity; // Maximum saved posts.
 };
 
-// Both private projections preserve raw markup and may contain untrusted text.
+// Exported legacy HTML documents; both preserve raw markup and may contain untrusted text.
 struct BoardExports {
     std::string index; // Links to individual message anchors.
     std::string html; // Posts in display order.
 };
 
-// Canonical sizes of the private projections before publication.
+// Byte counts of the legacy HTML documents produced by render_board.
 struct BoardExportSizes {
     std::size_t index = 0; // Index bytes.
     std::size_t html = 0; // Complete post document bytes.
@@ -40,13 +40,12 @@ struct BoardExportSizes {
 // Borrow the catalog entry for the world object number, or null for an unknown board.
 [[nodiscard]] const BoardDefinition* find_board(std::int32_t vnum) noexcept;
 
-// Decode one complete legacy file in display order, ignoring process-local slots and pointers.
-// A zero body length becomes empty text. On success the collector identifies each such
-// draft separately from completed empty posts, which have a one-byte terminator.
-// Truncation or trailing bytes are MALFORMED. Invalid posts or counters are INVALID_RECORD.
-// The optional fresh collector is borrowed for this call. Supply the catalog capacity.
+// Decodes one complete legacy board file in display order within its catalog capacity; posts saved
+// with an unfinished body decode as empty text. Returns MALFORMED on truncation or trailing bytes
+// and INVALID_RECORD on invalid posts or counters. Records diagnostics, positions, and drafts in
+// out_issues when supplied (see DecodeIssues).
 [[nodiscard]] Result<BoardRecord> decode_legacy_board(std::string_view bytes,
-    std::size_t capacity, DecodeIssues* issues = nullptr);
+    std::size_t capacity, DecodeIssues* out_issues = nullptr);
 
 // Decode a complete v1 board within its catalog capacity, preserving order and counter.
 [[nodiscard]] Result<BoardRecord> decode_board(std::string_view bytes, std::size_t capacity);

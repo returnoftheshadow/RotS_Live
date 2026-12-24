@@ -44,9 +44,8 @@ struct PkillRecord {
     domain_ids::PersistentId victim { 0u }; // Defeated character.
     std::int64_t occurred_at = 0; // Unix seconds.
 
-    // Both effective levels at the time of the kill, which decide when the record expires.
-    std::int32_t killer_level = 0;
-    std::int32_t victim_level = 0;
+    std::int32_t killer_level = 0; // Killer's effective level at the kill; used for expiration.
+    std::int32_t victim_level = 0; // Victim's effective level at the kill; used for expiration.
 
     std::int32_t killer_points = 0; // Warpoints awarded to the killer.
     std::int32_t victim_points = 0; // Warpoint change for the victim, negative for a loss.

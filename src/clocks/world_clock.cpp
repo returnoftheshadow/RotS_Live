@@ -1,8 +1,5 @@
-/* world_clock.cpp */
-
 #include "rots/clocks/world_clock.h"
 
-//============================================================================
 WorldClock::time_point WorldClock::now()
 {
     // The monotonic clock keeps world time from jumping when the system time is changed.

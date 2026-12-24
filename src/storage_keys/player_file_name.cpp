@@ -28,7 +28,9 @@ namespace {
 std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file_name)
 {
     LegacyPlayerFileName result;
-    result.name = file_name.substr(0, file_name.find('.'));
+    const std::size_t first_dot = file_name.find('.');
+    const std::string_view name_part = file_name.substr(0, first_dot);
+    result.name = std::string(name_part);
     if (result.name.empty()) {
         return std::nullopt;
     }
@@ -49,8 +51,8 @@ std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file
 
         const std::string_view field = rest.substr(0, dot);
         has_gap = has_gap || field.empty();
-        has_other_text
-            = has_other_text || !std::all_of(field.begin(), field.end(), ascii::is_digit);
+        const bool all_digits = std::all_of(field.begin(), field.end(), ascii::is_digit);
+        has_other_text = has_other_text || !all_digits;
         if (index == ID_FIELD) {
             read_id(field, result);
         }
@@ -66,6 +68,7 @@ std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file
     } else if (has_gap) {
         result.fields = PlayerFileFields::NUMBERS_WITH_GAPS;
     }
+
     return result;
 }
 
@@ -76,8 +79,11 @@ bool is_saved_version(std::string_view file_name, std::string_view name)
         return false;
     }
 
-    return parsed->fields == PlayerFileFields::NUMBERS
-        || (parsed->fields == PlayerFileFields::NUMBERS_WITH_GAPS && file_name.back() != '.');
+    if (parsed->fields == PlayerFileFields::NUMBERS) {
+        return true;
+    }
+
+    return parsed->fields == PlayerFileFields::NUMBERS_WITH_GAPS && file_name.back() != '.';
 }
 
 } // namespace rots::storage_keys

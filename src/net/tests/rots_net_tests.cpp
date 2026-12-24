@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -87,10 +88,13 @@ TEST(RotsNet, ListenerWouldBlockUntilAClientConnectsAndTransfersOwnership)
     socklen_t length = sizeof(endpoint);
     ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
     EXPECT_EQ(loopback_address(), endpoint.sin_addr.s_addr);
-    ScopedSocket client(socket_test_support::connect_loopback_client(ntohs(endpoint.sin_port)));
+    const std::uint16_t port = ntohs(endpoint.sin_port);
+    const SocketType client_handle = socket_test_support::connect_loopback_client(port);
+    ScopedSocket client(client_handle);
     ASSERT_TRUE(client.is_valid());
     ASSERT_TRUE(socket_test_support::wait_for_readable(listener.get(), DELIVERY_WAIT));
-    ScopedSocket accepted(rots_net::accept(listener.get()));
+    const SocketType accepted_handle = rots_net::accept(listener.get());
+    ScopedSocket accepted(accepted_handle);
     ASSERT_TRUE(accepted.is_valid());
     ASSERT_EQ(4, rots_net::write_socket(client.get(), "test", 4));
     EXPECT_EQ("test", read_bytes(accepted.get(), 4));
@@ -111,7 +115,8 @@ TEST(RotsNet, ListenerReportsOccupiedPortWithoutClosingTheOriginalSocket)
     EXPECT_TRUE(duplicate.bind_failed);
     EXPECT_STREQ("bind", duplicate.operation);
     EXPECT_NE(0, duplicate.error);
-    socket_test_support::ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    const SocketType client_handle = socket_test_support::connect_loopback_client(port);
+    socket_test_support::ScopedSocket client(client_handle);
     EXPECT_TRUE(client.is_valid());
 }
 
@@ -316,8 +321,8 @@ bool is_tcp_info_cut_to_an_int(SocketType socket_handle)
 {
     tcp_info info = { };
     socklen_t info_length = sizeof(info);
-    return getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length) == 0
-        && info_length == 4;
+    const int option_result = getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length);
+    return option_result == 0 && info_length == 4;
 }
 
 // Returns true in a GitHub Actions job, where these tests must run. A container started by a job
@@ -400,7 +405,10 @@ TEST(RotsNetQuality, WhatIsNotAnOpenConnectionReadsFalseAndZero)
     const SocketType closed = connection.accepted();
     connection.close_accepted();
 
-    for (const SocketType handle : { rots_net::INVALID_SOCKET_HANDLE, closed, listener }) {
+    const std::array<SocketType, 3> invalid_handles = {
+        rots_net::INVALID_SOCKET_HANDLE, closed, listener
+    };
+    for (const SocketType handle : invalid_handles) {
         rots_net::ConnectionQuality quality = { 7, 7, true };
         EXPECT_FALSE(rots_net::read_connection_quality(handle, &quality)) << handle;
         EXPECT_EQ(quality.round_trip_us, 0u);

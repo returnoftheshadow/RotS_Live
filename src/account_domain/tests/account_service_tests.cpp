@@ -70,6 +70,7 @@ public:
         }
 
         std::vector<AccountRecord> accounts;
+        accounts.reserve(records.size());
         for (const std::pair<const std::string, AccountRecord>& entry : records) {
             accounts.push_back(entry.second);
         }
@@ -90,7 +91,7 @@ public:
     void put(const AccountRecord& account) { records[account.normalized_email] = account; }
 
     // The stored account at email, or an empty record.
-    AccountRecord at(const std::string& email = EMAIL) const
+    AccountRecord at(std::string_view email = EMAIL) const
     {
         const auto found = records.find(email);
         if (found == records.end()) {
@@ -180,7 +181,10 @@ public:
     bool send(std::string_view recipient, std::string_view subject, std::string_view body) override
     {
         std::string mail(recipient);
-        mail.append("|").append(subject).append("|").append(body);
+        mail.push_back('|');
+        mail.append(subject);
+        mail.push_back('|');
+        mail.append(body);
         mails.push_back(std::move(mail));
         return !broken;
     }
@@ -192,6 +196,7 @@ public:
 // Why an operation failed, or nothing when it succeeded.
 using Refusal = std::optional<AccountError>;
 
+// Returns the failure reason from result, or std::nullopt on success.
 template <class Value>
 Refusal error_of(const AccountResult<Value>& result)
 {
@@ -214,46 +219,80 @@ struct Change {
 // Runs a service over in-memory stores and host ports.
 class AccountServiceTest : public testing::Test {
 protected:
+    // Returns the serialized record text of the stored account at email.
+    std::string stored_text(std::string_view email = EMAIL) const
+    {
+        const AccountRecord stored = store.at(email);
+        return record_text(stored);
+    }
+
+    // Returns every mutating operation that succeeds on make_full_record.
     std::vector<Change> changes()
     {
         return {
             { "record_login_failure",
                 [this]() -> Refusal {
-                    return error_of(service.record_login_failure(EMAIL, "host", NOW));
+                    const AccountStatus result = service.record_login_failure(EMAIL, "host", NOW);
+                    return error_of(result);
                 } },
             { "clear_login_failures",
-                [this]() -> Refusal { return error_of(service.clear_login_failures(EMAIL)); } },
+                [this]() -> Refusal {
+                    const AccountStatus result = service.clear_login_failures(EMAIL);
+                    return error_of(result);
+                } },
             { "start_verification",
-                [this]() -> Refusal { return error_of(service.start_verification(EMAIL, NOW)); } },
+                [this]() -> Refusal {
+                    const AccountResult<AccountRecord> result
+                        = service.start_verification(EMAIL, NOW);
+                    return error_of(result);
+                } },
             { "confirm_verification",
                 [this]() -> Refusal {
-                    return error_of(
-                        service.confirm_verification(EMAIL, "111111", "email-code", NOW));
+                    const AccountResult<AccountRecord> result
+                        = service.confirm_verification(EMAIL, "111111", "email-code", NOW);
+                    return error_of(result);
                 } },
             { "start_password_reset",
                 [this]() -> Refusal {
-                    return error_of(service.start_password_reset(EMAIL, NOW));
+                    const AccountResult<std::int64_t> result
+                        = service.start_password_reset(EMAIL, NOW);
+                    return error_of(result);
                 } },
             { "complete_password_reset",
                 [this]() -> Refusal {
-                    return error_of(
-                        service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW));
+                    const AccountResult<AccountRecord> result
+                        = service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW);
+                    return error_of(result);
                 } },
             { "verify_email",
                 [this]() -> Refusal {
-                    return error_of(service.verify_email(EMAIL, "Keeper", NOW));
+                    const AccountResult<AccountRecord> result
+                        = service.verify_email(EMAIL, "Keeper", NOW);
+                    return error_of(result);
                 } },
             { "unverify_email",
-                [this]() -> Refusal { return error_of(service.unverify_email(EMAIL, NOW)); } },
+                [this]() -> Refusal {
+                    const AccountResult<AccountRecord> result
+                        = service.unverify_email(EMAIL, NOW);
+                    return error_of(result);
+                } },
             { "block_account",
                 [this]() -> Refusal {
-                    return error_of(service.block_account(EMAIL, "Warden", "spam", NOW));
+                    const AccountResult<AccountRecord> result
+                        = service.block_account(EMAIL, "Warden", "spam", NOW);
+                    return error_of(result);
                 } },
             { "unblock_account",
-                [this]() -> Refusal { return error_of(service.unblock_account(EMAIL, NOW)); } },
+                [this]() -> Refusal {
+                    const AccountResult<AccountRecord> result
+                        = service.unblock_account(EMAIL, NOW);
+                    return error_of(result);
+                } },
             { "reset_password",
                 [this]() -> Refusal {
-                    return error_of(service.reset_password(EMAIL, NEW_PASSWORD, "Keeper", NOW));
+                    const AccountResult<AccountRecord> result
+                        = service.reset_password(EMAIL, NEW_PASSWORD, "Keeper", NOW);
+                    return error_of(result);
                 } },
         };
     }
@@ -266,15 +305,16 @@ protected:
         for (const Change& change : operations) {
             SCOPED_TRACE(change.name);
             const AccountRecord before = make_full_record();
+            const std::string before_text = record_text(before);
             store.put(before);
             store.failing_step = step;
             store.failure = reason;
             mail.mails.clear();
             EXPECT_EQ(change.run(), expected);
             if (outcome == Outcome::STORED) {
-                EXPECT_NE(record_text(store.at()), record_text(before));
+                EXPECT_NE(stored_text(), before_text);
             } else {
-                EXPECT_EQ(record_text(store.at()), record_text(before));
+                EXPECT_EQ(stored_text(), before_text);
                 EXPECT_TRUE(mail.mails.empty()) << "a code that was not stored was mailed";
             }
         }
@@ -298,8 +338,9 @@ TEST_F(AccountServiceTest, RegisteringStoresAnUnverifiedAccountNamedAfterTheAddr
     expected.password_salt = "new salt";
     expected.created_at = NOW;
     expected.updated_at = NOW;
-    EXPECT_EQ(record_text(*created.value()), record_text(expected));
-    EXPECT_EQ(record_text(store.at("play.er@example.com")), record_text(expected));
+    const std::string expected_text = record_text(expected);
+    EXPECT_EQ(record_text(*created.value()), expected_text);
+    EXPECT_EQ(stored_text("play.er@example.com"), expected_text);
     EXPECT_TRUE(mail.mails.empty());
 }
 
@@ -322,8 +363,9 @@ TEST_F(AccountServiceTest, RegisteringGivesUpWhenEveryNameIsTaken)
         account.normalized_email = "holder" + std::to_string(sequence) + "@example.com";
         store.put(account);
     }
-    EXPECT_EQ(error_of(service.register_account(EMAIL, NEW_PASSWORD, NOW)),
-        AccountError::NO_NAME_AVAILABLE);
+    const AccountResult<AccountRecord> exhausted
+        = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(exhausted), AccountError::NO_NAME_AVAILABLE);
 
     store.records.erase("holder999@example.com");
     const AccountResult<AccountRecord> created = service.register_account(EMAIL, NEW_PASSWORD, NOW);
@@ -333,24 +375,32 @@ TEST_F(AccountServiceTest, RegisteringGivesUpWhenEveryNameIsTaken)
 
 TEST_F(AccountServiceTest, RegisteringReportsAnExistingAddressBeforeABadPassword)
 {
-    EXPECT_EQ(error_of(service.register_account("player", NEW_PASSWORD, NOW)),
-        AccountError::INVALID_INPUT);
-    EXPECT_EQ(error_of(service.register_account(EMAIL, "short", NOW)), AccountError::INVALID_INPUT);
+    const AccountResult<AccountRecord> bad_email
+        = service.register_account("player", NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(bad_email), AccountError::INVALID_INPUT);
+    const AccountResult<AccountRecord> bad_password
+        = service.register_account(EMAIL, "short", NOW);
+    EXPECT_EQ(error_of(bad_password), AccountError::INVALID_INPUT);
     EXPECT_TRUE(store.records.empty());
 
-    store.put(make_full_record());
-    EXPECT_EQ(error_of(service.register_account("PLAYER@example.com", "short", NOW)),
-        AccountError::ALREADY_EXISTS);
-    EXPECT_EQ(record_text(store.at()), record_text(make_full_record()));
+    const AccountRecord existing = make_full_record();
+    store.put(existing);
+    const AccountResult<AccountRecord> duplicate
+        = service.register_account("PLAYER@example.com", "short", NOW);
+    EXPECT_EQ(error_of(duplicate), AccountError::ALREADY_EXISTS);
+    EXPECT_EQ(stored_text(), record_text(existing));
 }
 
 TEST_F(AccountServiceTest, RegisteringJudgesThePasswordBeforeReadingEveryAccount)
 {
     store.failing_step = Step::LIST;
-    EXPECT_EQ(error_of(service.register_account(EMAIL, "short", NOW)), AccountError::INVALID_INPUT);
+    const AccountResult<AccountRecord> bad_password
+        = service.register_account(EMAIL, "short", NOW);
+    EXPECT_EQ(error_of(bad_password), AccountError::INVALID_INPUT);
     EXPECT_EQ(store.lists, 0);
-    EXPECT_EQ(error_of(service.register_account(EMAIL, NEW_PASSWORD, NOW)),
-        AccountError::STORAGE_FAILED);
+    const AccountResult<AccountRecord> failed_list
+        = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(failed_list), AccountError::STORAGE_FAILED);
     EXPECT_EQ(store.lists, 1);
 }
 
@@ -359,14 +409,15 @@ TEST_F(AccountServiceTest, RegisteringStoresNothingWhenAnyStepFails)
     for (const Step step : { Step::LOAD, Step::LIST, Step::BEGIN, Step::STAGE, Step::COMMIT }) {
         store.failing_step = step;
         store.failure = StoreError::CORRUPT_DATA;
-        EXPECT_EQ(error_of(service.register_account(EMAIL, NEW_PASSWORD, NOW)),
-            AccountError::STORAGE_FAILED)
+        const AccountResult<AccountRecord> failed
+            = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+        EXPECT_EQ(error_of(failed), AccountError::STORAGE_FAILED)
             << "step " << static_cast<int>(step);
     }
     store.failing_step.reset();
     hasher.broken = true;
-    EXPECT_EQ(error_of(service.register_account(EMAIL, NEW_PASSWORD, NOW)),
-        AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<AccountRecord> no_hash = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(no_hash), AccountError::SECRET_UNAVAILABLE);
     EXPECT_TRUE(store.records.empty());
 }
 
@@ -374,17 +425,20 @@ TEST_F(AccountServiceTest, SigningInNeedsTheRightPasswordOnAVerifiedAccount)
 {
     AccountRecord account = make_full_record();
     store.put(account);
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, "wrong")), AccountError::REFUSED)
+    const AccountResult<AccountRecord> wrong_password = service.authenticate(EMAIL, "wrong");
+    EXPECT_EQ(error_of(wrong_password), AccountError::REFUSED)
         << "a wrong password must not reveal that the address is unconfirmed";
-    EXPECT_EQ(
-        error_of(service.authenticate(EMAIL, OLD_PASSWORD)), AccountError::VERIFICATION_PENDING);
+    const AccountResult<AccountRecord> unverified = service.authenticate(EMAIL, OLD_PASSWORD);
+    EXPECT_EQ(error_of(unverified), AccountError::VERIFICATION_PENDING);
 
     account.email_verified = true;
     store.put(account);
-    const AccountResult<AccountRecord> signed_in = service.authenticate(" Player@Example.com", OLD_PASSWORD);
+    const AccountResult<AccountRecord> signed_in
+        = service.authenticate(" Player@Example.com", OLD_PASSWORD);
     ASSERT_TRUE(signed_in);
     EXPECT_EQ(record_text(*signed_in.value()), record_text(account));
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, " OldPass1")), AccountError::REFUSED);
+    const AccountResult<AccountRecord> padded_password = service.authenticate(EMAIL, " OldPass1");
+    EXPECT_EQ(error_of(padded_password), AccountError::REFUSED);
     EXPECT_EQ(store.commits, 0);
 }
 
@@ -394,16 +448,20 @@ TEST_F(AccountServiceTest, ABlockedAccountIsRefusedBeforeItsPasswordIsChecked)
     account.email_verified = true;
     account.blocked = true;
     store.put(account);
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, OLD_PASSWORD)), AccountError::REFUSED);
+    const AccountResult<AccountRecord> blocked = service.authenticate(EMAIL, OLD_PASSWORD);
+    EXPECT_EQ(error_of(blocked), AccountError::REFUSED);
     EXPECT_EQ(hasher.comparisons, 0);
 }
 
 TEST_F(AccountServiceTest, SigningInToAnUnknownAddressLooksLikeAWrongPassword)
 {
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, OLD_PASSWORD)), AccountError::REFUSED);
-    EXPECT_EQ(error_of(service.authenticate("player", OLD_PASSWORD)), AccountError::INVALID_INPUT);
+    const AccountResult<AccountRecord> unknown = service.authenticate(EMAIL, OLD_PASSWORD);
+    EXPECT_EQ(error_of(unknown), AccountError::REFUSED);
+    const AccountResult<AccountRecord> malformed = service.authenticate("player", OLD_PASSWORD);
+    EXPECT_EQ(error_of(malformed), AccountError::INVALID_INPUT);
     store.failing_step = Step::LOAD;
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, OLD_PASSWORD)), AccountError::STORAGE_FAILED);
+    const AccountResult<AccountRecord> load_failed = service.authenticate(EMAIL, OLD_PASSWORD);
+    EXPECT_EQ(error_of(load_failed), AccountError::STORAGE_FAILED);
 }
 
 TEST_F(AccountServiceTest, LoginFailuresAreCountedAndForgotten)
@@ -414,13 +472,13 @@ TEST_F(AccountServiceTest, LoginFailuresAreCountedAndForgotten)
     expected.failed_login_count = 4;
     expected.failed_login_last_at = NOW;
     expected.failed_login_last_host = "badhost";
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    EXPECT_EQ(stored_text(), record_text(expected));
 
     ASSERT_TRUE(service.clear_login_failures(EMAIL));
     expected.failed_login_count = 0;
     expected.failed_login_last_at = 0;
     expected.failed_login_last_host.clear();
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    EXPECT_EQ(stored_text(), record_text(expected));
     EXPECT_EQ(store.commits, 2);
     ASSERT_TRUE(service.clear_login_failures(EMAIL));
     EXPECT_EQ(store.commits, 2) << "there was nothing left to forget";
@@ -437,8 +495,9 @@ TEST_F(AccountServiceTest, StartingVerificationStoresTheCodeAndMailsIt)
 {
     AccountRecord expected = make_full_record();
     store.put(expected);
-    EXPECT_EQ(error_of(service.start_verification(EMAIL, 1059)), AccountError::RESEND_TOO_SOON);
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    const AccountResult<AccountRecord> too_soon = service.start_verification(EMAIL, 1059);
+    EXPECT_EQ(error_of(too_soon), AccountError::RESEND_TOO_SOON);
+    EXPECT_EQ(stored_text(), record_text(expected));
     EXPECT_TRUE(mail.mails.empty());
 
     const AccountResult<AccountRecord> started = service.start_verification(EMAIL, 1060);
@@ -449,8 +508,9 @@ TEST_F(AccountServiceTest, StartingVerificationStoresTheCodeAndMailsIt)
     expected.verification_attempt_count = 0;
     expected.verification_last_attempt_at = 0;
     expected.updated_at = 1060;
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
-    EXPECT_EQ(record_text(*started.value()), record_text(expected));
+    const std::string expected_text = record_text(expected);
+    EXPECT_EQ(stored_text(), expected_text);
+    EXPECT_EQ(record_text(*started.value()), expected_text);
     const AccountEmail text = verification_email(EMAIL, NEW_CODE);
     const std::vector<std::string> mails { EMAIL + "|" + text.subject + "|" + text.body };
     EXPECT_EQ(mail.mails, mails);
@@ -480,13 +540,15 @@ TEST_F(AccountServiceTest, TheResendWaitCountsDownToTheSecondAnotherCodeMayBeSen
     store.put(account);
     expect_wait(30, 0);
 
-    EXPECT_EQ(error_of(service.verification_resend_wait("unknown@example.com", NOW)),
-        AccountError::NOT_FOUND);
-    EXPECT_EQ(
-        error_of(service.verification_resend_wait("player", NOW)), AccountError::INVALID_INPUT);
+    const AccountResult<std::int64_t> unknown_wait
+        = service.verification_resend_wait("unknown@example.com", NOW);
+    EXPECT_EQ(error_of(unknown_wait), AccountError::NOT_FOUND);
+    const AccountResult<std::int64_t> malformed_wait
+        = service.verification_resend_wait("player", NOW);
+    EXPECT_EQ(error_of(malformed_wait), AccountError::INVALID_INPUT);
     store.failing_step = Step::LOAD;
-    EXPECT_EQ(
-        error_of(service.verification_resend_wait(EMAIL, NOW)), AccountError::STORAGE_FAILED);
+    const AccountResult<std::int64_t> failed_wait = service.verification_resend_wait(EMAIL, NOW);
+    EXPECT_EQ(error_of(failed_wait), AccountError::STORAGE_FAILED);
 }
 
 TEST_F(AccountServiceTest, AVerifiedAddressGetsNoVerificationMail)
@@ -496,25 +558,32 @@ TEST_F(AccountServiceTest, AVerifiedAddressGetsNoVerificationMail)
     store.put(account);
     EXPECT_TRUE(service.start_verification(EMAIL, NOW));
     EXPECT_TRUE(service.confirm_verification(EMAIL, "anything", "email-code", NOW));
-    EXPECT_EQ(record_text(store.at()), record_text(account));
+    EXPECT_EQ(stored_text(), record_text(account));
     EXPECT_TRUE(mail.mails.empty());
 }
 
 TEST_F(AccountServiceTest, ACodeIsNeitherStoredNorMailedWhenNoSecretCanBeMade)
 {
-    store.put(make_full_record());
+    const AccountRecord before = make_full_record();
+    store.put(before);
     codes.broken = true;
-    EXPECT_EQ(error_of(service.start_verification(EMAIL, NOW)), AccountError::SECRET_UNAVAILABLE);
-    EXPECT_EQ(error_of(service.start_password_reset(EMAIL, NOW)), AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<AccountRecord> verify_no_code = service.start_verification(EMAIL, NOW);
+    EXPECT_EQ(error_of(verify_no_code), AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<std::int64_t> reset_no_code = service.start_password_reset(EMAIL, NOW);
+    EXPECT_EQ(error_of(reset_no_code), AccountError::SECRET_UNAVAILABLE);
     codes.broken = false;
     hasher.broken = true;
-    EXPECT_EQ(error_of(service.start_verification(EMAIL, NOW)), AccountError::SECRET_UNAVAILABLE);
-    EXPECT_EQ(error_of(service.start_password_reset(EMAIL, NOW)), AccountError::SECRET_UNAVAILABLE);
-    EXPECT_EQ(error_of(service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW)),
-        AccountError::SECRET_UNAVAILABLE);
-    EXPECT_EQ(error_of(service.reset_password(EMAIL, NEW_PASSWORD, "Keeper", NOW)),
-        AccountError::SECRET_UNAVAILABLE);
-    EXPECT_EQ(record_text(store.at()), record_text(make_full_record()));
+    const AccountResult<AccountRecord> verify_no_hash = service.start_verification(EMAIL, NOW);
+    EXPECT_EQ(error_of(verify_no_hash), AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<std::int64_t> reset_no_hash = service.start_password_reset(EMAIL, NOW);
+    EXPECT_EQ(error_of(reset_no_hash), AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<AccountRecord> complete_no_hash
+        = service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(complete_no_hash), AccountError::SECRET_UNAVAILABLE);
+    const AccountResult<AccountRecord> admin_no_hash
+        = service.reset_password(EMAIL, NEW_PASSWORD, "Keeper", NOW);
+    EXPECT_EQ(error_of(admin_no_hash), AccountError::SECRET_UNAVAILABLE);
+    EXPECT_EQ(stored_text(), record_text(before));
     EXPECT_TRUE(mail.mails.empty());
 }
 
@@ -522,9 +591,11 @@ TEST_F(AccountServiceTest, ACodeStaysStoredWhenItsMailIsRefused)
 {
     store.put(make_full_record());
     mail.broken = true;
-    EXPECT_EQ(error_of(service.start_verification(EMAIL, NOW)), AccountError::DELIVERY_FAILED);
+    const AccountResult<AccountRecord> verify_failed = service.start_verification(EMAIL, NOW);
+    EXPECT_EQ(error_of(verify_failed), AccountError::DELIVERY_FAILED);
     EXPECT_EQ(store.at().verification_code_hash, "hash:654321");
-    EXPECT_EQ(error_of(service.start_password_reset(EMAIL, NOW)), AccountError::DELIVERY_FAILED);
+    const AccountResult<std::int64_t> reset_failed = service.start_password_reset(EMAIL, NOW);
+    EXPECT_EQ(error_of(reset_failed), AccountError::DELIVERY_FAILED);
     EXPECT_EQ(store.at().password_reset_code_hash, "hash:654321");
 }
 
@@ -532,11 +603,13 @@ TEST_F(AccountServiceTest, ConfirmingTheMailedCodeVerifiesTheAddress)
 {
     AccountRecord expected = make_full_record();
     store.put(expected);
-    EXPECT_EQ(error_of(service.confirm_verification(EMAIL, "111111", "email-code", 1901)),
-        AccountError::CODE_EXPIRED);
-    EXPECT_EQ(error_of(service.confirm_verification(EMAIL, " ", "email-code", 1900)),
-        AccountError::INVALID_INPUT);
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    const AccountResult<AccountRecord> expired
+        = service.confirm_verification(EMAIL, "111111", "email-code", 1901);
+    EXPECT_EQ(error_of(expired), AccountError::CODE_EXPIRED);
+    const AccountResult<AccountRecord> blank
+        = service.confirm_verification(EMAIL, " ", "email-code", 1900);
+    EXPECT_EQ(error_of(blank), AccountError::INVALID_INPUT);
+    EXPECT_EQ(stored_text(), record_text(expected));
 
     ASSERT_TRUE(service.confirm_verification(EMAIL, " 111111 ", "email-code", 1900));
     expected.email_verified = true;
@@ -548,14 +621,16 @@ TEST_F(AccountServiceTest, ConfirmingTheMailedCodeVerifiesTheAddress)
     expected.verification_attempt_count = 0;
     expected.verification_last_attempt_at = 0;
     expected.updated_at = 1900;
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    EXPECT_EQ(stored_text(), record_text(expected));
 }
 
 TEST_F(AccountServiceTest, WrongVerificationCodesAreStoredUntilTheCodeIsWithdrawn)
 {
     store.put(make_full_record());
     const auto answer = [this](std::string_view code) -> Refusal {
-        return error_of(service.confirm_verification(EMAIL, code, "email-code", NOW));
+        const AccountResult<AccountRecord> result
+            = service.confirm_verification(EMAIL, code, "email-code", NOW);
+        return error_of(result);
     };
     EXPECT_EQ(answer("999999"), AccountError::CODE_INVALID);
     EXPECT_EQ(store.at().verification_attempt_count, 3);
@@ -570,8 +645,9 @@ TEST_F(AccountServiceTest, AWrongVerificationCodeThatCannotBeCountedIsAStorageFa
 {
     store.put(make_full_record());
     store.failing_step = Step::COMMIT;
-    EXPECT_EQ(error_of(service.confirm_verification(EMAIL, "999999", "email-code", NOW)),
-        AccountError::STORAGE_FAILED);
+    const AccountResult<AccountRecord> failed
+        = service.confirm_verification(EMAIL, "999999", "email-code", NOW);
+    EXPECT_EQ(error_of(failed), AccountError::STORAGE_FAILED);
 }
 
 TEST_F(AccountServiceTest, EveryResetRequestGetsTheSameAnswer)
@@ -584,7 +660,7 @@ TEST_F(AccountServiceTest, EveryResetRequestGetsTheSameAnswer)
         ASSERT_TRUE(answered) << address;
         EXPECT_EQ(*answered.value(), 1959) << address;
     }
-    EXPECT_EQ(record_text(store.at()), record_text(account));
+    EXPECT_EQ(stored_text(), record_text(account));
     EXPECT_TRUE(mail.mails.empty());
 
     const AccountResult<std::int64_t> answered = service.start_password_reset(EMAIL, 1060);
@@ -595,7 +671,7 @@ TEST_F(AccountServiceTest, EveryResetRequestGetsTheSameAnswer)
     account.password_reset_code_expires_at = 1960;
     account.password_reset_attempt_count = 0;
     account.updated_at = 1060;
-    EXPECT_EQ(record_text(store.at()), record_text(account));
+    EXPECT_EQ(stored_text(), record_text(account));
     const AccountEmail text = password_reset_email(EMAIL, NEW_CODE);
     const std::vector<std::string> mails { EMAIL + "|" + text.subject + "|" + text.body };
     EXPECT_EQ(mail.mails, mails);
@@ -603,12 +679,13 @@ TEST_F(AccountServiceTest, EveryResetRequestGetsTheSameAnswer)
 
 TEST_F(AccountServiceTest, AResetCodeStaysUsableAfterItIsChecked)
 {
-    store.put(make_full_record());
+    const AccountRecord before = make_full_record();
+    store.put(before);
     EXPECT_TRUE(service.check_reset_code(EMAIL, " 222222\n", 1900));
     EXPECT_TRUE(service.check_reset_code(EMAIL, "222222", 1900));
-    EXPECT_EQ(
-        error_of(service.check_reset_code(EMAIL, "222222", 1901)), AccountError::CODE_EXPIRED);
-    EXPECT_EQ(record_text(store.at()), record_text(make_full_record()));
+    const AccountStatus expired = service.check_reset_code(EMAIL, "222222", 1901);
+    EXPECT_EQ(error_of(expired), AccountError::CODE_EXPIRED);
+    EXPECT_EQ(stored_text(), record_text(before));
 }
 
 TEST_F(AccountServiceTest, AResetCodeForAnAccountThatHasNoneIsSimplyWrong)
@@ -618,9 +695,8 @@ TEST_F(AccountServiceTest, AResetCodeForAnAccountThatHasNoneIsSimplyWrong)
     store.put(without_code);
     const std::vector<std::string> addresses { "unknown@example.com", "malformed", EMAIL };
     for (const std::string& address : addresses) {
-        EXPECT_EQ(
-            error_of(service.check_reset_code(address, "222222", NOW)), AccountError::CODE_INVALID)
-            << address;
+        const AccountStatus checked = service.check_reset_code(address, "222222", NOW);
+        EXPECT_EQ(error_of(checked), AccountError::CODE_INVALID) << address;
     }
     EXPECT_EQ(store.commits, 0);
 }
@@ -628,24 +704,29 @@ TEST_F(AccountServiceTest, AResetCodeForAnAccountThatHasNoneIsSimplyWrong)
 TEST_F(AccountServiceTest, WrongResetCodesAreStoredUntilTheCodeIsWithdrawn)
 {
     store.put(make_full_record());
-    EXPECT_EQ(error_of(service.check_reset_code(EMAIL, "", NOW)), AccountError::CODE_INVALID);
+    const AccountStatus blank_guess = service.check_reset_code(EMAIL, "", NOW);
+    EXPECT_EQ(error_of(blank_guess), AccountError::CODE_INVALID);
     EXPECT_EQ(store.at().password_reset_attempt_count, 2);
     // A bad password does not save the guess from being counted.
-    EXPECT_EQ(error_of(service.complete_password_reset(EMAIL, "999999", "short", NOW)),
-        AccountError::CODE_INVALID);
+    const AccountResult<AccountRecord> bad_password_guess
+        = service.complete_password_reset(EMAIL, "999999", "short", NOW);
+    EXPECT_EQ(error_of(bad_password_guess), AccountError::CODE_INVALID);
     EXPECT_EQ(store.at().password_reset_attempt_count, 3);
-    EXPECT_EQ(error_of(service.check_reset_code(EMAIL, "999999", NOW)), AccountError::CODE_INVALID);
-    EXPECT_EQ(
-        error_of(service.check_reset_code(EMAIL, "999999", NOW)), AccountError::CODE_EXHAUSTED);
+    const AccountStatus fourth_guess = service.check_reset_code(EMAIL, "999999", NOW);
+    EXPECT_EQ(error_of(fourth_guess), AccountError::CODE_INVALID);
+    const AccountStatus fifth_guess = service.check_reset_code(EMAIL, "999999", NOW);
+    EXPECT_EQ(error_of(fifth_guess), AccountError::CODE_EXHAUSTED);
     EXPECT_EQ(store.at().password_reset_code_hash, "");
-    EXPECT_EQ(error_of(service.check_reset_code(EMAIL, "222222", NOW)), AccountError::CODE_INVALID);
+    const AccountStatus after_withdraw = service.check_reset_code(EMAIL, "222222", NOW);
+    EXPECT_EQ(error_of(after_withdraw), AccountError::CODE_INVALID);
     EXPECT_EQ(store.at().password_reset_attempt_count, 5);
 }
 
 TEST_F(AccountServiceTest, ResetCodesAreNotToldApartWhileTheAccountCannotBeWritten)
 {
-    const std::string before = record_text(make_full_record());
-    store.put(make_full_record());
+    const AccountRecord initial = make_full_record();
+    const std::string before = record_text(initial);
+    store.put(initial);
     for (const Step step : { Step::LOAD, Step::BEGIN, Step::STAGE, Step::COMMIT }) {
         SCOPED_TRACE(static_cast<int>(step));
         store.failing_step = step;
@@ -653,14 +734,17 @@ TEST_F(AccountServiceTest, ResetCodesAreNotToldApartWhileTheAccountCannotBeWritt
                                                     AccountError::STORAGE_FAILED },
                  std::pair { StoreError::RECOVERY_REQUIRED, AccountError::RECOVERY_REQUIRED } }) {
             store.failure = reason;
-            for (const std::string code : { "222222", "999999", "" }) {
+            const std::vector<std::string> candidate_codes { "222222", "999999", "" };
+            const std::vector<std::string> candidate_passwords { NEW_PASSWORD, "short" };
+            for (const std::string& code : candidate_codes) {
                 SCOPED_TRACE("code \"" + code + "\"");
-                EXPECT_EQ(error_of(service.check_reset_code(EMAIL, code, NOW)), expected);
+                const AccountStatus checked = service.check_reset_code(EMAIL, code, NOW);
+                EXPECT_EQ(error_of(checked), expected);
                 // Nor does an unacceptable password tell them apart.
-                for (const std::string& password : { NEW_PASSWORD, std::string("short") }) {
-                    EXPECT_EQ(
-                        error_of(service.complete_password_reset(EMAIL, code, password, NOW)),
-                        expected);
+                for (const std::string& password : candidate_passwords) {
+                    const AccountResult<AccountRecord> completed
+                        = service.complete_password_reset(EMAIL, code, password, NOW);
+                    EXPECT_EQ(error_of(completed), expected);
                 }
             }
         }
@@ -668,14 +752,15 @@ TEST_F(AccountServiceTest, ResetCodesAreNotToldApartWhileTheAccountCannotBeWritt
 
     // The hasher failing too does not either.
     hasher.broken = true;
-    EXPECT_EQ(error_of(service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW)),
-        AccountError::RECOVERY_REQUIRED);
-    EXPECT_EQ(record_text(store.at()), before);
+    const AccountResult<AccountRecord> broken_hasher_result
+        = service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(broken_hasher_result), AccountError::RECOVERY_REQUIRED);
+    EXPECT_EQ(stored_text(), before);
 
     store.failing_step.reset();
     EXPECT_TRUE(service.check_reset_code(EMAIL, "222222", NOW));
     EXPECT_EQ(store.commits, 1);
-    EXPECT_EQ(record_text(store.at()), before) << "a right code changes nothing";
+    EXPECT_EQ(stored_text(), before) << "a right code changes nothing";
 }
 
 TEST_F(AccountServiceTest, AnExpiredOrMissingResetCodeIsRefusedWithoutAWrite)
@@ -683,13 +768,14 @@ TEST_F(AccountServiceTest, AnExpiredOrMissingResetCodeIsRefusedWithoutAWrite)
     AccountRecord account = make_full_record();
     store.put(account);
     store.failing_step = Step::COMMIT;
-    EXPECT_EQ(
-        error_of(service.check_reset_code(EMAIL, "222222", 1901)), AccountError::CODE_EXPIRED);
-    EXPECT_EQ(
-        error_of(service.check_reset_code(EMAIL, "999999", 1901)), AccountError::CODE_EXPIRED);
+    const AccountStatus expired_right = service.check_reset_code(EMAIL, "222222", 1901);
+    EXPECT_EQ(error_of(expired_right), AccountError::CODE_EXPIRED);
+    const AccountStatus expired_wrong = service.check_reset_code(EMAIL, "999999", 1901);
+    EXPECT_EQ(error_of(expired_wrong), AccountError::CODE_EXPIRED);
     account.password_reset_code_hash.clear();
     store.put(account);
-    EXPECT_EQ(error_of(service.check_reset_code(EMAIL, "222222", NOW)), AccountError::CODE_INVALID);
+    const AccountStatus missing_code = service.check_reset_code(EMAIL, "222222", NOW);
+    EXPECT_EQ(error_of(missing_code), AccountError::CODE_INVALID);
 }
 
 TEST_F(AccountServiceTest, OnlySigningInLooksAtABlock)
@@ -700,16 +786,18 @@ TEST_F(AccountServiceTest, OnlySigningInLooksAtABlock)
     EXPECT_TRUE(service.confirm_verification(EMAIL, "111111", "email-code", NOW));
     EXPECT_TRUE(service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW));
     EXPECT_TRUE(store.at().blocked);
-    EXPECT_EQ(error_of(service.authenticate(EMAIL, NEW_PASSWORD)), AccountError::REFUSED);
+    const AccountResult<AccountRecord> blocked = service.authenticate(EMAIL, NEW_PASSWORD);
+    EXPECT_EQ(error_of(blocked), AccountError::REFUSED);
 }
 
 TEST_F(AccountServiceTest, CompletingAResetReplacesThePasswordAndConfirmsTheAddress)
 {
     AccountRecord expected = make_full_record();
     store.put(expected);
-    EXPECT_EQ(error_of(service.complete_password_reset(EMAIL, "222222", "lowercase1", NOW)),
-        AccountError::INVALID_INPUT);
-    EXPECT_EQ(record_text(store.at()), record_text(expected)) << "the code stays usable";
+    const AccountResult<AccountRecord> bad_password
+        = service.complete_password_reset(EMAIL, "222222", "lowercase1", NOW);
+    EXPECT_EQ(error_of(bad_password), AccountError::INVALID_INPUT);
+    EXPECT_EQ(stored_text(), record_text(expected)) << "the code stays usable";
 
     ASSERT_TRUE(service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW));
     const AccountRecord changed = store.at();
@@ -720,9 +808,9 @@ TEST_F(AccountServiceTest, CompletingAResetReplacesThePasswordAndConfirmsTheAddr
     EXPECT_EQ(changed.email_verified_by, "forgot-password");
     EXPECT_EQ(changed.failed_login_count, 0);
     EXPECT_EQ(changed.password_reset_code_hash, "");
-    EXPECT_EQ(error_of(service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW)),
-        AccountError::CODE_INVALID)
-        << "a code works once";
+    const AccountResult<AccountRecord> reused
+        = service.complete_password_reset(EMAIL, "222222", NEW_PASSWORD, NOW);
+    EXPECT_EQ(error_of(reused), AccountError::CODE_INVALID) << "a code works once";
     EXPECT_TRUE(service.authenticate(EMAIL, NEW_PASSWORD));
 }
 
@@ -755,9 +843,10 @@ TEST_F(AccountServiceTest, AnAdministratorsPasswordMustMeetTheRules)
 {
     AccountRecord expected = make_full_record();
     store.put(expected);
-    EXPECT_EQ(error_of(service.reset_password(EMAIL, "short", "Keeper", NOW)),
-        AccountError::INVALID_INPUT);
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    const AccountResult<AccountRecord> short_password
+        = service.reset_password(EMAIL, "short", "Keeper", NOW);
+    EXPECT_EQ(error_of(short_password), AccountError::INVALID_INPUT);
+    EXPECT_EQ(stored_text(), record_text(expected));
 
     ASSERT_TRUE(service.reset_password(EMAIL, NEW_PASSWORD, "Keeper", NOW));
     expected.password_hash = "hash:NewPass2";
@@ -765,36 +854,47 @@ TEST_F(AccountServiceTest, AnAdministratorsPasswordMustMeetTheRules)
     expected.password_reset_by = "Keeper";
     expected.password_reset_at = NOW;
     expected.updated_at = NOW;
-    EXPECT_EQ(record_text(store.at()), record_text(expected));
+    EXPECT_EQ(stored_text(), record_text(expected));
 }
 
 TEST_F(AccountServiceTest, ChangesToUnknownAndMalformedAddressesAreToldApart)
 {
     const std::vector<std::function<Refusal(std::string_view)>> calls {
         [this](std::string_view email) -> Refusal {
-            return error_of(service.clear_login_failures(email));
+            const AccountStatus result = service.clear_login_failures(email);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.start_verification(email, NOW));
+            const AccountResult<AccountRecord> result = service.start_verification(email, NOW);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.confirm_verification(email, "111111", "email-code", NOW));
+            const AccountResult<AccountRecord> result
+                = service.confirm_verification(email, "111111", "email-code", NOW);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.verify_email(email, "Keeper", NOW));
+            const AccountResult<AccountRecord> result = service.verify_email(email, "Keeper", NOW);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.unverify_email(email, NOW));
+            const AccountResult<AccountRecord> result = service.unverify_email(email, NOW);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.block_account(email, "Warden", "spam", NOW));
+            const AccountResult<AccountRecord> result
+                = service.block_account(email, "Warden", "spam", NOW);
+            return error_of(result);
         },
         [this](std::string_view email) -> Refusal {
-            return error_of(service.unblock_account(email, NOW));
+            const AccountResult<AccountRecord> result = service.unblock_account(email, NOW);
+            return error_of(result);
         },
         // The address is judged before the password.
         [this](std::string_view email) -> Refusal {
-            return error_of(service.reset_password(email, "short", "Keeper", NOW));
+            const AccountResult<AccountRecord> result
+                = service.reset_password(email, "short", "Keeper", NOW);
+            return error_of(result);
         },
     };
     for (std::size_t index = 0; index < calls.size(); ++index) {
@@ -829,7 +929,8 @@ TEST_F(AccountServiceTest, CharacterIndexesExpireOnlyWhenAWriteStopsHalfway)
 
     store.failing_step = Step::COMMIT;
     store.failure = StoreError::RECOVERY_REQUIRED;
-    EXPECT_EQ(error_of(service.unblock_account(EMAIL, NOW)), AccountError::RECOVERY_REQUIRED);
+    const AccountResult<AccountRecord> unblocked = service.unblock_account(EMAIL, NOW);
+    EXPECT_EQ(error_of(unblocked), AccountError::RECOVERY_REQUIRED);
     const StoreStatus checked = store.check_character_index(indexed);
     ASSERT_FALSE(checked);
     EXPECT_EQ(*checked.error(), StoreError::RECOVERY_REQUIRED);

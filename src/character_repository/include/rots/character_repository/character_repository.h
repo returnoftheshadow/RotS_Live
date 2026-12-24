@@ -67,7 +67,7 @@ struct RosterEntry {
 // being storable; the caller applies the naming rules first. now is in Unix seconds. Other store
 // failures are passed on.
 //
-// Each operation reads and then writes, so the caller serializes calls that share a store.
+// Calls sharing a store must be serialized by the caller.
 class CharacterRepository {
 public:
     // The records it works on, all of one backend. Each must outlive the repository.
@@ -79,7 +79,8 @@ public:
         storage_ports::TransactionCoordinator& transactions; // Opens batches for all of them.
     };
 
-    // The catalog and the logger must outlive the repository. Log lines name no player.
+    // Constructs a repository backed by borrowed_stores, world_prototypes, and logger. All three
+    // must outlive the repository; diagnostic logs never include player names.
     CharacterRepository(const Stores& borrowed_stores,
         const world_catalog::PrototypeCatalog& world_prototypes,
         diagnostic_log::DiagnosticLogger& logger)
@@ -108,8 +109,8 @@ public:
     [[nodiscard]] storage_ports::StoreResult<std::vector<RosterEntry>> roster(
         std::string_view owner_email, roster_order::RosterSort sort,
         roster_order::RosterFilter filter) const;
-    // Returns the player's records and writes nothing. Works without an index. NOT_FOUND also when
-    // the character was never saved.
+    // Loads the player's account, character, and optional inventory without modifying storage or
+    // requiring a current index. Returns NOT_FOUND if the character was never saved.
     [[nodiscard]] storage_ports::StoreResult<PlayerAggregate> load_for_login(
         storage_ports::CharacterKey key) const;
 

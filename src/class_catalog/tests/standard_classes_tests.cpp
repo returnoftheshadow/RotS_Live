@@ -14,11 +14,11 @@ using class_catalog::StandardClass;
 
 namespace {
 
-// One class the menu must offer.
+// Expected menu entry for a preset standard class.
 struct ExpectedClass {
-    char letter; // Its menu letter.
-    std::string_view name; // Its name.
-    ProfessionPoints::Split points; // Its points, slot 0 unused.
+    char letter; // Lower-case menu key expected for this class.
+    std::string_view name; // Canonical display name expected for this class.
+    ProfessionPoints::Split points; // Expected profession point split, with slot 0 zero.
 };
 
 // Every standard class in menu order.
@@ -59,7 +59,9 @@ TEST(ClassCatalogStandardClasses, FindsEachClassByLetterNameAndPoints)
         EXPECT_EQ(class_catalog::find_standard_class_with_points(standard_class.points), &standard_class)
             << standard_class.name;
     }
-    EXPECT_EQ(class_catalog::find_standard_class_named("bArBaRiAn"), class_catalog::find_standard_class('b'));
+    const StandardClass* const by_name = class_catalog::find_standard_class_named("bArBaRiAn");
+    const StandardClass* const by_letter = class_catalog::find_standard_class('b');
+    EXPECT_EQ(by_name, by_letter);
 }
 
 TEST(ClassCatalogStandardClasses, FindsNothingForAnythingElse)

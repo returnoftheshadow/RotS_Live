@@ -16,11 +16,11 @@ namespace rots::account_domain {
 // What became of one typed code. WRONG and EXHAUSTED change the record, so the caller must store
 // it even though the answer was refused.
 enum class CodeAnswer {
-    ACCEPTED,
+    ACCEPTED, // The typed code matched the pending code.
     ALREADY_VERIFIED, // The address needs no code. Verification only.
     BLANK, // Nothing was typed. Verification only; a blank reset code is WRONG.
     NOT_PENDING, // No code was sent, or it was withdrawn.
-    EXPIRED,
+    EXPIRED, // The code's acceptance window has elapsed.
     WRONG, // Refused and counted.
     EXHAUSTED // Refused and counted, and the code is withdrawn.
 };
@@ -75,7 +75,12 @@ template <class Record, class Matches>
     }
 
     const std::string_view code = trim_code(typed_code);
-    if (code.empty() || !matches(code, in_out_record.password_reset_code_hash)) {
+    bool matched = false;
+    if (!code.empty()) {
+        matched = matches(code, in_out_record.password_reset_code_hash);
+    }
+
+    if (!matched) {
         if (charge_reset_attempt(in_out_record, now)) {
             return CodeAnswer::EXHAUSTED;
         }

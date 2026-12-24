@@ -4,6 +4,7 @@
 
 namespace rots::account_domain {
 namespace {
+    // ASCII whitespace characters trimmed from typed codes.
     constexpr std::string_view WHITESPACE = " \t\n\v\f\r";
 } // namespace
 

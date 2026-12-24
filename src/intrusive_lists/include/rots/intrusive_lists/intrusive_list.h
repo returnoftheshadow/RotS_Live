@@ -34,9 +34,10 @@ public:
     IntrusiveList(const IntrusiveList&) = delete;
     IntrusiveList& operator=(const IntrusiveList&) = delete;
 
+    // Detaches all remaining hooks from this list.
     ~IntrusiveList()
     {
-        while (head) {
+        while (head != nullptr) {
             erase(*head);
         }
     }
@@ -51,12 +52,12 @@ public:
     [[nodiscard]] bool push_back(Node& node)
     {
         Hook<Node>& hook = node.*Link;
-        if (hook.owner) {
+        if (hook.owner != nullptr) {
             return false;
         }
         hook.owner = this;
         hook.previous = tail;
-        if (tail) {
+        if (tail != nullptr) {
             (tail->*Link).next = &node;
         } else {
             head = &node;
@@ -73,13 +74,13 @@ public:
             return false;
         }
 
-        if (hook.previous) {
+        if (hook.previous != nullptr) {
             (hook.previous->*Link).next = hook.next;
         } else {
             head = hook.next;
         }
 
-        if (hook.next) {
+        if (hook.next != nullptr) {
             (hook.next->*Link).previous = hook.previous;
         } else {
             tail = hook.previous;

@@ -7,7 +7,9 @@
 #include "rots/storage_keys/player_paths.h"
 #include "storage_paths.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <set>
 #include <utility>
 
@@ -25,7 +27,7 @@ namespace {
         std::string_view bytes; // Borrowed from the snapshot.
         std::size_t position = 0; // One-based snapshot position.
     };
-    using Sources = std::map<std::string, Input>;
+    using Sources = std::map<std::string, Input, std::less<>>;
 
     // Which of a character's player files the import converts.
     enum class PlayerSource {
@@ -89,8 +91,9 @@ namespace {
     }
 
     // True for a hidden file, which the server skips everywhere.
-    bool hidden(const std::string& file) { return !file.empty() && file.front() == '.'; }
+    bool hidden(std::string_view file) { return !file.empty() && file.front() == '.'; }
 
+    // True when text strictly ends with ending.
     bool ends_with(std::string_view text, std::string_view ending)
     {
         return text.size() > ending.size() && text.substr(text.size() - ending.size()) == ending;
@@ -114,7 +117,15 @@ namespace {
                 }
             }
 
-            if (!accounts() || !stray_account_files() || !unowned_characters()) {
+            if (!accounts()) {
+                return false;
+            }
+
+            if (!stray_account_files()) {
+                return false;
+            }
+
+            if (!unowned_characters()) {
                 return false;
             }
             count_remaining();
@@ -123,7 +134,9 @@ namespace {
             return true;
         }
 
+        // Returns why run() refused the import.
         const Refusal& refusal() const { return problem; }
+        // Moves out the completed import plan after run() succeeds.
         PlayerImportPlan take() { return std::move(plan); }
 
     private:
@@ -143,7 +156,7 @@ namespace {
         }
 
         // Remove and return a source, or nullopt when the snapshot does not hold it.
-        std::optional<Input> take_source(const std::string& key)
+        std::optional<Input> take_source(std::string_view key)
         {
             const auto found = sources.find(key);
             if (found == sources.end()) {
@@ -210,7 +223,11 @@ namespace {
 
             for (const std::pair<AccountRecord, std::size_t>& owner : owners) {
                 const std::string folder = game_account_folder(owner.first.normalized_email);
-                if (!owned_characters(owner.first, owner.second) || !vaults(folder)) {
+                if (!owned_characters(owner.first, owner.second)) {
+                    return false;
+                }
+
+                if (!vaults(folder)) {
                     return false;
                 }
             }
@@ -236,7 +253,7 @@ namespace {
                     return refuse(position, Refusal::Reason::SHARED_CHARACTER);
                 }
 
-                auto source = PlayerSource::LEGACY;
+                PlayerSource source = PlayerSource::LEGACY;
                 if (sources.count(folder + link.character_path)) {
                     source = PlayerSource::JSON;
                 }
@@ -254,11 +271,15 @@ namespace {
         }
 
         // Check and copy one account's vaults.
-        bool vaults(const std::string& folder)
+        bool vaults(std::string_view folder)
         {
-            for (const std::string file :
-                { "vault_light.json", "vault_dark.json", "vault_third.json" }) {
-                const std::optional<Input> input = take_source(folder + file);
+            constexpr std::array<std::string_view, 3> VAULT_FILES {
+                "vault_light.json", "vault_dark.json", "vault_third.json"
+            };
+            for (const std::string_view file : VAULT_FILES) {
+                std::string key(folder);
+                key.append(file);
+                const std::optional<Input> input = take_source(key);
                 if (!input) {
                     continue;
                 }
@@ -271,7 +292,7 @@ namespace {
                 if (!encoded || *encoded.value() != input->bytes) {
                     return refuse(input->position, Refusal::Reason::INVALID_VAULT);
                 }
-                plan.outputs.emplace(folder + file, input->bytes);
+                plan.outputs.emplace(std::move(key), input->bytes);
                 ++plan.counts.vaults;
             }
             return true;
@@ -283,7 +304,8 @@ namespace {
         {
             std::vector<std::string> keys;
             for (const std::pair<const std::string, Input>& source : sources) {
-                if (parts(source.first).front() == "accounts") {
+                const std::vector<std::string> components = parts(source.first);
+                if (components.front() == "accounts") {
                     keys.push_back(source.first);
                 }
             }
@@ -307,8 +329,9 @@ namespace {
 
                 plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
                 const std::size_t name_end = file.find('.');
-                const std::string name = normalize(file.substr(0, name_end));
-                strays.emplace(name, input.position);
+                const std::string_view stem = std::string_view(file).substr(0, name_end);
+                std::string name = normalize(stem);
+                strays.emplace(std::move(name), input.position);
             }
 
             for (Candidate& character : characters) {
@@ -324,7 +347,7 @@ namespace {
         // A name that does not start with a letter has no legacy files of its own: its folder is
         // the one for deleted characters.
         std::optional<Input> take_legacy(
-            const std::string& folder, const std::string& name, const std::string& extension)
+            std::string_view folder, std::string_view name, std::string_view extension)
         {
             if (player_folder(name) == OTHER_FOLDER) {
                 return std::nullopt;
@@ -402,7 +425,7 @@ namespace {
 
         // Publish the player file from its JSON, or else from the legacy file. Like inventory()
         // and exploits(), it holds the character on a problem and always uses up its sources.
-        void player(Candidate& in_out_character, const std::string& destination,
+        void player(Candidate& in_out_character, std::string_view destination,
             const std::optional<LegacyPlayer>& legacy)
         {
             const std::optional<Input> current = take_source(destination);
@@ -454,7 +477,7 @@ namespace {
         // own objects are whole. A character from a legacy player file that has neither gets the
         // empty crash save the game's own conversion writes.
         void inventory(
-            Candidate& in_out_character, const std::string& destination, PlayerSource source)
+            Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
             constexpr std::int32_t CRASH_SAVE = 1; // RENT_CRASH in structs.h.
             const std::optional<Input> legacy = take_legacy("plrobjs", in_out_character.name, LEGACY_INVENTORY_SUFFIX);
@@ -502,7 +525,7 @@ namespace {
         // Publish the exploit history from its JSON, or else from the legacy file. A character
         // from a legacy player file that has neither gets an empty history.
         void exploits(
-            Candidate& in_out_character, const std::string& destination, PlayerSource source)
+            Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
             const std::optional<Input> legacy = take_legacy("exploits", in_out_character.name, LEGACY_EXPLOITS_SUFFIX);
             if (const std::optional<Input> current = take_source(destination)) {
@@ -540,7 +563,7 @@ namespace {
 
         // Publish a JSON file unchanged once its record encodes back to the same bytes.
         template <class Record>
-        static void copy(Candidate& in_out_character, const std::string& destination,
+        static void copy(Candidate& in_out_character, std::string_view destination,
             const Input& input, const Result<Record>& parsed,
             Result<std::string> (*encode)(const Record&), HoldReason reason)
         {
@@ -564,8 +587,9 @@ namespace {
             std::vector<std::string> unexpected;
             for (const std::pair<const std::string, Input>& source : sources) {
                 const std::vector<std::string> components = parts(source.first);
-                if (components.front() != "players" || !holds_characters(components)
-                    || hidden(components[2])) {
+                const bool in_players
+                    = components.front() == "players" && holds_characters(components);
+                if (!in_players || hidden(components[2])) {
                     continue;
                 }
 

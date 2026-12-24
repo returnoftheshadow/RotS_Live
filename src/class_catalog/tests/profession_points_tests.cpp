@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 #include <optional>
 #include <string>
@@ -41,10 +42,10 @@ TEST(ClassCatalogProfessionPoints, RefusalsSayWhatIsWrongInTheFirstBadProfession
 
 TEST(ClassCatalogProfessionPoints, HugeValuesAreRefusedWithoutOverflow)
 {
-    constexpr int largest = std::numeric_limits<int>::max();
-    constexpr int smallest = std::numeric_limits<int>::min();
-    EXPECT_EQ(create_refusal({ 0, largest, largest, largest, largest }), "One profession has more than 150 points.");
-    EXPECT_EQ(create_refusal({ 0, smallest, 0, 0, 0 }), "Profession points cannot be negative.");
+    constexpr int LARGEST = std::numeric_limits<int>::max();
+    constexpr int SMALLEST = std::numeric_limits<int>::min();
+    EXPECT_EQ(create_refusal({ 0, LARGEST, LARGEST, LARGEST, LARGEST }), "One profession has more than 150 points.");
+    EXPECT_EQ(create_refusal({ 0, SMALLEST, 0, 0, 0 }), "Profession points cannot be negative.");
 }
 
 TEST(ClassCatalogProfessionPoints, ReportsEachProfessionTheTotalAndTheSplitWithoutSlotZero)
@@ -65,7 +66,9 @@ TEST(ClassCatalogProfessionPoints, AProfessionOutsideTheFourHasNoPoints)
     std::string error_message;
     const std::optional<ProfessionPoints> points = ProfessionPoints::create({ 0, 10, 20, 30, 40 }, error_message);
     ASSERT_TRUE(points.has_value()) << error_message;
-    for (const int profession : { -1, class_catalog::PROFESSION_GENERAL, class_catalog::PROFESSION_WARRIOR + 1 }) {
+    constexpr std::array<int, 3> INVALID_PROFESSIONS
+        = { -1, class_catalog::PROFESSION_GENERAL, class_catalog::PROFESSION_WARRIOR + 1 };
+    for (const int profession : INVALID_PROFESSIONS) {
         EXPECT_EQ(points->points(profession), 0) << profession;
     }
 }

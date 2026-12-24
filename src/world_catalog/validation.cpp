@@ -47,19 +47,21 @@ namespace {
     // Returns the message text for a vnum that names nothing.
     std::string missing_message(Reference kind, int number)
     {
-        return std::string(kind_name(kind)) + " vnum " + std::to_string(number) + " not found";
+        const std::string label = kind_name(kind);
+        const std::string number_text = std::to_string(number);
+        return label + " vnum " + number_text + " not found";
     }
 
     // True for a SCRIPT_PARAM_* code, which the script reads at run time even when an object has
     // that number.
     bool is_script_parameter(int value)
     {
-        constexpr int parameters[] = { 100, 101, 102, 110, 111, 112, 113, 114,
+        constexpr int PARAMETERS[] = { 100, 101, 102, 110, 111, 112, 113, 114,
             200, 201, 202, 210, 211, 212, 213, 215, 300, 301, 302, 310, 311, 312, 214, 314,
             400, 401, 402, 500, 501, 502, 600, 601, 602, 700, 701, 702, 703, 800, 900,
             950, 951, 952, 953, 954, 955 };
-        return std::find(std::begin(parameters), std::end(parameters), value)
-            != std::end(parameters);
+        return std::find(std::begin(PARAMETERS), std::end(PARAMETERS), value)
+            != std::end(PARAMETERS);
     }
 } // namespace
 
@@ -67,7 +69,7 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
     DiagnosticLogger& diagnostics)
 {
     using Kind = Reference;
-    constexpr int absent = 65535; // An unused argument: -1 after the 16-bit read below.
+    constexpr int ABSENT = 65535; // An unused argument: -1 after the 16-bit read below.
     for (persistence_dto::WorldZoneDef::Command& command : in_out_zone.definition.commands) {
         // The file reader fills the low half of zeroed integer slots with %hd.
         command.condition = static_cast<std::uint16_t>(command.condition);
@@ -77,8 +79,9 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
         }
 
         const auto prefix = [&]() -> std::string {
-            return "ZONE ERROR: zone #" + std::to_string(in_out_zone.definition.number.value())
-                + ", command " + std::to_string(in_out_zone.bad_arguments.size() + 1) + " ("
+            const std::string zone_number = std::to_string(in_out_zone.definition.number.value());
+            const std::string command_ordinal = std::to_string(in_out_zone.bad_arguments.size() + 1);
+            return "ZONE ERROR: zone #" + zone_number + ", command " + command_ordinal + " ("
                 + command.opcode + "): ";
         };
         int first_bad = 0;
@@ -90,14 +93,17 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
             if (args[slot] >= 0) {
                 return;
             }
-            const bool listed = authored && authored != absent;
+
+            const bool listed = authored != 0 && authored != ABSENT;
             const bool disables = requirement == Requirement::REQUIRED && !disable;
-            if (listed && !first_bad) {
+            if (listed && first_bad == 0) {
                 first_bad = static_cast<int>(kind);
             }
 
             if (listed || disables) {
-                std::string message = prefix() + missing_message(kind, authored);
+                const std::string header = prefix();
+                const std::string detail = missing_message(kind, authored);
+                std::string message = header + detail;
                 if (disables) {
                     message += " - command disabled";
                     disable = true;
@@ -127,7 +133,7 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
 
             if (args[0] == 0 || args[0] == 5 || args[0] == 6) {
                 resolve(2, Kind::MOBILE, Requirement::REQUIRED);
-            } else if (args[0] == 4 && args[2] == absent) {
+            } else if (args[0] == 4 && args[2] == ABSENT) {
                 args[2] = -1;
             } else if (args[0] <= 4) {
                 resolve(2, Kind::OBJECT, Requirement::REQUIRED);
@@ -189,8 +195,8 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
 
 void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics)
 {
-    constexpr int direction_count = 6; // NUM_OF_DIRS: exits 0-5.
-    constexpr int wear_slot_count = 22; // MAX_WEAR: equipment slots 0-21.
+    constexpr int DIRECTION_COUNT = 6; // NUM_OF_DIRS: exits 0-5.
+    constexpr int WEAR_SLOT_COUNT = 22; // MAX_WEAR: equipment slots 0-21.
     const std::vector<persistence_dto::WorldScriptDef>& scripts = catalog.tables().scripts;
     for (const persistence_dto::WorldScriptDef& script : scripts) {
         for (const persistence_dto::WorldScriptDef::Instruction& command : script.commands) {
@@ -202,17 +208,23 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
             };
 
             const auto check = [&](const char* label, int slot, Reference kind) -> void {
-                if (args[slot] && table_index(catalog, kind, args[slot]) < 0) {
-                    report(label, missing_message(kind, args[slot]));
+                if (args[slot] != 0) {
+                    const int resolved = table_index(catalog, kind, args[slot]);
+                    if (resolved < 0) {
+                        const std::string detail = missing_message(kind, args[slot]);
+                        report(label, detail);
+                    }
                 }
             };
 
             const auto range = [&](const char* label, int slot, const char* field,
                                    int limit) -> void {
                 if (args[slot] < 0 || args[slot] >= limit) {
-                    report(label,
-                        std::string(field) + " " + std::to_string(args[slot]) + " is not 0-"
-                            + std::to_string(limit - 1));
+                    const std::string value_text = std::to_string(args[slot]);
+                    const std::string max_text = std::to_string(limit - 1);
+                    const std::string detail = std::string(field) + " " + value_text
+                        + " is not 0-" + max_text;
+                    report(label, detail);
                 }
             };
 
@@ -228,20 +240,20 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
                 check("teleport", 0, Reference::ROOM);
                 break;
             case 44:
-                range("set exit state", 0, "direction", direction_count);
+                range("set exit state", 0, "direction", DIRECTION_COUNT);
                 break;
             case 47:
                 check("load obj", 0, Reference::OBJECT);
                 break;
             case 50:
-                range("change exit to", 1, "direction", direction_count);
+                range("change exit to", 1, "direction", DIRECTION_COUNT);
                 check("change exit to", 2, Reference::ROOM);
                 break;
             case 52:
-                range("assign eq", 2, "slot", wear_slot_count);
+                range("assign eq", 2, "slot", WEAR_SLOT_COUNT);
                 break;
             case 54:
-                range("do remove", 1, "slot", wear_slot_count);
+                range("do remove", 1, "slot", WEAR_SLOT_COUNT);
                 break;
             case 65:
                 check("teleport x", 0, Reference::ROOM);

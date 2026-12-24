@@ -25,92 +25,72 @@ namespace {
     constexpr std::size_t EDITED_OUTPUT_HEADROOM = 64;
 
     // Bit masks for ObjectRecord members; version and enchants are optional.
-    enum ObjectFieldBit : std::uint32_t {
-        OBJ_VALUES = 1u << 0,
-        OBJ_ITEM_NUMBER = 1u << 1,
-        OBJ_WEIGHT = 1u << 2,
-        OBJ_TIMER = 1u << 3,
-        OBJ_WEAR_POS = 1u << 4,
-        OBJ_LOADED_BY = 1u << 5,
-        OBJ_VERSION = 1u << 6, // Optional on read.
-        OBJ_EXTRA_FLAGS = 1u << 7,
-        OBJ_BITVECTOR = 1u << 8,
-        OBJ_ENCHANTS = 1u << 9, // Optional on read.
-        OBJ_AFFECTS = 1u << 10,
-    };
+    constexpr std::uint32_t OBJ_VALUES = 1u << 0;
+    constexpr std::uint32_t OBJ_ITEM_NUMBER = 1u << 1;
+    constexpr std::uint32_t OBJ_WEIGHT = 1u << 2;
+    constexpr std::uint32_t OBJ_TIMER = 1u << 3;
+    constexpr std::uint32_t OBJ_WEAR_POS = 1u << 4;
+    constexpr std::uint32_t OBJ_LOADED_BY = 1u << 5;
+    constexpr std::uint32_t OBJ_VERSION = 1u << 6; // Optional on read.
+    constexpr std::uint32_t OBJ_EXTRA_FLAGS = 1u << 7;
+    constexpr std::uint32_t OBJ_BITVECTOR = 1u << 8;
+    constexpr std::uint32_t OBJ_ENCHANTS = 1u << 9; // Optional on read.
+    constexpr std::uint32_t OBJ_AFFECTS = 1u << 10;
 
     constexpr std::uint32_t REQUIRED_OBJECT_FIELDS = OBJ_VALUES | OBJ_ITEM_NUMBER | OBJ_WEIGHT
         | OBJ_TIMER | OBJ_WEAR_POS | OBJ_LOADED_BY | OBJ_EXTRA_FLAGS | OBJ_BITVECTOR | OBJ_AFFECTS;
 
     // Bit masks for ObjectRecord::Enchantment members (all required).
-    enum EnchantFieldBit : std::uint32_t {
-        ENCH_TYPE = 1u << 0,
-        ENCH_ALIGN = 1u << 1,
-        ENCH_AMOUNT = 1u << 2,
-    };
+    constexpr std::uint32_t ENCH_TYPE = 1u << 0;
+    constexpr std::uint32_t ENCH_ALIGN = 1u << 1;
+    constexpr std::uint32_t ENCH_AMOUNT = 1u << 2;
 
     constexpr std::uint32_t REQUIRED_ENCHANT_FIELDS = ENCH_TYPE | ENCH_ALIGN | ENCH_AMOUNT;
 
     // Bit masks for ObjectRecord::Affect members (all required).
-    enum ObjectAffectFieldBit : std::uint32_t {
-        OBJ_AFF_LOCATION = 1u << 0,
-        OBJ_AFF_MODIFIER = 1u << 1,
-    };
+    constexpr std::uint32_t OBJ_AFF_LOCATION = 1u << 0;
+    constexpr std::uint32_t OBJ_AFF_MODIFIER = 1u << 1;
 
     constexpr std::uint32_t REQUIRED_OBJECT_AFFECT_FIELDS = OBJ_AFF_LOCATION | OBJ_AFF_MODIFIER;
 
     // Bit masks for InventoryBundleRecord::Alias members (all required).
-    enum AliasFieldBit : std::uint32_t {
-        ALIAS_KEYWORD = 1u << 0,
-        ALIAS_COMMAND = 1u << 1,
-    };
+    constexpr std::uint32_t ALIAS_KEYWORD = 1u << 0;
+    constexpr std::uint32_t ALIAS_COMMAND = 1u << 1;
 
     constexpr std::uint32_t REQUIRED_ALIAS_FIELDS = ALIAS_KEYWORD | ALIAS_COMMAND;
 
     // Bit masks for InventoryBundleRecord::Follower members (all required).
-    enum FollowerFieldBit : std::uint32_t {
-        FOL_VNUM = 1u << 0,
-        FOL_MOUNT_VNUM = 1u << 1,
-        FOL_WIMPY = 1u << 2,
-        FOL_EXP = 1u << 3,
-        FOL_FLAG_CONFIG = 1u << 4,
-        FOL_SPARE1 = 1u << 5,
-        FOL_SPARE2 = 1u << 6,
-        FOL_OBJECTS = 1u << 7,
-    };
+    constexpr std::uint32_t FOL_VNUM = 1u << 0;
+    constexpr std::uint32_t FOL_MOUNT_VNUM = 1u << 1;
+    constexpr std::uint32_t FOL_WIMPY = 1u << 2;
+    constexpr std::uint32_t FOL_EXP = 1u << 3;
+    constexpr std::uint32_t FOL_FLAG_CONFIG = 1u << 4;
+    constexpr std::uint32_t FOL_SPARE1 = 1u << 5;
+    constexpr std::uint32_t FOL_SPARE2 = 1u << 6;
+    constexpr std::uint32_t FOL_OBJECTS = 1u << 7;
 
     constexpr std::uint32_t REQUIRED_FOLLOWER_FIELDS = FOL_VNUM | FOL_MOUNT_VNUM | FOL_WIMPY
         | FOL_EXP | FOL_FLAG_CONFIG | FOL_SPARE1 | FOL_SPARE2 | FOL_OBJECTS;
 
     // Bit masks for InventoryBundleRecord root members; version is optional on read.
-    enum InventoryRootBit : std::uint32_t {
-        INV_VERSION = 1u << 0, // Optional on read.
-        INV_RENT = 1u << 1,
-        INV_OBJECTS = 1u << 2,
-        INV_BOARD_POINTS = 1u << 3,
-        INV_ALIASES = 1u << 4,
-        INV_FOLLOWERS = 1u << 5,
-    };
+    constexpr std::uint32_t INV_VERSION = 1u << 0; // Optional on read.
+    constexpr std::uint32_t INV_RENT = 1u << 1;
+    constexpr std::uint32_t INV_OBJECTS = 1u << 2;
+    constexpr std::uint32_t INV_BOARD_POINTS = 1u << 3;
+    constexpr std::uint32_t INV_ALIASES = 1u << 4;
+    constexpr std::uint32_t INV_FOLLOWERS = 1u << 5;
 
     constexpr std::uint32_t REQUIRED_INVENTORY_ROOT_FIELDS
         = INV_RENT | INV_OBJECTS | INV_BOARD_POINTS | INV_ALIASES | INV_FOLLOWERS;
 
     // Bit masks for InventoryBundleRecord rent members (all optional on read).
-    enum RentFieldBit : std::uint32_t {
-        RENT_SPARE0 = 1u << 0,
-        RENT_SPARE1 = 1u << 1,
-        RENT_SPARE2 = 1u << 2,
-        RENT_SPARE3 = 1u << 3,
-        RENT_SPARE4 = 1u << 4,
-        RENT_SPARE5 = 1u << 5,
-        RENT_SPARE6 = 1u << 6,
-        RENT_SPARE7 = 1u << 7,
-        RENT_TIME = 1u << 8,
-        RENT_RENTCODE = 1u << 9,
-        RENT_NET_COST_PER_HOUR = 1u << 10,
-        RENT_GOLD = 1u << 11,
-        RENT_NITEMS = 1u << 12,
-    };
+    // Bits 0..7 track spare0..spare7 via RENT_SPARE0 << spare_index.
+    constexpr std::uint32_t RENT_SPARE0 = 1u << 0;
+    constexpr std::uint32_t RENT_TIME = 1u << 8;
+    constexpr std::uint32_t RENT_RENTCODE = 1u << 9;
+    constexpr std::uint32_t RENT_NET_COST_PER_HOUR = 1u << 10;
+    constexpr std::uint32_t RENT_GOLD = 1u << 11;
+    constexpr std::uint32_t RENT_NITEMS = 1u << 12;
 
     // Writes one validated ObjectRecord. Returns false when loaded_by cannot be written as a
     // player reference.
@@ -269,13 +249,13 @@ namespace {
         writer.number(record.item_count);
         writer.literal(",\"rentcode\":");
         writer.number(record.rent_code);
-        constexpr std::string_view spare_prefixes[]
+        constexpr std::string_view SPARE_PREFIXES[]
             = { ",\"spare0\":", ",\"spare1\":", ",\"spare2\":", ",\"spare3\":", ",\"spare4\":",
                   ",\"spare5\":", ",\"spare6\":", ",\"spare7\":" };
-        static_assert(std::size(spare_prefixes) == std::tuple_size_v<decltype(record.spare)>,
-            "spare_prefixes must cover every rent spare slot");
+        static_assert(std::size(SPARE_PREFIXES) == std::tuple_size_v<decltype(record.spare)>,
+            "SPARE_PREFIXES must cover every rent spare slot");
         for (std::size_t index = 0; index < record.spare.size(); ++index) {
-            writer.raw(spare_prefixes[index]);
+            writer.raw(SPARE_PREFIXES[index]);
             writer.number(record.spare[index]);
         }
 
@@ -297,18 +277,31 @@ namespace {
         std::string_view alignment_text;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "type") {
-                return mark_member_seen(seen_fields, ENCH_TYPE)
-                    && reader.parse_plain_string_view(type_text) && type_text == "ob";
+                if (!mark_member_seen(seen_fields, ENCH_TYPE)) {
+                    return false;
+                }
+
+                if (!reader.parse_plain_string_view(type_text)) {
+                    return false;
+                }
+
+                return type_text == "ob";
             }
 
             if (key == "align") {
-                return mark_member_seen(seen_fields, ENCH_ALIGN)
-                    && reader.parse_plain_string_view(alignment_text);
+                if (!mark_member_seen(seen_fields, ENCH_ALIGN)) {
+                    return false;
+                }
+
+                return reader.parse_plain_string_view(alignment_text);
             }
 
             if (key == "amount") {
-                return mark_member_seen(seen_fields, ENCH_AMOUNT)
-                    && reader.parse_integer(enchantment.amount);
+                if (!mark_member_seen(seen_fields, ENCH_AMOUNT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(enchantment.amount);
             }
 
             return false;
@@ -331,7 +324,8 @@ namespace {
         }
 
         enchantment.type = ENCHANT_TYPE_OB;
-        enchantment.source_element.assign(reader.slice_from(element_start));
+        const std::string_view slice = reader.slice_from(element_start);
+        enchantment.source_element.assign(slice);
         in_out_item.enchants.push_back(std::move(enchantment));
         // Allocation bound; validate_object_common() owns the limit.
         return in_out_item.enchants.size() <= MAX_ENCHANTMENTS;
@@ -354,13 +348,19 @@ namespace {
             std::uint32_t seen_fields = 0;
             const bool affect_parsed = reader.parse_object([&](std::string_view key) -> bool {
                 if (key == "location") {
-                    return mark_member_seen(seen_fields, OBJ_AFF_LOCATION)
-                        && reader.parse_integer(affect.location);
+                    if (!mark_member_seen(seen_fields, OBJ_AFF_LOCATION)) {
+                        return false;
+                    }
+
+                    return reader.parse_integer(affect.location);
                 }
 
                 if (key == "modifier") {
-                    return mark_member_seen(seen_fields, OBJ_AFF_MODIFIER)
-                        && reader.parse_integer(affect.modifier);
+                    if (!mark_member_seen(seen_fields, OBJ_AFF_MODIFIER)) {
+                        return false;
+                    }
+
+                    return reader.parse_integer(affect.modifier);
                 }
 
                 return false;
@@ -369,7 +369,8 @@ namespace {
                 return false;
             }
 
-            affect.source_element.assign(reader.slice_from(element_start));
+            const std::string_view slice = reader.slice_from(element_start);
+            affect.source_element.assign(slice);
             return true;
         });
         return parsed && count == OBJECT_AFFECT_COUNT;
@@ -404,8 +405,11 @@ namespace {
 
             if (key == "item_number") {
                 std::int32_t prototype_number = 0;
-                if (!mark_member_seen(seen_fields, OBJ_ITEM_NUMBER)
-                    || !reader.parse_integer(prototype_number)) {
+                if (!mark_member_seen(seen_fields, OBJ_ITEM_NUMBER)) {
+                    return false;
+                }
+
+                if (!reader.parse_integer(prototype_number)) {
                     return false;
                 }
 
@@ -414,38 +418,59 @@ namespace {
             }
 
             if (key == "weight") {
-                return mark_member_seen(seen_fields, OBJ_WEIGHT)
-                    && reader.parse_integer(out_item.weight);
+                if (!mark_member_seen(seen_fields, OBJ_WEIGHT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_item.weight);
             }
 
             if (key == "timer") {
-                return mark_member_seen(seen_fields, OBJ_TIMER)
-                    && reader.parse_integer(out_item.timer);
+                if (!mark_member_seen(seen_fields, OBJ_TIMER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_item.timer);
             }
 
             if (key == "wear_pos") {
-                return mark_member_seen(seen_fields, OBJ_WEAR_POS)
-                    && reader.parse_integer(out_item.wear_position);
+                if (!mark_member_seen(seen_fields, OBJ_WEAR_POS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_item.wear_position);
             }
 
             if (key == "loaded_by") {
-                return mark_member_seen(seen_fields, OBJ_LOADED_BY)
-                    && read_player_ref(reader, out_item.loaded_by);
+                if (!mark_member_seen(seen_fields, OBJ_LOADED_BY)) {
+                    return false;
+                }
+
+                return read_player_ref(reader, out_item.loaded_by);
             }
 
             if (key == "version") {
-                return mark_member_seen(seen_fields, OBJ_VERSION)
-                    && reader.parse_integer(out_item.version);
+                if (!mark_member_seen(seen_fields, OBJ_VERSION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_item.version);
             }
 
             if (key == "extra_flags") {
-                return mark_member_seen(seen_fields, OBJ_EXTRA_FLAGS)
-                    && read_wire_mask(reader, out_item.extra_flags);
+                if (!mark_member_seen(seen_fields, OBJ_EXTRA_FLAGS)) {
+                    return false;
+                }
+
+                return read_wire_mask(reader, out_item.extra_flags);
             }
 
             if (key == "bitvector") {
-                return mark_member_seen(seen_fields, OBJ_BITVECTOR)
-                    && read_wire_mask(reader, out_item.bitvector);
+                if (!mark_member_seen(seen_fields, OBJ_BITVECTOR)) {
+                    return false;
+                }
+
+                return read_wire_mask(reader, out_item.bitvector);
             }
 
             if (key == "enchants") {
@@ -471,7 +496,8 @@ namespace {
             return false;
         }
 
-        out_item.source_element.assign(reader.slice_from(element_start));
+        const std::string_view slice = reader.slice_from(element_start);
+        out_item.source_element.assign(slice);
         return true;
     }
 
@@ -483,33 +509,51 @@ namespace {
             if (key.size() == 6 && key.substr(0, 5) == "spare" && key[5] >= '0' && key[5] <= '7') {
                 const auto spare_index = static_cast<std::size_t>(key[5] - '0');
                 const std::uint32_t spare_bit = RENT_SPARE0 << spare_index;
-                return mark_member_seen(seen_fields, spare_bit)
-                    && reader.parse_integer(out_record.spare[spare_index]);
+                if (!mark_member_seen(seen_fields, spare_bit)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.spare[spare_index]);
             }
 
             if (key == "time") {
-                return mark_member_seen(seen_fields, RENT_TIME)
-                    && reader.parse_integer(out_record.saved_at);
+                if (!mark_member_seen(seen_fields, RENT_TIME)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.saved_at);
             }
 
             if (key == "rentcode") {
-                return mark_member_seen(seen_fields, RENT_RENTCODE)
-                    && reader.parse_integer(out_record.rent_code);
+                if (!mark_member_seen(seen_fields, RENT_RENTCODE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.rent_code);
             }
 
             if (key == "net_cost_per_hour") {
-                return mark_member_seen(seen_fields, RENT_NET_COST_PER_HOUR)
-                    && reader.parse_integer(out_record.net_cost_per_hour);
+                if (!mark_member_seen(seen_fields, RENT_NET_COST_PER_HOUR)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.net_cost_per_hour);
             }
 
             if (key == "gold") {
-                return mark_member_seen(seen_fields, RENT_GOLD)
-                    && reader.parse_integer(out_record.gold);
+                if (!mark_member_seen(seen_fields, RENT_GOLD)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.gold);
             }
 
             if (key == "nitems") {
-                return mark_member_seen(seen_fields, RENT_NITEMS)
-                    && reader.parse_integer(out_record.item_count);
+                if (!mark_member_seen(seen_fields, RENT_NITEMS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.item_count);
             }
 
             return false;
@@ -525,13 +569,19 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "keyword") {
-                return mark_member_seen(seen_fields, ALIAS_KEYWORD)
-                    && reader.parse_string(alias.keyword);
+                if (!mark_member_seen(seen_fields, ALIAS_KEYWORD)) {
+                    return false;
+                }
+
+                return reader.parse_string(alias.keyword);
             }
 
             if (key == "command") {
-                return mark_member_seen(seen_fields, ALIAS_COMMAND)
-                    && reader.parse_string(alias.command);
+                if (!mark_member_seen(seen_fields, ALIAS_COMMAND)) {
+                    return false;
+                }
+
+                return reader.parse_string(alias.command);
             }
 
             return false;
@@ -545,7 +595,8 @@ namespace {
             alias.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
         }
 
-        alias.source_element.assign(reader.slice_from(element_start));
+        const std::string_view slice = reader.slice_from(element_start);
+        alias.source_element.assign(slice);
         return true;
     }
 
@@ -559,8 +610,11 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "fol_vnum") {
                 std::int32_t prototype_number = 0;
-                if (!mark_member_seen(seen_fields, FOL_VNUM)
-                    || !reader.parse_integer(prototype_number)) {
+                if (!mark_member_seen(seen_fields, FOL_VNUM)) {
+                    return false;
+                }
+
+                if (!reader.parse_integer(prototype_number)) {
                     return false;
                 }
 
@@ -570,8 +624,11 @@ namespace {
 
             if (key == "mount_vnum") {
                 std::int32_t mount_number = 0;
-                if (!mark_member_seen(seen_fields, FOL_MOUNT_VNUM)
-                    || !reader.parse_integer(mount_number)) {
+                if (!mark_member_seen(seen_fields, FOL_MOUNT_VNUM)) {
+                    return false;
+                }
+
+                if (!reader.parse_integer(mount_number)) {
                     return false;
                 }
 
@@ -580,28 +637,43 @@ namespace {
             }
 
             if (key == "wimpy") {
-                return mark_member_seen(seen_fields, FOL_WIMPY)
-                    && reader.parse_integer(follower.wimpy);
+                if (!mark_member_seen(seen_fields, FOL_WIMPY)) {
+                    return false;
+                }
+
+                return reader.parse_integer(follower.wimpy);
             }
 
             if (key == "exp") {
-                return mark_member_seen(seen_fields, FOL_EXP)
-                    && reader.parse_integer(follower.experience);
+                if (!mark_member_seen(seen_fields, FOL_EXP)) {
+                    return false;
+                }
+
+                return reader.parse_integer(follower.experience);
             }
 
             if (key == "flag_config") {
-                return mark_member_seen(seen_fields, FOL_FLAG_CONFIG)
-                    && reader.parse_integer(follower.flag_config);
+                if (!mark_member_seen(seen_fields, FOL_FLAG_CONFIG)) {
+                    return false;
+                }
+
+                return reader.parse_integer(follower.flag_config);
             }
 
             if (key == "spare1") {
-                return mark_member_seen(seen_fields, FOL_SPARE1)
-                    && reader.parse_integer(follower.spare1);
+                if (!mark_member_seen(seen_fields, FOL_SPARE1)) {
+                    return false;
+                }
+
+                return reader.parse_integer(follower.spare1);
             }
 
             if (key == "spare2") {
-                return mark_member_seen(seen_fields, FOL_SPARE2)
-                    && reader.parse_integer(follower.spare2);
+                if (!mark_member_seen(seen_fields, FOL_SPARE2)) {
+                    return false;
+                }
+
+                return reader.parse_integer(follower.spare2);
             }
 
             if (key == "objects") {
@@ -621,7 +693,8 @@ namespace {
             return false;
         }
 
-        follower.source_element.assign(reader.slice_from(element_start));
+        const std::string_view slice = reader.slice_from(element_start);
+        follower.source_element.assign(slice);
         return true;
     }
 
@@ -640,12 +713,19 @@ namespace {
 
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "version") {
-                return mark_member_seen(root_seen, INV_VERSION)
-                    && reader.parse_integer(out_record.schema_version);
+                if (!mark_member_seen(root_seen, INV_VERSION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.schema_version);
             }
 
             if (key == "rent") {
-                return mark_member_seen(root_seen, INV_RENT) && read_rent(reader, out_record);
+                if (!mark_member_seen(root_seen, INV_RENT)) {
+                    return false;
+                }
+
+                return read_rent(reader, out_record);
             }
 
             if (key == "objects") {
@@ -741,7 +821,11 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
 
 bool try_direct_decode(std::string_view input, InventoryBundleRecord& out_record)
 {
-    return read_inventory_members(input, out_record) && validate_inventory(out_record);
+    if (!read_inventory_members(input, out_record)) {
+        return false;
+    }
+
+    return validate_inventory(out_record);
 }
 
 } // namespace rots::persistence_codec::detail

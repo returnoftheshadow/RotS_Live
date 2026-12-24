@@ -24,6 +24,6 @@ void build_hour_text(int hours, std::string& out_text);
 // build_hour_text() builds. Line endings are part of the output: some are "\r\n", some "\n\r".
 void build_time_report(const TimeSnapshot& snapshot, std::string_view hour_text,
     std::string& out_report);
-}
+} // namespace game_time_text
 
 #endif

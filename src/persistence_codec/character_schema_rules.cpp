@@ -11,18 +11,56 @@ namespace {
     // True when record's scalars and text fit the saved widths and lengths.
     [[nodiscard]] bool validate_scalars(const CharacterRecord& record) noexcept
     {
-        return record.schema_version == CHARACTER_SCHEMA_VERSION
-            && storage_keys::valid_character_name(record.name) && record.name.size() <= MAX_CHARACTER_NAME_LENGTH
-            && record.title.size() < TITLE_LIMIT && record.description.size() < DESCRIPTION_LIMIT
-            && has_no_null_byte(record.name) && has_no_null_byte(record.title)
-            && has_no_null_byte(record.description) && byte_range(record.race)
-            && byte_range(record.sex) && byte_range(record.bodytype)
-            && byte_range(record.language) && byte_range(record.level)
-            && byte_range(record.rerolls) && byte_range(record.freeze_level)
-            && fits_short(record.hometown) && fits_int32(record.birth)
-            && fits_int32(record.last_logon) && fits_int32(record.will_teach)
-            && fits_int32(record.color_mask) && valid_player_reference(record.owner)
-            && record.tactics >= MIN_TACTICS && record.tactics <= MAX_TACTICS
+        if (record.schema_version != CHARACTER_SCHEMA_VERSION) {
+            return false;
+        }
+
+        if (!storage_keys::valid_character_name(record.name)) {
+            return false;
+        }
+
+        if (record.name.size() > MAX_CHARACTER_NAME_LENGTH || record.title.size() >= TITLE_LIMIT
+            || record.description.size() >= DESCRIPTION_LIMIT) {
+            return false;
+        }
+
+        if (!has_no_null_byte(record.name)) {
+            return false;
+        }
+
+        if (!has_no_null_byte(record.title)) {
+            return false;
+        }
+
+        if (!has_no_null_byte(record.description)) {
+            return false;
+        }
+
+        if (!byte_range(record.race) || !byte_range(record.sex) || !byte_range(record.bodytype)) {
+            return false;
+        }
+
+        if (!byte_range(record.language) || !byte_range(record.level) || !byte_range(record.rerolls)) {
+            return false;
+        }
+
+        if (!byte_range(record.freeze_level) || !fits_short(record.hometown)) {
+            return false;
+        }
+
+        if (!fits_int32(record.birth) || !fits_int32(record.last_logon)) {
+            return false;
+        }
+
+        if (!fits_int32(record.will_teach) || !fits_int32(record.color_mask)) {
+            return false;
+        }
+
+        if (!valid_player_reference(record.owner)) {
+            return false;
+        }
+
+        return record.tactics >= MIN_TACTICS && record.tactics <= MAX_TACTICS
             && record.shooting >= MIN_SHOOTING && record.shooting <= MAX_SHOOTING
             && record.casting >= MIN_CASTING && record.casting <= MAX_CASTING
             && record.specialization >= 0 && record.specialization < SPECIALIZATION_LIMIT;
@@ -31,10 +69,23 @@ namespace {
     // True when abilities fit the saved signed-byte and short widths.
     [[nodiscard]] bool validate_abilities(const CharacterRecord::Abilities& abilities) noexcept
     {
-        return signed_byte(abilities.strength) && signed_byte(abilities.learning)
-            && signed_byte(abilities.intelligence) && signed_byte(abilities.will)
-            && signed_byte(abilities.dexterity) && signed_byte(abilities.constitution)
-            && fits_short(abilities.mana) && fits_short(abilities.move);
+        if (!signed_byte(abilities.strength) || !signed_byte(abilities.learning)) {
+            return false;
+        }
+
+        if (!signed_byte(abilities.intelligence) || !signed_byte(abilities.will)) {
+            return false;
+        }
+
+        if (!signed_byte(abilities.dexterity) || !signed_byte(abilities.constitution)) {
+            return false;
+        }
+
+        if (!fits_short(abilities.mana)) {
+            return false;
+        }
+
+        return fits_short(abilities.move);
     }
 
     // True when points has every bodypart and fits the saved widths.
@@ -44,17 +95,29 @@ namespace {
             return false;
         }
 
-        for (std::int32_t hit_value : points.bodypart_hit) {
+        for (const std::int32_t hit_value : points.bodypart_hit) {
             if (!byte_range(hit_value)) {
                 return false;
             }
         }
 
-        return fits_short(points.offense) && fits_short(points.damage)
-            && fits_short(points.energy_regen) && fits_short(points.parry)
-            && fits_short(points.dodge) && fits_short(points.encumbrance)
-            && fits_short(points.willpower) && fits_short(points.spell_pen)
-            && fits_short(points.spell_power);
+        if (!fits_short(points.offense) || !fits_short(points.damage)) {
+            return false;
+        }
+
+        if (!fits_short(points.energy_regen) || !fits_short(points.parry)) {
+            return false;
+        }
+
+        if (!fits_short(points.dodge) || !fits_short(points.encumbrance)) {
+            return false;
+        }
+
+        if (!fits_short(points.willpower) || !fits_short(points.spell_pen)) {
+            return false;
+        }
+
+        return fits_short(points.spell_power);
     }
 
     // True when record has every profession, each experience fits 32 bits, and points and coeff
@@ -66,9 +129,12 @@ namespace {
         }
 
         for (const CharacterRecord::Profession& profession : record.professions) {
-            if (!fits_int32(profession.experience)
-                || (profession.points != 0 && profession.coeff != 0
-                    && profession.points != profession.coeff)) {
+            if (!fits_int32(profession.experience)) {
+                return false;
+            }
+
+            if (profession.points != 0 && profession.coeff != 0
+                && profession.points != profession.coeff) {
                 return false;
             }
         }
@@ -81,21 +147,42 @@ namespace {
     {
         std::uint32_t ignored_mask = 0;
         std::uint32_t saved_affected_mask = 0;
-        if (!valid_flags(record.player_flags, PLAYER_FLAGS, ignored_mask)
-            || !valid_flags(record.preference_flags, PREFERENCE_FLAGS, ignored_mask)
-            || !valid_flags(record.affected_flags, AFFECTED_FLAGS, saved_affected_mask)
-            || !valid_flags(record.hide_flags, HIDE_FLAGS, ignored_mask)
-            || record.affects.size() > MAX_CHARACTER_AFFECTS) {
+        if (!valid_flags(record.player_flags, PLAYER_FLAGS, ignored_mask)) {
+            return false;
+        }
+
+        if (!valid_flags(record.preference_flags, PREFERENCE_FLAGS, ignored_mask)) {
+            return false;
+        }
+
+        if (!valid_flags(record.affected_flags, AFFECTED_FLAGS, saved_affected_mask)) {
+            return false;
+        }
+
+        if (!valid_flags(record.hide_flags, HIDE_FLAGS, ignored_mask)) {
+            return false;
+        }
+
+        if (record.affects.size() > MAX_CHARACTER_AFFECTS) {
             return false;
         }
 
         std::uint32_t combined_affected_mask = 0;
         for (const CharacterRecord::Affect& affect : record.affects) {
             std::uint32_t affect_mask = 0;
-            if (!byte_range(affect.time_phase) || !byte_range(affect.type)
-                || !fits_short(affect.modifier) || !fits_short(affect.location)
-                || !fits_short(affect.counter)
-                || !valid_flags(affect.flags, AFFECTED_FLAGS, affect_mask)) {
+            if (!byte_range(affect.time_phase) || !byte_range(affect.type)) {
+                return false;
+            }
+
+            if (!fits_short(affect.modifier) || !fits_short(affect.location)) {
+                return false;
+            }
+
+            if (!fits_short(affect.counter)) {
+                return false;
+            }
+
+            if (!valid_flags(affect.flags, AFFECTED_FLAGS, affect_mask)) {
                 return false;
             }
 
@@ -118,8 +205,11 @@ namespace {
         }
 
         if (color.mode == "truecolor") {
-            return byte_range(color.red) && byte_range(color.green) && byte_range(color.blue)
-                && color.value >= 0 && color.value <= MAX_ANSI16_COLOR_VALUE;
+            if (!byte_range(color.red) || !byte_range(color.green) || !byte_range(color.blue)) {
+                return false;
+            }
+
+            return color.value >= 0 && color.value <= MAX_ANSI16_COLOR_VALUE;
         }
 
         return false;
@@ -129,9 +219,15 @@ namespace {
     [[nodiscard]] bool validate_colors(const CharacterRecord& record) noexcept
     {
         for (const std::pair<const std::string, ColorSetting>& color_entry : record.colors) {
-            if (!known_color_key(color_entry.first)
-                || !validate_color_value(color_entry.second.foreground)
-                || !validate_color_value(color_entry.second.background)) {
+            if (!known_color_key(color_entry.first)) {
+                return false;
+            }
+
+            if (!validate_color_value(color_entry.second.foreground)) {
+                return false;
+            }
+
+            if (!validate_color_value(color_entry.second.background)) {
                 return false;
             }
         }
@@ -148,13 +244,13 @@ namespace {
             return false;
         }
 
-        for (std::int32_t language_value : record.talks) {
+        for (const std::int32_t language_value : record.talks) {
             if (!byte_range(language_value)) {
                 return false;
             }
         }
 
-        for (std::int32_t skill_value : record.skills) {
+        for (const std::int32_t skill_value : record.skills) {
             if (!byte_range(skill_value)) {
                 return false;
             }
@@ -166,10 +262,35 @@ namespace {
 
 bool validate_character(const CharacterRecord& record)
 {
-    return validate_scalars(record) && validate_abilities(record.temporary_abilities)
-        && validate_abilities(record.rolled_abilities) && validate_points(record.points)
-        && validate_professions(record) && validate_flags_and_affects(record)
-        && validate_colors(record) && validate_proficiencies(record);
+    if (!validate_scalars(record)) {
+        return false;
+    }
+
+    if (!validate_abilities(record.temporary_abilities)) {
+        return false;
+    }
+
+    if (!validate_abilities(record.rolled_abilities)) {
+        return false;
+    }
+
+    if (!validate_points(record.points)) {
+        return false;
+    }
+
+    if (!validate_professions(record)) {
+        return false;
+    }
+
+    if (!validate_flags_and_affects(record)) {
+        return false;
+    }
+
+    if (!validate_colors(record)) {
+        return false;
+    }
+
+    return validate_proficiencies(record);
 }
 
 } // namespace rots::persistence_codec::detail

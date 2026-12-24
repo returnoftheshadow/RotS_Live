@@ -28,12 +28,14 @@ namespace {
     constexpr std::size_t VICTIM_POINTS = 20;
     constexpr std::int32_t MAX_UNINDEXED_ID = 2'147'483'645;
 
-    bool earlier(const PkillRecord& left, const PkillRecord& right)
+    // Orders kill records by ascending occurrence timestamp.
+    [[nodiscard]] bool earlier(const PkillRecord& left, const PkillRecord& right)
     {
         return left.occurred_at < right.occurred_at;
     }
 
-    bool valid_levels(const KillRecords& records)
+    // True when every kill record's killer and victim levels fit an unsigned byte.
+    [[nodiscard]] bool valid_levels(const KillRecords& records)
     {
         constexpr std::uint8_t MAX_LEVEL = std::numeric_limits<std::uint8_t>::max();
         for (const PkillRecord& entry : records.entries) {
@@ -42,49 +44,61 @@ namespace {
                 return false;
             }
         }
+
         return true;
     }
 
-    // Read only complete rows. Invalid fields are independent and must both be reported.
-    bool append_row(std::string_view row, std::size_t index, DecodeIssues* issues, KillRecords& out_records)
+    // Appends one decoded 24-byte row to out_records.entries, reporting any nonpositive IDs in
+    // in_out_issues.
+    [[nodiscard]] bool append_row(
+        std::string_view row, std::size_t index, DecodeIssues* in_out_issues,
+        KillRecords& out_records)
     {
-        const std::int32_t killer = *legacy_word(row, KILLER_OFFSET);
-        const std::int32_t victim = *legacy_word(row, VICTIM_OFFSET);
+        const std::optional<std::int32_t> killer_word = legacy_word(row, KILLER_OFFSET);
+        const std::optional<std::int32_t> victim_word = legacy_word(row, VICTIM_OFFSET);
+        const std::int32_t killer = *killer_word;
+        const std::int32_t victim = *victim_word;
         if (killer <= 0 || victim <= 0) {
-            if (issues && killer <= 0) {
-                issues->report({ index + 1, index * ROW_BYTES + KILLER_OFFSET },
+            if (in_out_issues != nullptr && killer <= 0) {
+                in_out_issues->report({ index + 1, index * ROW_BYTES + KILLER_OFFSET },
                     DecodeField::KILLER, DecodeReason::NONPOSITIVE_ID);
             }
 
-            if (issues && victim <= 0) {
-                issues->report({ index + 1, index * ROW_BYTES + VICTIM_OFFSET },
+            if (in_out_issues != nullptr && victim <= 0) {
+                in_out_issues->report({ index + 1, index * ROW_BYTES + VICTIM_OFFSET },
                     DecodeField::VICTIM, DecodeReason::NONPOSITIVE_ID);
             }
+
             return false;
         }
 
-        if (issues && (killer > MAX_UNINDEXED_ID || victim > MAX_UNINDEXED_ID)) {
-            ++issues->wide_rows;
-            issues->wide_references += (killer > MAX_UNINDEXED_ID) + (victim > MAX_UNINDEXED_ID);
+        if (in_out_issues != nullptr && (killer > MAX_UNINDEXED_ID || victim > MAX_UNINDEXED_ID)) {
+            ++in_out_issues->wide_rows;
+            in_out_issues->wide_references
+                += (killer > MAX_UNINDEXED_ID) + (victim > MAX_UNINDEXED_ID);
         }
 
+        const std::optional<std::int32_t> occurred_word = legacy_word(row, 0);
+        const std::optional<std::int32_t> killer_points_word = legacy_word(row, KILLER_POINTS);
+        const std::optional<std::int32_t> victim_points_word = legacy_word(row, VICTIM_POINTS);
         PkillRecord record;
         record.killer = domain_ids::PersistentId { static_cast<std::uint32_t>(killer) };
         record.victim = domain_ids::PersistentId { static_cast<std::uint32_t>(victim) };
-        record.occurred_at = *legacy_word(row, 0);
+        record.occurred_at = *occurred_word;
         record.killer_level = static_cast<unsigned char>(row[KILLER_LEVEL]);
         record.victim_level = static_cast<unsigned char>(row[VICTIM_LEVEL]);
-        record.killer_points = *legacy_word(row, KILLER_POINTS);
-        record.victim_points = *legacy_word(row, VICTIM_POINTS);
+        record.killer_points = *killer_points_word;
+        record.victim_points = *victim_points_word;
         out_records.entries.push_back(record);
         return true;
     }
 
-    // Sort a permutation when reporting so locations follow the same tie decisions as rows.
-    void order_history(KillRecords& in_out_records, DecodeIssues* issues)
+    // Sorts in_out_records by ascending time, appending output-order positions to
+    // out_issues->positions when supplied.
+    void order_history(KillRecords& in_out_records, DecodeIssues* out_issues)
     {
         std::vector<PkillRecord>& entries = in_out_records.entries;
-        if (!issues) {
+        if (out_issues == nullptr) {
             std::stable_sort(entries.begin(), entries.end(), earlier);
             return;
         }
@@ -97,27 +111,30 @@ namespace {
 
         std::vector<PkillRecord> sorted;
         sorted.reserve(order.size());
-        issues->positions.reserve(order.size());
+        out_issues->positions.reserve(order.size());
         for (const std::size_t index : order) {
             sorted.push_back(entries[index]);
-            issues->positions.push_back({ index + 1, index * ROW_BYTES });
+            out_issues->positions.push_back({ index + 1, index * ROW_BYTES });
         }
+
         entries = std::move(sorted);
     }
 } // namespace
 
-Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* issues)
+Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* out_issues)
 {
     const std::size_t count = bytes.size() / ROW_BYTES;
     if (bytes.size() > MAX_LEGACY_BYTES || count > MAX_ENTRIES) {
-        if (issues) {
-            issues->complete = false;
-            auto field = DecodeField::RECORD;
+        if (out_issues != nullptr) {
+            out_issues->complete = false;
+            DecodeField field = DecodeField::RECORD;
             if (bytes.size() > MAX_LEGACY_BYTES) {
                 field = DecodeField::FILE_SIZE;
             }
-            issues->report({ }, field, DecodeReason::LIMIT);
+
+            out_issues->report({ }, field, DecodeReason::LIMIT);
         }
+
         return Result<KillRecords>::failure(CodecError::INVALID_RECORD);
     }
 
@@ -126,16 +143,17 @@ Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* is
     bool valid = true;
     for (std::size_t index = 0; index < count; ++index) {
         const std::string_view row = bytes.substr(index * ROW_BYTES, ROW_BYTES);
-        if (!append_row(row, index, issues, records)) {
+        if (!append_row(row, index, out_issues, records)) {
             valid = false;
         }
     }
 
     if (bytes.size() % ROW_BYTES != 0) {
-        if (issues) {
-            issues->complete = false;
-            issues->report({ count + 1, count * ROW_BYTES }, DecodeField::RECORD, DecodeReason::TRUNCATED);
+        if (out_issues != nullptr) {
+            out_issues->complete = false;
+            out_issues->report({ count + 1, count * ROW_BYTES }, DecodeField::RECORD, DecodeReason::TRUNCATED);
         }
+
         return Result<KillRecords>::failure(CodecError::MALFORMED);
     }
 
@@ -143,7 +161,7 @@ Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* is
         return Result<KillRecords>::failure(CodecError::INVALID_RECORD);
     }
 
-    order_history(records, issues);
+    order_history(records, out_issues);
     return Result<KillRecords>::success(std::move(records));
 }
 
@@ -151,7 +169,7 @@ Result<KillRecords> decode_kills(std::string_view bytes)
 {
     Result<KillRecords> decoded = operational_json::decode<KillRecords>(bytes, FIELDS);
     const KillRecords* records = decoded.value();
-    if (!records) {
+    if (records == nullptr) {
         return decoded;
     }
 
@@ -159,7 +177,9 @@ Result<KillRecords> decode_kills(std::string_view bytes)
         return Result<KillRecords>::failure(CodecError::INVALID_RECORD);
     }
 
-    if (std::is_sorted(records->entries.begin(), records->entries.end(), earlier)) {
+    const bool already_sorted
+        = std::is_sorted(records->entries.begin(), records->entries.end(), earlier);
+    if (already_sorted) {
         return decoded;
     }
 
@@ -170,11 +190,17 @@ Result<KillRecords> decode_kills(std::string_view bytes)
 
 Result<std::string> encode_kills(const KillRecords& records, std::size_t max_bytes)
 {
-    if (records.entries.size() > MAX_ENTRIES || !valid_levels(records)) {
+    if (records.entries.size() > MAX_ENTRIES) {
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
-    if (std::is_sorted(records.entries.begin(), records.entries.end(), earlier)) {
+    if (!valid_levels(records)) {
+        return Result<std::string>::failure(CodecError::INVALID_RECORD);
+    }
+
+    const bool already_sorted
+        = std::is_sorted(records.entries.begin(), records.entries.end(), earlier);
+    if (already_sorted) {
         return operational_json::encode(records, FIELDS, max_bytes);
     }
 
@@ -185,7 +211,11 @@ Result<std::string> encode_kills(const KillRecords& records, std::size_t max_byt
 
 Result<std::size_t> measure_kills(const KillRecords& records, std::size_t max_bytes)
 {
-    if (records.entries.size() > MAX_ENTRIES || !valid_levels(records)) {
+    if (records.entries.size() > MAX_ENTRIES) {
+        return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
+    }
+
+    if (!valid_levels(records)) {
         return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
     }
 

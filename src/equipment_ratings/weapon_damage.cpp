@@ -24,12 +24,13 @@ namespace {
     constexpr std::int64_t RATED_STRENGTH = 2 * 20;
     constexpr std::int64_t RATED_SPEED_LIMIT = 225;
 
-    // A weapon's two bonuses after the adjustment for its type.
+    // Type-adjusted combat bonuses used when weighting a weapon's damage.
     struct Bonuses {
-        std::int64_t offense; // Offensive bonus.
-        std::int64_t parry; // Parry bonus.
+        std::int64_t offense = 0; // Offensive bonus after weapon-type adjustment.
+        std::int64_t parry = 0; // Parry bonus after weapon-type adjustment.
     };
 
+    // Applies weapon-type-specific adjustments to the weapon's offensive and parry bonuses.
     Bonuses adjust_for_type(const WeaponStats& weapon)
     {
         Bonuses bonuses { weapon.offense, weapon.parry };
@@ -118,6 +119,7 @@ namespace {
         return limit + excess / 4 * 3 + excess % 4 * 3 / 4;
     }
 
+    // Converts value to int, or returns std::nullopt if it falls outside int's range.
     std::optional<int> fit_into_int(std::int64_t value)
     {
         if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
@@ -140,18 +142,39 @@ std::optional<int> weapon_damage_tenths(const WeaponStats& weapon)
     }
 
     const Bonuses bonuses = adjust_for_type(weapon);
-    const std::int64_t from_parry = 40 + static_cast<std::int64_t>(weapon.level) - weigh_parry(bonuses.parry);
-    const std::int64_t from_offense = 50 - weigh_offense(bonuses.offense);
+    const std::int64_t weighed_parry = weigh_parry(bonuses.parry);
+    const std::int64_t from_parry = 40 + static_cast<std::int64_t>(weapon.level) - weighed_parry;
+    const std::int64_t weighed_offense = weigh_offense(bonuses.offense);
+    const std::int64_t from_offense = 50 - weighed_offense;
     const std::int64_t bulk = weapon.bulk;
-    const std::int64_t from_bulk = 20 - (bulk >= 3 ? bulk - 3 : 3 - bulk);
+    std::int64_t bulk_distance = 0;
+    if (bulk >= 3) {
+        bulk_distance = bulk - 3;
+    } else {
+        bulk_distance = 3 - bulk;
+    }
+    const std::int64_t from_bulk = 20 - bulk_distance;
 
     std::int64_t damage = 0;
-    if (!checked_multiply(from_parry, from_offense, damage) || !checked_multiply(damage, 4, damage)
-        || !checked_multiply(damage / 3, from_bulk, damage)
-        || !checked_multiply(damage / 20 / energy, 3, damage)) {
+    if (!checked_multiply(from_parry, from_offense, damage)) {
         return std::nullopt;
     }
-    return fit_into_int(soften_above(soften_above(damage, 70), 90));
+
+    if (!checked_multiply(damage, 4, damage)) {
+        return std::nullopt;
+    }
+
+    if (!checked_multiply(damage / 3, from_bulk, damage)) {
+        return std::nullopt;
+    }
+
+    if (!checked_multiply(damage / 20 / energy, 3, damage)) {
+        return std::nullopt;
+    }
+
+    const std::int64_t first_softened = soften_above(damage, 70);
+    const std::int64_t softened = soften_above(first_softened, 90);
+    return fit_into_int(softened);
 }
 
 } // namespace rots::equipment_ratings

@@ -5,7 +5,9 @@
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -28,7 +30,7 @@ namespace {
         std::string_view bytes; // Borrowed from the original snapshot.
         std::size_t position = 0; // One-based snapshot position, kept when a version is resolved.
     };
-    using Source = std::map<std::string, Input>;
+    using Source = std::map<std::string, Input, std::less<>>;
     using Identity = domain_ids::PersistentId;
     // File under the root that holds the highest player ID issued or reserved.
     constexpr std::string_view COUNTER = "player-id";
@@ -44,8 +46,12 @@ namespace {
     bool account_key(std::string_view key, const AccountRecord& account)
     {
         const std::string& name = account.account_name;
-        return key == game_account_folder(account.normalized_email) + "account.json"
-            || key == filed_path("accounts", name, ".json");
+        const std::string folder = game_account_folder(account.normalized_email);
+        if (key == folder + "account.json") {
+            return true;
+        }
+        const std::string flat = filed_path("accounts", name, ".json");
+        return key == flat;
     }
 
     // True when path is basename, optionally below plain subdirectories.
@@ -87,8 +93,8 @@ namespace {
         // none. Having neither is an error only for the player file. JSON must encode back to
         // the same bytes. A nonzero indexed_id must match the ID in the player record.
         template <class Record>
-        bool asset_file(CharacterKey key, const std::string& source, std::string_view extension,
-            const std::string& legacy, Result<Record> (*decode)(std::string_view),
+        bool asset_file(CharacterKey key, std::string_view source, std::string_view extension,
+            std::string_view legacy, Result<Record> (*decode)(std::string_view),
             Result<Record> (*convert)(std::string_view),
             Result<std::string> (*encode)(const Record&), std::uint64_t indexed_id = 0)
         {
@@ -143,9 +149,18 @@ namespace {
             const std::uint64_t number = record.persistent_id.value();
             const std::uint64_t owner = referenced_id(record.owner);
             highest = std::max({ highest, number, owner });
-            return number && normalize(record.name) == key.name && ids.insert(number).second;
+            if (number == 0) {
+                return false;
+            }
+            const std::string normalized_name = normalize(record.name);
+            if (normalized_name != key.name) {
+                return false;
+            }
+            const bool inserted = ids.insert(number).second;
+            return inserted;
         }
 
+        // Raise highest to cover any victim IDs referenced in the exploit history.
         bool observe(CharacterKey, const ExploitHistory& history)
         {
             for (const ExploitEntry& entry : history.entries) {
@@ -155,6 +170,7 @@ namespace {
             return true;
         }
 
+        // Raise highest to cover any loader IDs referenced in the inventory or its followers.
         bool observe(CharacterKey, const InventoryBundleRecord& inventory)
         {
             const std::uint64_t loader = largest_loader(inventory);
@@ -169,20 +185,21 @@ namespace {
         {
             // The server's player index reads only this many bytes of a filename. Never
             // attribute a longer, partially indexed name to an ID.
-            constexpr std::size_t indexed_name_length = 79;
+            constexpr std::size_t INDEXED_NAME_LENGTH = 79;
             const std::string prefix = flat + ".";
             const auto first = sources.lower_bound(prefix);
             if (first == sources.end() || first->first.find(prefix) != 0) {
                 return true;
             }
             const std::size_t basename = first->first.rfind('/') + 1;
-            if (first->first.size() - basename > indexed_name_length) {
+            if (first->first.size() - basename > INDEXED_NAME_LENGTH) {
                 return fail(first->second.position, Reason::INVALID_RECORD);
             }
             // The legacy player table takes its identity from the filename.
             // Reading from the player's own name on refuses a file inside a folder named like one.
             const std::size_t file_start = flat.rfind('/') + 1;
-            const std::optional<LegacyPlayerFileName> name = parse_player_file_name(first->first.substr(file_start));
+            const std::string_view file_name = std::string_view(first->first).substr(file_start);
+            const std::optional<LegacyPlayerFileName> name = parse_player_file_name(file_name);
             if (!name || name->fields != PlayerFileFields::NUMBERS || name->indexed_id == 0
                 || name->indexed_id > LEGACY_LIMIT) {
                 return fail(first->second.position, Reason::INVALID_RECORD);
@@ -219,24 +236,40 @@ namespace {
                 return fail(issue.position, Reason::IDENTITY_CONFLICT);
             }
 
-            if (!asset_file(key, prefix + link.character_path, CHARACTER_SUFFIX,
-                    player_file, decode_character, LegacyMigrationAdapter::player,
-                    encode_character, indexed_id)
-                || !asset_file(key, prefix + link.object_path, INVENTORY_SUFFIX,
-                    filed_path("plrobjs", name, LEGACY_INVENTORY_SUFFIX), decode_inventory,
-                    LegacyMigrationAdapter::inventory, encode_inventory)
-                || !asset_file(key, prefix + link.exploits_path, EXPLOITS_SUFFIX,
-                    filed_path("exploits", name, LEGACY_EXPLOITS_SUFFIX), decode_exploits,
-                    LegacyMigrationAdapter::exploits, encode_exploits)) {
+            const std::string character_source = prefix + link.character_path;
+            const bool imported_character = asset_file(key, character_source, CHARACTER_SUFFIX,
+                player_file, decode_character, LegacyMigrationAdapter::player,
+                encode_character, indexed_id);
+            if (!imported_character) {
+                return false;
+            }
+
+            const std::string object_source = prefix + link.object_path;
+            const std::string legacy_inventory
+                = filed_path("plrobjs", name, LEGACY_INVENTORY_SUFFIX);
+            const bool imported_inventory = asset_file(key, object_source, INVENTORY_SUFFIX,
+                legacy_inventory, decode_inventory, LegacyMigrationAdapter::inventory,
+                encode_inventory);
+            if (!imported_inventory) {
+                return false;
+            }
+
+            const std::string exploits_source = prefix + link.exploits_path;
+            const std::string legacy_exploits
+                = filed_path("exploits", name, LEGACY_EXPLOITS_SUFFIX);
+            const bool imported_exploits = asset_file(key, exploits_source, EXPLOITS_SUFFIX,
+                legacy_exploits, decode_exploits, LegacyMigrationAdapter::exploits,
+                encode_exploits);
+            if (!imported_exploits) {
                 return false;
             }
 
             if (legacy) {
                 // The server's own account migration gives a character without these files an
                 // empty crash save and an empty history.
-                constexpr std::int32_t crash_save_code = 1; // RENT_CRASH in structs.h.
+                constexpr std::int32_t CRASH_SAVE_CODE = 1; // RENT_CRASH in structs.h.
                 InventoryBundleRecord empty;
-                empty.rent_code = crash_save_code;
+                empty.rent_code = CRASH_SAVE_CODE;
                 const Result<std::string> inventory = encode_inventory(empty);
                 const Result<std::string> history = encode_exploits({ });
                 if (!inventory || !history) {
@@ -270,12 +303,21 @@ namespace {
                 return fail(position, Reason::INVALID_RECORD);
             }
 
-            if (!valid_email(owner.normalized_email) || !account_key(file.key, owner)) {
+            if (!valid_email(owner.normalized_email)) {
+                return fail(position, Reason::INVALID_LINK);
+            }
+
+            if (!account_key(file.key, owner)) {
                 return fail(position, Reason::INVALID_LINK);
             }
             const disk::path path = account_directory(owner.normalized_email) / "account.json";
-            if (!accounts.insert(owner.account_name).second
-                || !outputs.emplace(path, file.bytes).second) {
+            const bool unique_account = accounts.insert(owner.account_name).second;
+            if (!unique_account) {
+                return fail(position, Reason::IDENTITY_CONFLICT);
+            }
+
+            const bool unique_output = outputs.emplace(path, file.bytes).second;
+            if (!unique_output) {
                 return fail(position, Reason::IDENTITY_CONFLICT);
             }
 
@@ -290,9 +332,13 @@ namespace {
                 }
             }
             const std::string prefix = game_account_folder(owner.normalized_email);
-            for (const std::string side :
-                { "vault_light.json", "vault_dark.json", "vault_third.json" }) {
-                const auto vault = sources.find(prefix + side);
+            constexpr std::array<std::string_view, 3> VAULT_SIDES {
+                "vault_light.json", "vault_dark.json", "vault_third.json"
+            };
+            for (const std::string_view side : VAULT_SIDES) {
+                std::string key = prefix;
+                key.append(side);
+                const auto vault = sources.find(key);
                 if (vault != sources.end()) {
                     const Result<BankVaultRecord> loaded = decode_vault(vault->second.bytes);
                     if (!loaded) {

@@ -15,11 +15,11 @@ namespace rots::catalog_exporters {
 
 // A validated choice of tables in display order.
 struct CatalogSelection {
-    std::size_t matches = 0; // Matches before the first all keyword or the end of input.
-    std::vector<std::size_t> keys; // Selected indices into immutable table definitions.
+    std::size_t matches = 0; // Matches counted before the first all keyword or end of input.
+    std::vector<std::size_t> keys; // Selected table identifiers in display order.
 };
 
-// Receives regular table events only. Titles are borrowed only during the callback.
+// Observer for regular table rendering events. Title views are valid only during each callback.
 class CatalogProgress {
 public:
     virtual ~CatalogProgress() = default;
@@ -31,32 +31,34 @@ public:
     virtual void end_table(std::string_view title, std::size_t count) = 0;
 };
 
-// Counts regular tables separately from the problem appendix.
+// Summary counts and problem parents produced by rendering an object catalog.
 struct CatalogReport {
     std::size_t tables = 0; // Regular tables rendered.
     std::size_t entries = 0; // Regular rows including visible skins.
     std::vector<domain_ids::ObjVnum> problems; // Problem parents only, in display order.
 };
 
-// Identifies the failing export operation.
+// Category of failure returned by table selection or rendering.
 enum class CatalogError {
-    INVALID_SELECTION, // No usable selector.
+    INVALID_SELECTION, // No usable selector or malformed selection keys.
     UNSUPPORTED_OBJECT, // A required display value is unavailable.
     OUTPUT_FAILED // The stream rejected output.
 };
 
-// Gives the caller a safe location without embedding world text.
+// Describes a selection or rendering failure without embedding world text.
 struct CatalogFailure {
-    CatalogError category; // Determines the adapter response.
-    std::optional<std::size_t> ordinal; // One-based input position when known.
+    CatalogError category; // Kind of failure that occurred.
+    std::optional<std::size_t> ordinal; // One-based input position when applicable.
 };
 
-// Resolves keywords before opening output. The first all ends parsing and keeps earlier matches.
+// Resolves whitespace-separated category keywords into an ordered table selection. Stops at the
+// first all keyword while keeping earlier matches; returns INVALID_SELECTION when nothing matches.
 [[nodiscard]] outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(
     std::string_view keywords);
 
-// Borrows inputs and optional observer synchronously. On failure discard partial output.
-// The caller checks flush, close and publication even when rendering succeeds.
+// Renders the selected object tables as HTML to destination and returns a summary report.
+// Notifies progress (when non-null) synchronously for regular tables and rows. On failure,
+// callers should discard partial output; on success, callers remain responsible for flush/close.
 [[nodiscard]] outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     const std::vector<persistence_dto::WorldObjDef>& objects,
     const CatalogSelection& selection, std::ostream& destination, CatalogProgress* progress);

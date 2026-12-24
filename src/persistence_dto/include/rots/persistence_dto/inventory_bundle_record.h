@@ -13,10 +13,8 @@ namespace rots::persistence_dto {
 struct InventoryBundleRecord {
     // One saved command expansion.
     struct Alias {
-        // Word the player types (1-19 characters) and the command run in its place.
-        std::string keyword;
-        std::string command;
-
+        std::string keyword; // Trigger word typed by the player (1-19 characters).
+        std::string command; // Expanded command executed in place of keyword.
         std::string source_element { }; // This element's JSON as read; empty for a new one.
     };
 
@@ -24,32 +22,24 @@ struct InventoryBundleRecord {
     struct Follower {
         domain_ids::MobVnum prototype { 0 }; // Vnum of the follower.
         domain_ids::MobVnum mount { 0 }; // Vnum of its mount; 0 or less when unmounted.
-
-        // Flee threshold and experience when saved; the server does not restore either.
-        std::int32_t wimpy = 0;
-        std::int32_t experience = 0;
+        std::int32_t wimpy = 0; // Saved flee threshold retained for round-trip compatibility.
+        std::int32_t experience = 0; // Saved follower experience retained for round-trip compatibility.
 
         // Kind of follower: 0 mount or any other, 1 orc friend, 2 tamed, 3 guardian.
         std::int32_t flag_config = 0;
 
-        // Unused fields of the old record, kept for round trips.
-        std::int32_t spare1 = 0;
-        std::int32_t spare2 = 0;
-
+        std::int32_t spare1 = 0; // Reserved legacy field retained for round-trip compatibility.
+        std::int32_t spare2 = 0; // Reserved legacy field retained for round-trip compatibility.
         std::vector<ObjectRecord> objects; // Gear in saved order.
         std::string source_element { }; // This element's JSON as read; empty for a new one.
     };
 
-    std::uint32_t schema_version = 2; // Explicit enchantments from revision two.
+    std::uint32_t schema_version = 2; // Inventory JSON revision; revision 2 stores explicit enchantments.
     std::int64_t saved_at = 0; // Unix seconds.
     std::int32_t rent_code = 0; // RENT_* reason for the save.
     std::vector<ObjectRecord> objects; // Worn, carried and nested items.
-
-    // Hourly rate behind the rent charged at the next login, and the copper carried. Only rent and
-    // idle saves set them; other saves may hold arbitrary values.
-    std::int32_t net_cost_per_hour = 0;
-    std::int32_t gold = 0;
-
+    std::int32_t net_cost_per_hour = 0; // Hourly rent rate charged on next login; set by rent and idle saves.
+    std::int32_t gold = 0; // Copper carried at save time; set by rent and idle saves.
     std::int32_t item_count = 0; // Header count, independent of flattened records.
 
     // Unused fields of the old rent header, kept for round trips.

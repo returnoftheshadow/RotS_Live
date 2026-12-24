@@ -8,7 +8,7 @@
 
 namespace rots::storage_fs {
 
-// Only batch positions identify staged targets.
+// Identifies which kind of store operation produced a FileIssue.
 enum class FileScope {
     ROOT, // Store root, with no item.
     SINGLE, // One independent key.
@@ -34,7 +34,7 @@ struct FileIssue {
 class FileIssueSink {
 public:
     virtual ~FileIssueSink() = default;
-    // Copy the issue into bounded storage without allocation, I/O or reentry.
+    // Copy the issue into bounded storage without allocation, I/O, or calling back into the store.
     virtual void record(const FileIssue& issue) noexcept = 0;
 };
 

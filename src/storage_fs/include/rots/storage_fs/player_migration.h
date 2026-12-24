@@ -1,11 +1,13 @@
 #ifndef ROTS_STORAGE_FS_PLAYER_MIGRATION_H
 #define ROTS_STORAGE_FS_PLAYER_MIGRATION_H
+
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_fs/snapshot_file.h"
 #include <cstddef>
 
 namespace rots::storage_fs {
+
 // Diagnostic for an input rejection. Never includes names, paths or record bytes.
 struct MigrationIssue {
     // Why an input was rejected.
@@ -24,15 +26,12 @@ struct MigrationIssue {
     Reason reason = Reason::NONE; // None unless an input caused the failure.
 };
 
-// Offline imports use plan_player_import instead; this older importer fills PlayerFiles' own layout.
-// Import a complete set of accounts and owned assets into an exclusive empty scratch root.
-// A legacy character must be assigned to exactly one roster. Unowned, ambiguous or
-// malformed inputs abort the whole import. An identical completed import changes nothing.
-// A published or interrupted import invalidates existing character indexes.
-// Historical .migration.json sidecars are opaque backups, copied byte-for-byte without parsing.
-// Invalid input is CORRUPT_DATA or CONFLICT; a destination that differs from the import is
-// CONFLICT. Inspect interrupted batches before retrying.
-// Optional out_issue is reset on every call. A missing file points to the referring account.
+// Imports accounts and owned assets into PlayerFiles' layout under an exclusive empty scratch
+// root (for the game's folders, use plan_player_import instead). Unowned, ambiguous or malformed
+// inputs fail with CORRUPT_DATA or CONFLICT; an identical completed import changes nothing, while
+// a differing destination is CONFLICT and interrupted batches require inspection before retry.
+// Historical .migration.json sidecars stay opaque byte-for-byte backups. Optional out_issue is
+// reset on every call, pointing to the referring account when a character file is missing.
 [[nodiscard]] storage_ports::StoreStatus migrate_players(AtomicFileStore& scratch,
     const std::vector<SnapshotFile>& snapshot, MigrationIssue* out_issue = nullptr);
 
@@ -42,6 +41,7 @@ struct MigrationIssue {
 // recovery before resuming.
 [[nodiscard]] storage_ports::StoreResult<domain_ids::PersistentId> allocate_player_id(
     AtomicFileStore& scratch);
+
 } // namespace rots::storage_fs
 
 #endif

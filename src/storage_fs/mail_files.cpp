@@ -26,7 +26,8 @@ namespace {
             }
 
             const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(letter.recipient_name);
-            if (!folded || *folded.value() != std::get<std::string_view>(recipient)) {
+            const std::string_view expected_name = std::get<std::string_view>(recipient);
+            if (!folded || *folded.value() != expected_name) {
                 return false;
             }
         }
@@ -45,7 +46,7 @@ std::filesystem::path mailbox_key(MailStore::Recipient recipient)
         return "mail/id-" + std::to_string(number) + ".json";
     }
 
-    const auto name = std::get<std::string_view>(recipient);
+    const std::string_view name = std::get<std::string_view>(recipient);
     const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(name);
     if (!folded || *folded.value() != name) {
         return { };

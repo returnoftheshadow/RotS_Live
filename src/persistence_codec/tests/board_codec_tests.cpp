@@ -22,6 +22,8 @@ namespace {
                               R"({"message_number":2,"posted_at":100,"heading_hex":"54776f","body_hex":"3c7261773e0a0de90d210a","level":17},)"
                               R"({"message_number":5,"posted_at":-1,"heading_hex":"466976652026203c6d6f72653e","body_hex":"","level":31}]})"sv;
 
+    // Expects decode_legacy_board to reject GENERAL with one byte replaced at offset,
+    // both with and without a diagnostics collector.
     void expect_bad_byte(std::size_t offset, char replacement, DecodeField field,
         std::size_t item, std::size_t field_offset)
     {
@@ -38,7 +40,8 @@ namespace {
         EXPECT_EQ(first.source.item, item);
         EXPECT_EQ(first.source.offset, field_offset);
         EXPECT_EQ(first.field, field);
-        EXPECT_FALSE(decode_legacy_board(bytes, 500));
+        const Result<BoardRecord> silent = decode_legacy_board(bytes, 500);
+        EXPECT_FALSE(silent);
     }
 
     // Pins MAX_EDITED_TEXT_BYTES as a literal, independently of the header.
@@ -54,7 +57,7 @@ namespace {
         }
     }
 
-    // A one-post legacy board whose body holds length bytes, independently of the decoder.
+    // Returns a one-post legacy board whose body holds length bytes, independently of the decoder.
     std::string single_post_board(std::size_t length)
     {
         std::string bytes;
@@ -106,7 +109,8 @@ TEST(BoardCodec, MatchesAllLegacyBoardIdentitiesAndCapacities)
     ASSERT_EQ(catalog.size(), std::size(EXPECTED));
     for (std::size_t index = 0; index < catalog.size(); ++index) {
         SCOPED_TRACE(index);
-        EXPECT_EQ(find_board(EXPECTED[index].vnum), &catalog[index]);
+        const BoardDefinition* found = find_board(EXPECTED[index].vnum);
+        EXPECT_EQ(found, &catalog[index]);
         EXPECT_EQ(catalog[index].vnum, EXPECTED[index].vnum);
         EXPECT_EQ(catalog[index].short_name, EXPECTED[index].short_name);
         EXPECT_EQ(catalog[index].title, EXPECTED[index].title);
@@ -147,8 +151,11 @@ TEST(BoardCodec, PreservesDisplayOrderGapsAndCounter)
         const Result<std::size_t> measured = measure_board(board, DOCUMENT.size(), 500);
         ASSERT_TRUE(measured);
         EXPECT_EQ(*measured.value(), DOCUMENT.size());
-        EXPECT_FALSE(encode_board(board, DOCUMENT.size() - 1, 500));
-        EXPECT_FALSE(measure_board(board, DOCUMENT.size() - 1, 500));
+        const std::size_t short_limit = DOCUMENT.size() - 1;
+        const Result<std::string> too_short_encoded = encode_board(board, short_limit, 500);
+        EXPECT_FALSE(too_short_encoded);
+        const Result<std::size_t> too_short_measured = measure_board(board, short_limit, 500);
+        EXPECT_FALSE(too_short_measured);
     }
 }
 
@@ -157,7 +164,8 @@ TEST(BoardCodec, RefusesEveryTruncationAndTrailingBytes)
     for (std::size_t length = 0; length < GENERAL.size(); ++length) {
         SCOPED_TRACE(length);
         DecodeIssues issues;
-        const Result<BoardRecord> decoded = decode_legacy_board(GENERAL.substr(0, length), 500, &issues);
+        const std::string_view truncated = GENERAL.substr(0, length);
+        const Result<BoardRecord> decoded = decode_legacy_board(truncated, 500, &issues);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), CodecError::MALFORMED);
         EXPECT_FALSE(issues.complete);
@@ -166,7 +174,8 @@ TEST(BoardCodec, RefusesEveryTruncationAndTrailingBytes)
         EXPECT_EQ(issues.details.front().reason, DecodeReason::TRUNCATED);
     }
 
-    const Result<BoardRecord> extra = decode_legacy_board(std::string(GENERAL) + "x", 500);
+    const std::string with_extra = std::string(GENERAL) + "x";
+    const Result<BoardRecord> extra = decode_legacy_board(with_extra, 500);
     ASSERT_FALSE(extra);
     EXPECT_EQ(*extra.error(), CodecError::MALFORMED);
 }
@@ -187,8 +196,10 @@ TEST(BoardCodec, RejectsInvalidNumbersAndUnrepresentableTexts)
     EXPECT_FALSE(decode_legacy_board("\xff\xff\xff\xff\0\0\0\0"sv, 500));
     EXPECT_FALSE(decode_legacy_board("\xf5\x01\0\0\0\0\0\0"sv, 500));
     std::string duplicate(DOCUMENT);
-    duplicate.replace(duplicate.find("number\":5"), 9, "number\":2");
-    EXPECT_FALSE(decode_board(duplicate, 500));
+    const std::size_t number_position = duplicate.find("number\":5");
+    duplicate.replace(number_position, 9, "number\":2");
+    const Result<BoardRecord> duplicate_decoded = decode_board(duplicate, 500);
+    EXPECT_FALSE(duplicate_decoded);
 }
 
 TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
@@ -266,9 +277,11 @@ TEST(BoardCodec, AcceptsLegacyBodiesUpToTheEditorsLongestText)
     const std::string longest_board = single_post_board(LONGEST_EDITOR_TEXT);
     const Result<BoardRecord> accepted = decode_legacy_board(longest_board, 100);
     ASSERT_TRUE(accepted);
-    ASSERT_EQ(accepted.value()->entries.size(), 1u);
-    EXPECT_EQ(accepted.value()->entries.front().body, std::string(LONGEST_EDITOR_TEXT, 'b'));
-    EXPECT_TRUE(encode_board(*accepted.value(), MAX_JSON_BYTES, 100));
+    const BoardRecord& accepted_board = *accepted.value();
+    ASSERT_EQ(accepted_board.entries.size(), 1u);
+    EXPECT_EQ(accepted_board.entries.front().body, std::string(LONGEST_EDITOR_TEXT, 'b'));
+    const Result<std::string> encoded = encode_board(accepted_board, MAX_JSON_BYTES, 100);
+    EXPECT_TRUE(encoded);
 
     DecodeIssues issues;
     const std::string oversized_board = single_post_board(LONGEST_EDITOR_TEXT + 1);
@@ -328,14 +341,18 @@ TEST(BoardExport, ExpandsEveryNewlineInTheLongestHistoricalPostWithinTheExactBud
     }
     expected += "<br><br>";
 
-    const Result<BoardExportSizes> sizes = measure_board_exports(*general, board, expected.size());
+    const std::size_t expected_size = expected.size();
+    const Result<BoardExportSizes> sizes = measure_board_exports(*general, board, expected_size);
     ASSERT_TRUE(sizes);
-    EXPECT_EQ(sizes.value()->html, expected.size());
-    const Result<BoardExports> rendered = render_board(*general, board, expected.size());
+    EXPECT_EQ(sizes.value()->html, expected_size);
+    const Result<BoardExports> rendered = render_board(*general, board, expected_size);
     ASSERT_TRUE(rendered);
     EXPECT_EQ(rendered.value()->html, expected);
-    EXPECT_FALSE(measure_board_exports(*general, board, expected.size() - 1));
-    EXPECT_FALSE(render_board(*general, board, expected.size() - 1));
+    const std::size_t short_limit = expected_size - 1;
+    const Result<BoardExportSizes> too_short_sizes = measure_board_exports(*general, board, short_limit);
+    EXPECT_FALSE(too_short_sizes);
+    const Result<BoardExports> too_short_rendered = render_board(*general, board, short_limit);
+    EXPECT_FALSE(too_short_rendered);
 }
 
 TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
@@ -344,7 +361,8 @@ TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
     ASSERT_NE(general, nullptr);
     const Result<BoardRecord> decoded = decode_board(DOCUMENT, general->capacity);
     ASSERT_TRUE(decoded);
-    const Result<BoardExports> rendered = render_board(*general, *decoded.value(), MAX_JSON_BYTES);
+    const BoardRecord& board = *decoded.value();
+    const Result<BoardExports> rendered = render_board(*general, board, MAX_JSON_BYTES);
     ASSERT_TRUE(rendered);
     const BoardExports& files = *rendered.value();
     EXPECT_EQ(files.index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r"
@@ -355,19 +373,24 @@ TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
                           "<b><u><A NAME=\"Message2\">Message   2, Two</A></u></b><BR>"
                           "<raw><br>\xe9!<br><br><br>"
                           "<b><u><A NAME=\"Message5\">Message   5, Five & <more></A></u></b><BR><br><br>");
-    const Result<BoardExportSizes> sizes = measure_board_exports(*general, *decoded.value(), files.html.size());
+    const std::size_t html_size = files.html.size();
+    const Result<BoardExportSizes> sizes = measure_board_exports(*general, board, html_size);
     ASSERT_TRUE(sizes);
     EXPECT_EQ(sizes.value()->index, files.index.size());
-    EXPECT_EQ(sizes.value()->html, files.html.size());
-    EXPECT_FALSE(render_board(*general, *decoded.value(), files.html.size() - 1));
-    EXPECT_FALSE(measure_board_exports(*general, *decoded.value(), files.html.size() - 1));
+    EXPECT_EQ(sizes.value()->html, html_size);
+    const std::size_t short_limit = html_size - 1;
+    const Result<BoardExports> too_short_rendered = render_board(*general, board, short_limit);
+    EXPECT_FALSE(too_short_rendered);
+    const Result<BoardExportSizes> too_short_sizes = measure_board_exports(*general, board, short_limit);
+    EXPECT_FALSE(too_short_sizes);
 
     const Result<BoardRecord> cleared = decode_legacy_board("\0\0\0\0\x08\0\0\0"sv, general->capacity);
     ASSERT_TRUE(cleared);
-    const Result<std::string> canonical = encode_board(*cleared.value(), MAX_JSON_BYTES, general->capacity);
+    const BoardRecord& cleared_board = *cleared.value();
+    const Result<std::string> canonical = encode_board(cleared_board, MAX_JSON_BYTES, general->capacity);
     ASSERT_TRUE(canonical);
     EXPECT_EQ(*canonical.value(), R"({"schema_version":1,"last_message":8,"entries":[]})");
-    const Result<BoardExports> empty = render_board(*general, *cleared.value(), MAX_JSON_BYTES);
+    const Result<BoardExports> empty = render_board(*general, cleared_board, MAX_JSON_BYTES);
     ASSERT_TRUE(empty);
     EXPECT_EQ(empty.value()->index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r");
     EXPECT_EQ(empty.value()->html, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r<dt>News Board</dt><br><hr><br>");
@@ -382,7 +405,9 @@ TEST(BoardExport, RequiresCaseSensitiveCatalogMetadataAndCompletePosts)
     board.entries.push_back({ 1234, 5, "", "", 0 });
     const Result<BoardExports> files = render_board(*alkar, board, MAX_JSON_BYTES);
     ASSERT_TRUE(files);
-    EXPECT_NE(files.value()->index.find("Alkar.html#Message1234\">Message 1234, "), std::string::npos);
+    const std::string& index_html = files.value()->index;
+    const std::size_t link_position = index_html.find("Alkar.html#Message1234\">Message 1234, ");
+    EXPECT_NE(link_position, std::string::npos);
     BoardDefinition mismatched = *alkar;
     mismatched.short_name = "alkar";
     EXPECT_FALSE(render_board(mismatched, board, MAX_JSON_BYTES));

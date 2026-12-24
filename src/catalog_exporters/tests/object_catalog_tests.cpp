@@ -38,28 +38,31 @@ namespace {
             events.push_back("end:" + std::string(title) + "=" + std::to_string(count));
         }
 
+        // Recorded callback events in invocation order.
         std::vector<std::string> events;
     };
 
-    // Streambuf that accepts at most limit bytes before rejecting further writes.
+    // Streambuf that accepts at most byte_limit bytes before rejecting further writes.
     class FailingStreambuf final : public std::streambuf {
     public:
+        // Constructs a buffer that fails writes once byte_limit bytes have been consumed.
         explicit FailingStreambuf(std::size_t byte_limit)
             : remaining(byte_limit)
         {
         }
 
     protected:
-        int_type overflow(int_type ch) override
+        int_type overflow(int_type character) override
         {
-            if (traits_type::eq_int_type(ch, traits_type::eof())) {
-                return traits_type::not_eof(ch);
+            if (traits_type::eq_int_type(character, traits_type::eof())) {
+                return traits_type::not_eof(character);
             }
+
             if (remaining == 0) {
                 return traits_type::eof();
             }
             --remaining;
-            return ch;
+            return character;
         }
 
         std::streamsize xsputn(const char*, std::streamsize count) override
@@ -74,9 +77,11 @@ namespace {
         }
 
     private:
+        // Remaining byte capacity before writes fail.
         std::size_t remaining = 0;
     };
 
+    // Builds a minimal object definition for catalog tests.
     WorldObjDef make_item(std::int32_t vnum, std::int32_t type, std::string short_desc)
     {
         WorldObjDef item;
@@ -164,10 +169,11 @@ namespace {
         EXPECT_EQ(report.value()->tables, 2u);
         EXPECT_EQ(report.value()->entries, 4u);
         EXPECT_TRUE(report.value()->problems.empty());
-        EXPECT_NE(out.str().find("<TD> whip </TD>"), std::string::npos);
-        EXPECT_NE(out.str().find("<TD> 1.8 </TD>"), std::string::npos);
-        EXPECT_NE(out.str().find("&nbsp;&nbsp;- text 4513 <I>(#4512)</I>"), std::string::npos);
-        EXPECT_NE(out.str().find("+2 OB"), std::string::npos);
+        const std::string html = out.str();
+        EXPECT_NE(html.find("<TD> whip </TD>"), std::string::npos);
+        EXPECT_NE(html.find("<TD> 1.8 </TD>"), std::string::npos);
+        EXPECT_NE(html.find("&nbsp;&nbsp;- text 4513 <I>(#4512)</I>"), std::string::npos);
+        EXPECT_NE(html.find("+2 OB"), std::string::npos);
 
         const std::vector<std::string> expected_events {
             "begin:One-handed Whips and Flails",
@@ -194,9 +200,10 @@ namespace {
         EXPECT_EQ(broken_report.value()->entries, 1u);
         ASSERT_EQ(broken_report.value()->problems.size(), 1u);
         EXPECT_EQ(broken_report.value()->problems[0].value(), 4512);
-        EXPECT_NE(broken_out.str().find("bulk 12 fits no one- or two-handed table"), std::string::npos);
-        EXPECT_NE(broken_out.str().find("skin of 4512"), std::string::npos);
-        EXPECT_EQ(broken_out.str().find("4514"), std::string::npos);
+        const std::string broken_html = broken_out.str();
+        EXPECT_NE(broken_html.find("bulk 12 fits no one- or two-handed table"), std::string::npos);
+        EXPECT_NE(broken_html.find("skin of 4512"), std::string::npos);
+        EXPECT_EQ(broken_html.find("4514"), std::string::npos);
 
         const std::vector<std::string> expected_broken_events {
             "begin:Keys",
@@ -246,36 +253,40 @@ namespace {
         ASSERT_TRUE(lever_only);
 
         std::ostringstream first;
-        const ReportResult r1 = render_objects(items, *all.value(), first, nullptr);
-        ASSERT_TRUE(r1);
-        EXPECT_NE(first.str().find(" BGCOLOR=33033>\n         <TD> 10 </TD>"), std::string::npos);
-        EXPECT_NE(first.str().find("<TD> Infinite </TD>         <TD> 0 </TD>"), std::string::npos);
-        EXPECT_NE(first.str().find("<FONT COLOR=RED> 9 </FONT>"), std::string::npos);
-        EXPECT_NE(first.str().find("<FONT COLOR=RED> 99 </FONT>"), std::string::npos);
-        EXPECT_NE(first.str().find("wear flags 0 fit no armor table"), std::string::npos);
-        EXPECT_NE(first.str().find("<TD> pound </TD>"), std::string::npos);
-        EXPECT_NE(first.str().find("<TD> 1.1 </TD>"), std::string::npos);
-        EXPECT_NE(first.str().find("-3 OB"), std::string::npos);
+        const ReportResult first_report = render_objects(items, *all.value(), first, nullptr);
+        ASSERT_TRUE(first_report);
+        const std::string first_html = first.str();
+        EXPECT_NE(first_html.find(" BGCOLOR=33033>\n         <TD> 10 </TD>"), std::string::npos);
+        EXPECT_NE(first_html.find("<TD> Infinite </TD>         <TD> 0 </TD>"), std::string::npos);
+        EXPECT_NE(first_html.find("<FONT COLOR=RED> 9 </FONT>"), std::string::npos);
+        EXPECT_NE(first_html.find("<FONT COLOR=RED> 99 </FONT>"), std::string::npos);
+        EXPECT_NE(first_html.find("wear flags 0 fit no armor table"), std::string::npos);
+        EXPECT_NE(first_html.find("<TD> pound </TD>"), std::string::npos);
+        EXPECT_NE(first_html.find("<TD> 1.1 </TD>"), std::string::npos);
+        EXPECT_NE(first_html.find("-3 OB"), std::string::npos);
         EXPECT_EQ(items[5].weight, 0);
 
         std::ostringstream second;
-        const ReportResult r2 = render_objects(items, *lever_only.value(), second, nullptr);
-        ASSERT_TRUE(r2);
-        EXPECT_EQ(r2.value()->tables, 1u);
-        EXPECT_EQ(r2.value()->entries, 1u);
-        EXPECT_TRUE(r2.value()->problems.empty());
-        EXPECT_EQ(second.str().find("Problem Objects"), std::string::npos);
+        const ReportResult second_report = render_objects(items, *lever_only.value(), second, nullptr);
+        ASSERT_TRUE(second_report);
+        EXPECT_EQ(second_report.value()->tables, 1u);
+        EXPECT_EQ(second_report.value()->entries, 1u);
+        EXPECT_TRUE(second_report.value()->problems.empty());
+        const std::string second_html = second.str();
+        EXPECT_EQ(second_html.find("Problem Objects"), std::string::npos);
 
         std::ostringstream third;
-        const ReportResult r3 = render_objects(items, *all.value(), third, nullptr);
-        ASSERT_TRUE(r3);
-        EXPECT_EQ(third.str(), first.str());
+        const ReportResult third_report = render_objects(items, *all.value(), third, nullptr);
+        ASSERT_TRUE(third_report);
+        EXPECT_EQ(third.str(), first_html);
     }
 
     TEST(ObjectCatalog, GroupsDuplicateVnumSkinsWithMidpointResolvedParent)
     {
+        constexpr int RING_COUNT = 12;
         std::vector<WorldObjDef> objects;
-        for (int index = 0; index < 12; ++index) {
+        objects.reserve(RING_COUNT);
+        for (int index = 0; index < RING_COUNT; ++index) {
             WorldObjDef ring = make_item(5000 + index, 26, "ring " + std::to_string(index));
             ring.values[0] = 100 + index;
             objects.push_back(std::move(ring));
@@ -298,7 +309,8 @@ namespace {
         EXPECT_EQ(progress.events[1], "row:5004@1");
         EXPECT_EQ(progress.events[2], "row:5006@2");
         EXPECT_EQ(progress.events[11], "row:5010@11");
-        EXPECT_EQ(out.str().find("ring 11"), std::string::npos);
+        const std::string html = out.str();
+        EXPECT_EQ(html.find("ring 11"), std::string::npos);
     }
 
     TEST(ObjectCatalog, RejectsUnsupportedObjectsBadSelectionKeysAndFailingStreams)
@@ -333,15 +345,19 @@ namespace {
         sqrt_weapon.values[3] = 11;
         sqrt_weapon.weight = 108;
         std::ostringstream sqrt_out;
-        ASSERT_TRUE(render_objects({ sqrt_weapon }, *all.value(), sqrt_out, nullptr));
-        EXPECT_NE(sqrt_out.str().find("<TD> 2.7 </TD>"), std::string::npos) << sqrt_out.str();
+        const ReportResult sqrt_report = render_objects({ sqrt_weapon }, *all.value(), sqrt_out, nullptr);
+        ASSERT_TRUE(sqrt_report);
+        const std::string sqrt_html = sqrt_out.str();
+        EXPECT_NE(sqrt_html.find("<TD> 2.7 </TD>"), std::string::npos) << sqrt_html;
 
         // Sentinel affect location 40 ("\n") is skipped silently like legacy obj2html.
         WorldObjDef sentinel_aff = make_item(100, 18, "sentinel key");
         sentinel_aff.affects[0] = { 40, 5 };
         std::ostringstream sentinel_out;
-        ASSERT_TRUE(render_objects({ sentinel_aff }, *all.value(), sentinel_out, nullptr));
-        EXPECT_NE(sentinel_out.str().find("<TD ALIGN=LEFT> </TD>"), std::string::npos);
+        const ReportResult sentinel_report = render_objects({ sentinel_aff }, *all.value(), sentinel_out, nullptr);
+        ASSERT_TRUE(sentinel_report);
+        const std::string sentinel_html = sentinel_out.str();
+        EXPECT_NE(sentinel_html.find("<TD ALIGN=LEFT> </TD>"), std::string::npos);
 
         WorldObjDef bad_affect = make_item(1, 18, "PRIVATE_TEXT");
         bad_affect.affects[0] = { 41, 5 };
@@ -352,21 +368,24 @@ namespace {
         EXPECT_EQ(affect_res.value()->entries, 1u);
         ASSERT_EQ(affect_res.value()->problems.size(), 1u);
         EXPECT_EQ(affect_res.value()->problems[0].value(), 1);
-        EXPECT_NE(affect_out.str().find("good key"), std::string::npos);
-        EXPECT_NE(affect_out.str().find("affect location 41 is not supported"), std::string::npos);
+        const std::string affect_html = affect_out.str();
+        EXPECT_NE(affect_html.find("good key"), std::string::npos);
+        EXPECT_NE(affect_html.find("affect location 41 is not supported"), std::string::npos);
 
+        const WorldObjDef ok_key = make_item(1, 18, "ok");
         WorldObjDef bad_weapon = make_item(2, 5, "bad weapon");
         bad_weapon.weight = -100;
         bad_weapon.values[3] = 2;
         std::ostringstream weapon_out;
         const ReportResult weapon_res = render_objects(
-            { make_item(1, 18, "ok"), bad_weapon }, *all.value(), weapon_out, nullptr);
+            { ok_key, bad_weapon }, *all.value(), weapon_out, nullptr);
         ASSERT_TRUE(weapon_res);
         EXPECT_EQ(weapon_res.value()->entries, 1u);
         ASSERT_EQ(weapon_res.value()->problems.size(), 1u);
         EXPECT_EQ(weapon_res.value()->problems[0].value(), 2);
-        EXPECT_NE(weapon_out.str().find("ok"), std::string::npos);
-        EXPECT_NE(weapon_out.str().find("weapon weight -100 is not positive"), std::string::npos);
+        const std::string weapon_html = weapon_out.str();
+        EXPECT_NE(weapon_html.find("ok"), std::string::npos);
+        EXPECT_NE(weapon_html.find("weapon weight -100 is not positive"), std::string::npos);
 
         // The server rates this weapon 3.3, but the page lists it as a problem.
         WorldObjDef negative_bulk = make_item(3, 5, "negative bulk");
@@ -378,7 +397,8 @@ namespace {
         const ReportResult bulk_res = render_objects({ negative_bulk }, *all.value(), bulk_out, nullptr);
         ASSERT_TRUE(bulk_res);
         EXPECT_EQ(bulk_res.value()->problems.size(), 1u);
-        EXPECT_NE(bulk_out.str().find("bulk -4 "), std::string::npos);
+        const std::string bulk_html = bulk_out.str();
+        EXPECT_NE(bulk_html.find("bulk -4 "), std::string::npos);
 
         WorldObjDef overflow_bow = make_item(3, 5, "overflow bow");
         overflow_bow.values[0] = std::numeric_limits<std::int32_t>::max();
@@ -389,7 +409,8 @@ namespace {
         ASSERT_TRUE(bow_res);
         ASSERT_EQ(bow_res.value()->problems.size(), 1u);
         EXPECT_EQ(bow_res.value()->problems[0].value(), 3);
-        EXPECT_NE(bow_out.str().find("weapon damage cannot be calculated"), std::string::npos);
+        const std::string bow_html = bow_out.str();
+        EXPECT_NE(bow_html.find("weapon damage cannot be calculated"), std::string::npos);
 
         // Extreme signed values go to Problem Objects cleanly instead of overflowing int64/int32.
         WorldObjDef extreme_weapon = make_item(4, 5, "extreme weapon");
@@ -422,8 +443,10 @@ namespace {
         extreme_armor.values[2] = std::numeric_limits<std::int32_t>::max();
         extreme_armor.weight = std::numeric_limits<std::int32_t>::max();
         std::ostringstream extreme_a_out;
-        ASSERT_TRUE(render_objects({ extreme_armor }, *all.value(), extreme_a_out, nullptr));
-        EXPECT_NE(extreme_a_out.str().find("<TD> 100 </TD>"), std::string::npos);
+        const ReportResult extreme_a_res = render_objects({ extreme_armor }, *all.value(), extreme_a_out, nullptr);
+        ASSERT_TRUE(extreme_a_res);
+        const std::string extreme_a_html = extreme_a_out.str();
+        EXPECT_NE(extreme_a_html.find("<TD> 100 </TD>"), std::string::npos);
 
         // Negative extreme triggers the curve multiplication overflow guard and lands in Problem Objects.
         WorldObjDef overflow_armor = make_item(6, 9, "overflow armor");
@@ -435,7 +458,8 @@ namespace {
         ASSERT_TRUE(overflow_a_res);
         ASSERT_EQ(overflow_a_res.value()->problems.size(), 1u);
         EXPECT_EQ(overflow_a_res.value()->problems[0].value(), 6);
-        EXPECT_NE(overflow_a_out.str().find("armor absorb cannot be calculated"), std::string::npos);
+        const std::string overflow_a_html = overflow_a_out.str();
+        EXPECT_NE(overflow_a_html.find("armor absorb cannot be calculated"), std::string::npos);
 
         std::ostringstream pre_failed;
         pre_failed.setstate(std::ios::badbit);
@@ -443,10 +467,11 @@ namespace {
         ASSERT_FALSE(pre_err);
         EXPECT_EQ(pre_err.error()->category, CatalogError::OUTPUT_FAILED);
 
+        const WorldObjDef silver_key = make_item(10, 18, "silver key");
         FailingStreambuf short_buf(24);
         std::ostream short_stream(&short_buf);
         const ReportResult mid_err = render_objects(
-            { make_item(10, 18, "silver key") }, *all.value(), short_stream, nullptr);
+            { silver_key }, *all.value(), short_stream, nullptr);
         ASSERT_FALSE(mid_err);
         EXPECT_EQ(mid_err.error()->category, CatalogError::OUTPUT_FAILED);
     }

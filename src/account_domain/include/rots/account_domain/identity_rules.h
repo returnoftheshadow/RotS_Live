@@ -10,17 +10,16 @@
 // why not.
 namespace rots::account_domain {
 
-// Length limits in bytes, counted after normalize_identity except for passwords.
+// Minimum normalized account name length in bytes.
 inline constexpr std::size_t MIN_ACCOUNT_NAME_LENGTH = 3;
-// Also the limit for an existing character's name; new ones are shorter.
+// Maximum normalized account name length in bytes (also the limit for existing character names).
 inline constexpr std::size_t MAX_ACCOUNT_NAME_LENGTH = 20;
-// Also bounds the server's character file paths: "<root>/accounts/<bucket>/<email>/
-// <name>.character.json" must fit in player_index_element::ch_file[160] with a name of
-// MAX_NAME_LENGTH (12). Pinned by
-// DbLoader.TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexField.
+// Maximum normalized email length in bytes, keeping derived character file paths within storage
+// limits.
 inline constexpr std::size_t MAX_EMAIL_LENGTH = 100;
+// Minimum password length in bytes.
 inline constexpr std::size_t MIN_PASSWORD_LENGTH = 8;
-// Longest host printable_login_host keeps. The server's descriptor_data::host holds no more.
+// Maximum length in bytes kept by printable_login_host.
 inline constexpr std::size_t MAX_LOGIN_HOST_LENGTH = 49;
 
 // How many names account_name_candidate offers one address before registration gives up.
@@ -55,11 +54,18 @@ enum class IdentityError {
 // in lower case.
 [[nodiscard]] std::string normalize_identity(std::string_view text);
 
-// Each check returns the first broken rule, or nothing when the text is acceptable. Names and
-// addresses are judged in their normalized form, passwords exactly as given.
+// Returns the first broken rule for account_name after normalization, or std::nullopt when valid.
 [[nodiscard]] std::optional<IdentityError> check_account_name(std::string_view account_name);
+
+// Returns the first broken rule for character_name after normalization, or std::nullopt when
+// valid.
 [[nodiscard]] std::optional<IdentityError> check_character_name(std::string_view character_name);
+
+// Returns the first broken rule for email after normalization, or std::nullopt when valid.
 [[nodiscard]] std::optional<IdentityError> check_email(std::string_view email);
+
+// Returns the first broken rule for password as given without trimming, or std::nullopt when
+// valid.
 [[nodiscard]] std::optional<IdentityError> check_password(std::string_view password);
 
 // Returns an account name made from the part of normalized_email before '@', or from "acct" when

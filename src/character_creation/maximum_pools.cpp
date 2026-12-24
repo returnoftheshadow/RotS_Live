@@ -12,6 +12,8 @@ namespace {
 
     constexpr int LOWEST_MAXIMUM_HIT = 10;
 
+    // Computes maximum hit points from level, constitution, profession split, defender bonus, and
+    // stealth penalty.
     int maximum_hit(const PoolSources& sources)
     {
         const int level = std::min(class_catalog::LEVEL_MAX, sources.level);

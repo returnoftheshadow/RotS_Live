@@ -13,6 +13,7 @@ namespace disk = std::filesystem;
 using namespace storage_ports;
 namespace detail {
     namespace {
+        // Prefix reserved for sibling transaction scratch directories.
         constexpr std::string_view SCRATCH_PREFIX = ".rots-txn-";
 
         // False for a name some system cannot store, and for one that would look like a recovery
@@ -20,15 +21,19 @@ namespace detail {
         bool valid_component(const disk::path& component)
         {
             std::string name;
-            for (const disk::path::value_type unit : component.native()) {
+            const EntryName native = component.native();
+            for (const disk::path::value_type unit : native) {
                 // Narrowing a wide character could turn it into an allowed one.
                 if (static_cast<unsigned int>(unit) > '~') {
                     return false;
                 }
                 name.push_back(static_cast<char>(unit));
             }
-            return storage_keys::is_portable_name(name)
-                && !ascii::starts_with_ignoring_case(name, SCRATCH_PREFIX);
+
+            if (!storage_keys::is_portable_name(name)) {
+                return false;
+            }
+            return !ascii::starts_with_ignoring_case(name, SCRATCH_PREFIX);
         }
 
         // Succeed only for a real directory. A symbolic link is INVALID_ARGUMENT and a missing
@@ -100,9 +105,10 @@ namespace detail {
     std::error_code restrict_directory(const disk::path& directory)
     {
         std::error_code error;
-        const disk::perms permissions = disk::symlink_status(directory, error).permissions();
+        const disk::file_status status = disk::symlink_status(directory, error);
+        const disk::perms permissions = status.permissions();
         if (!error) {
-            auto inherited = disk::perms::none;
+            disk::perms inherited = disk::perms::none;
             if (permissions != disk::perms::unknown) {
                 inherited = permissions & disk::perms::set_gid;
             }
@@ -181,7 +187,10 @@ namespace detail {
 
     disk::path reservation_path(const disk::path& target)
     {
-        return target.parent_path() / (std::string(SCRATCH_PREFIX) + target.filename().string());
+        const disk::path parent = target.parent_path();
+        const disk::path filename = target.filename();
+        const std::string leaf = filename.string();
+        return parent / (std::string(SCRATCH_PREFIX) + leaf);
     }
 
     StoreError Operation::failure(
@@ -369,7 +378,7 @@ Listing AtomicFileStore::list(const disk::path& directory) const
 Listing AtomicFileStore::list_bounded(
     const disk::path& directory, std::size_t max_children, ReservationPolicy policy) const
 {
-    auto kind = ScanKind::CONTENTS;
+    ScanKind kind = ScanKind::CONTENTS;
     if (policy == ReservationPolicy::IGNORE) {
         kind = ScanKind::PUBLISHED;
     }
@@ -445,7 +454,7 @@ StoreStatus AtomicFileStore::release_empty_reservation(const disk::path& key)
 
     // remove() refuses a directory with contents, so an entry added since inspection survives.
     if (!disk::remove(scratch, error)) {
-        auto cause = StoreError::IO_FAILURE;
+        StoreError cause = StoreError::IO_FAILURE;
         if (error == std::errc::directory_not_empty) {
             cause = StoreError::RECOVERY_REQUIRED;
         }

@@ -9,14 +9,19 @@ namespace rots::storage_keys {
 
 std::string_view player_folder(std::string_view name)
 {
-    if (name.empty() || !ascii::is_alpha(name.front())) {
+    if (name.empty()) {
         return OTHER_FOLDER;
     }
 
-    // Five letters to a folder; the last lettered one also takes z.
+    const char first = name.front();
+    if (!ascii::is_alpha(first)) {
+        return OTHER_FOLDER;
+    }
+
+    // Five letters per bucket; the last lettered bucket also holds 'z'.
     constexpr std::size_t LETTERS_PER_FOLDER = 5;
     constexpr std::size_t LAST_LETTERED_FOLDER = 4;
-    const char initial = ascii::to_lower(name.front());
+    const char initial = ascii::to_lower(first);
     const auto letter = static_cast<std::size_t>(initial - 'a');
     const std::size_t folder = std::min(letter / LETTERS_PER_FOLDER, LAST_LETTERED_FOLDER);
     return PLAYER_FOLDERS[folder];

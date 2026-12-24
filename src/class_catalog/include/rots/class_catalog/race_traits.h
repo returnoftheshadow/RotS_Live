@@ -36,43 +36,42 @@ inline constexpr int LANGUAGE_ORC = 123;
 inline constexpr int BODY_HUMANOID = 1;
 inline constexpr int BODY_BEAR = 15;
 
-// What a race adds to each base ability.
+// Racial adjustments applied to each of a character's six base abilities.
 struct AbilityModifiers {
-    int strength = 0; // Added to strength.
-    int intelligence = 0; // Added to intelligence.
-    int will = 0; // Added to will.
-    int dexterity = 0; // Added to dexterity.
-    int constitution = 0; // Added to constitution.
-    int learning = 0; // Added to learning ability.
+    int strength = 0; // Racial adjustment to physical strength.
+    int intelligence = 0; // Racial adjustment to arcane intelligence.
+    int will = 0; // Racial adjustment to mental willpower.
+    int dexterity = 0; // Racial adjustment to physical agility.
+    int constitution = 0; // Racial adjustment to endurance and health.
+    int learning = 0; // Racial adjustment to practice-session learning rate.
 
-    // Returns the sum of the six modifiers.
+    // Returns the signed sum of all six racial ability adjustments.
     [[nodiscard]] constexpr int total() const
     {
         return strength + intelligence + will + dexterity + constitution + learning;
     }
 };
 
-// Returns race's ability modifiers; all zero for a number no race uses.
+// Returns the racial ability modifiers for race, or all zeros if race is unknown.
 [[nodiscard]] AbilityModifiers ability_modifiers(int race);
 
-// Returns the usual weight, in hundredths of a pound, for race and sex. Only females differ.
-// A number no race uses weighs 15000 whatever the sex.
+// Returns the baseline weight in hundredths of a pound for race and sex, or 15000 if race is
+// unknown.
 [[nodiscard]] int base_weight(int race, int sex);
 
-// Returns the usual height, in centimetres, for race and sex. Only females differ. A number no
-// race uses is 200 tall whatever the sex.
+// Returns the baseline height in centimetres for race and sex, or 200 if race is unknown.
 [[nodiscard]] int base_height(int race, int sex);
 
-// Returns the perception race gives before mystic levels; 0 for a number no race uses.
+// Returns the baseline perception score for race before mystic levels, or 0 if race is unknown.
 [[nodiscard]] int base_perception(int race);
 
-// Returns the movement points race has above other races; 0 for a number no race uses.
+// Returns the racial bonus to maximum movement points for race, or 0 if race is unknown.
 [[nodiscard]] int move_bonus(int race);
 
-// Returns the language race speaks; LANGUAGE_COMMON for a number no race uses.
+// Returns the native LANGUAGE_* skill number for race, or LANGUAGE_COMMON if race is unknown.
 [[nodiscard]] int spoken_language(int race);
 
-// Returns BODY_BEAR for a Beorning and BODY_HUMANOID for any other number.
+// Returns the player BODY_* identifier for race (BODY_HUMANOID for unknown races).
 [[nodiscard]] int player_body_type(int race);
 
 } // namespace rots::class_catalog

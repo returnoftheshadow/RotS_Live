@@ -10,7 +10,7 @@
 namespace rots::persistence_codec {
 namespace {
 
-    // Write little-endian fields into a synthetic Jammy snapshot, independently of the decoder.
+    // Writes value as a little-endian 32-bit word into out_bytes at offset.
     void put_word(std::string& out_bytes, std::size_t offset, std::int32_t value)
     {
         auto bits = static_cast<std::uint32_t>(value);
@@ -51,7 +51,7 @@ namespace {
     // Pins MAX_EDITED_TEXT_BYTES as a literal, independently of the header.
     constexpr std::size_t LONGEST_EDITOR_TEXT = 8191;
 
-    // Header points to the first continuation, with each subsequent block adjacent.
+    // Returns a header chained to adjacent continuation blocks holding body.
     std::string chain(std::string_view body)
     {
         const std::string_view first = body.substr(0, 55);
@@ -95,8 +95,8 @@ namespace {
 
     TEST(MailCodec, ReassemblesEachOwnedBlockExactlyOnce)
     {
-        const std::size_t lengths[] = { 1, 55, 56, 150, 151, 4000, LONGEST_EDITOR_TEXT };
-        for (const std::size_t length : lengths) {
+        constexpr std::size_t LENGTHS[] = { 1, 55, 56, 150, 151, 4000, LONGEST_EDITOR_TEXT };
+        for (const std::size_t length : LENGTHS) {
             SCOPED_TRACE(length);
             std::string body(length, 'A');
             for (std::size_t index = 0; index < length; ++index) {
@@ -179,8 +179,8 @@ namespace {
 
     TEST(MailCodec, RejectsUnsafeLinksWithOriginalByteOffsets)
     {
-        constexpr auto LINK = DecodeField::MAIL_LINK;
-        constexpr auto INVALID = DecodeReason::INVALID_VALUE;
+        constexpr DecodeField LINK = DecodeField::MAIL_LINK;
+        constexpr DecodeReason INVALID = DecodeReason::INVALID_VALUE;
         const std::string first = header("A", 1, "Bob", 100);
         expect_invalid(first, LINK, INVALID, 0, 0);
         const std::string misaligned_header = header("A", 1, "Bob", 101);
@@ -255,8 +255,8 @@ namespace {
 
     TEST(MailCodec, RefusesAnyLinkToAnUnknownBlock)
     {
-        constexpr auto LINK = DecodeField::MAIL_LINK;
-        constexpr auto INVALID = DecodeReason::INVALID_VALUE;
+        constexpr DecodeField LINK = DecodeField::MAIL_LINK;
+        constexpr DecodeReason INVALID = DecodeReason::INVALID_VALUE;
         const std::string relic = big_endian_relic();
         const std::string linking_header = header("A", 1, "Bob", 100);
         const std::string from_header = linking_header + relic;
@@ -293,7 +293,7 @@ namespace {
 
     TEST(MailCodec, RequiresNamesAndTerminatorsInEveryLiveBlock)
     {
-        constexpr auto INVALID = DecodeReason::INVALID_VALUE;
+        constexpr DecodeReason INVALID = DecodeReason::INVALID_VALUE;
         std::string bytes = header("a");
         bytes.replace(8, 16, 16, 'a');
         expect_invalid(bytes, DecodeField::MAIL_SENDER, DecodeReason::TRUNCATED, 0, 0);

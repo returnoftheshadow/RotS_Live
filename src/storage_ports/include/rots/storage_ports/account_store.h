@@ -15,7 +15,7 @@ public:
     // Returns the account whose login email is normalized_email.
     [[nodiscard]] virtual StoreResult<persistence_dto::AccountRecord> load_by_email(
         std::string_view normalized_email) const = 0;
-    // Stage the account and roster together.
+    // Stages the account and its character roster together.
     [[nodiscard]] virtual StoreStatus save(
         TransactionGuard& batch, const persistence_dto::AccountRecord& account) = 0;
     // Returns every account, or a failure when any one cannot be read; never a partial list.

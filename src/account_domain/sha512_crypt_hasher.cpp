@@ -24,6 +24,7 @@ constexpr std::size_t SHA512_DIGEST_BYTES = 64;
 constexpr std::uint64_t ROUNDS_DEFAULT = Sha512CryptHasher::DEFAULT_ROUNDS;
 constexpr std::uint64_t ROUNDS_MIN = 1'000;
 constexpr std::uint64_t ROUNDS_MAX = 999'999'999;
+// Operational round ceiling enforced by hash() and matches(), below spec ROUNDS_MAX.
 constexpr std::uint64_t MAX_VERIFY_ROUNDS = 1'000'000;
 // Matches libxcrypt's CRYPT_MAX_PASSPHRASE_SIZE (512) minus the terminating NUL.
 constexpr std::size_t MAX_SECRET_BYTES = 511;
@@ -123,11 +124,13 @@ void write_be64(std::uint64_t value, std::uint8_t* out_bytes) noexcept
 // Streaming FIPS 180-4 SHA-512 implementation with internal scratch wiping on finalize.
 class Sha512State {
 public:
+    // Initializes the state to the standard FIPS 180-4 SHA-512 IV.
     Sha512State() noexcept
     {
         reset();
     }
 
+    // Wipes buffered input and running hash state on destruction.
     ~Sha512State() noexcept
     {
         wipe_bytes(block_.data(), block_.size());
@@ -137,6 +140,7 @@ public:
         }
     }
 
+    // Resets the hash state and bit counters to begin a new message.
     void reset() noexcept
     {
         state_ = {
@@ -149,6 +153,7 @@ public:
         buffered_ = 0;
     }
 
+    // Feeds length bytes from data into the running SHA-512 digest.
     void update(const std::uint8_t* data, std::size_t length) noexcept
     {
         if (length == 0) {
@@ -187,16 +192,20 @@ public:
         }
     }
 
+    // Feeds the raw bytes of text into the running SHA-512 digest.
     void update(std::string_view text) noexcept
     {
         update(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
     }
 
+    // Feeds a 64-byte SHA-512 digest into the running SHA-512 digest.
     void update(const Sha512Digest& digest) noexcept
     {
         update(digest.data(), digest.size());
     }
 
+    // Pads the message, writes the 64-byte digest to out_digest, wipes the block buffer, and
+    // resets internal state for reuse.
     void finalize(Sha512Digest& out_digest) noexcept
     {
         block_[buffered_++] = 0x80U;
@@ -446,6 +455,7 @@ void append_b64_from_24bit(std::uint8_t byte2, std::uint8_t byte1, std::uint8_t 
     }
 }
 
+// Encodes a 64-byte SHA-512 digest into 86 crypt-base64 characters in spec byte order.
 std::string encode_digest(const Sha512Digest& digest)
 {
     std::string encoded;
@@ -627,9 +637,13 @@ std::optional<HashedSecret> Sha512CryptHasher::hash(std::string_view secret)
     }
     std::string salt_spec(SHA512_CRYPT_PREFIX);
     if (hash_rounds != DEFAULT_ROUNDS) {
-        salt_spec += std::string(ROUNDS_PREFIX) + std::to_string(hash_rounds) + "$";
+        salt_spec.append(ROUNDS_PREFIX);
+        const std::string rounds_text = std::to_string(hash_rounds);
+        salt_spec.append(rounds_text);
+        salt_spec.push_back('$');
     }
-    salt_spec += salt + "$";
+    salt_spec.append(salt);
+    salt_spec.push_back('$');
     std::optional<std::string> verifier = compute_verifier(secret, salt_spec);
     if (!verifier) {
         return std::nullopt;
@@ -639,9 +653,9 @@ std::optional<HashedSecret> Sha512CryptHasher::hash(std::string_view secret)
 
 bool Sha512CryptHasher::matches(std::string_view secret, std::string_view stored_hash)
 {
-    if (stored_hash.empty() || secret.size() > MAX_SECRET_BYTES
-        || secret.find('\0') != std::string_view::npos
-        || stored_hash.find('\0') != std::string_view::npos) {
+    const bool secret_has_nul = secret.find('\0') != std::string_view::npos;
+    const bool hash_has_nul = stored_hash.find('\0') != std::string_view::npos;
+    if (stored_hash.empty() || secret.size() > MAX_SECRET_BYTES || secret_has_nul || hash_has_nul) {
         return false;
     }
 

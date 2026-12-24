@@ -14,12 +14,9 @@ struct AccountRecord {
     // One roster character's saved file names, relative to the account; untrusted until checked.
     struct Link {
         std::string character_name; // Normalized roster name these files belong to.
-
-        // Saved file names of the character's player, inventory and exploit records.
-        std::string character_path;
-        std::string object_path;
-        std::string exploits_path;
-
+        std::string character_path; // Saved filename of the character's player record.
+        std::string object_path; // Saved filename of the character's inventory record.
+        std::string exploits_path; // Saved filename of the character's exploit history record.
         std::string source_element { }; // This element's JSON as read; empty for a new one.
     };
 
@@ -37,44 +34,27 @@ struct AccountRecord {
     std::vector<Link> character_links; // File references for the roster names.
     bool preferences_present = false; // False until a character's preferences seed the account.
     ColorSettings colors; // Account-wide display preferences.
-
-    // Who or what confirmed the address, and when (Unix seconds); empty and 0 until then.
-    std::string email_verified_by;
-    std::int64_t email_verified_at = 0;
-
-    // Hash of the pending email code, and when it was sent and expires (Unix seconds, 0 for none).
-    std::string verification_code_hash;
-    std::int64_t verification_code_sent_at = 0;
-    std::int64_t verification_code_expires_at = 0;
-
-    // Failed tries on the latest email code, and when the last one was made (Unix seconds).
-    std::int32_t verification_attempt_count = 0;
-    std::int64_t verification_last_attempt_at = 0;
-
-    // Why the account is blocked, by whom and since when (Unix seconds); empty and 0 if it is not.
-    std::string block_reason;
-    std::string blocked_by;
-    std::int64_t blocked_at = 0;
-
-    // When the record was created and last updated, in Unix seconds.
-    std::int64_t created_at = 0;
-    std::int64_t updated_at = 0;
-
-    // When the password was last reset (Unix seconds, 0 if never) and who or what reset it.
-    std::int64_t password_reset_at = 0;
-    std::string password_reset_by;
-
-    // Failed logins since the last success, and the time (Unix seconds) and host of the latest.
-    std::int32_t failed_login_count = 0;
-    std::int64_t failed_login_last_at = 0;
-    std::string failed_login_last_host;
-
-    // The password-reset code: its hash, sent and expiry times (Unix seconds) and failed tries.
-    std::string password_reset_code_hash;
-    std::int64_t password_reset_code_sent_at = 0;
-    std::int64_t password_reset_code_expires_at = 0;
-    std::int32_t password_reset_attempt_count = 0;
-
+    std::string email_verified_by; // Actor or system that confirmed the email; empty until verified.
+    std::int64_t email_verified_at = 0; // Unix seconds when email was confirmed; 0 until verified.
+    std::string verification_code_hash; // Hash of the pending email code; empty when none is active.
+    std::int64_t verification_code_sent_at = 0; // Unix seconds when the email code was sent; 0 for none.
+    std::int64_t verification_code_expires_at = 0; // Unix seconds when the email code expires; 0 for none.
+    std::int32_t verification_attempt_count = 0; // Failed tries against the latest email code.
+    std::int64_t verification_last_attempt_at = 0; // Unix seconds of the latest email code attempt; 0 for none.
+    std::string block_reason; // Explanation for blocking the account; empty when unblocked.
+    std::string blocked_by; // Staff member or system that blocked the account; empty when unblocked.
+    std::int64_t blocked_at = 0; // Unix seconds when the account was blocked; 0 when unblocked.
+    std::int64_t created_at = 0; // Unix seconds when the account record was created.
+    std::int64_t updated_at = 0; // Unix seconds when the account record was last updated.
+    std::int64_t password_reset_at = 0; // Unix seconds of the last password reset; 0 if never reset.
+    std::string password_reset_by; // Actor or system that last reset the password; empty if never.
+    std::int32_t failed_login_count = 0; // Consecutive failed logins since the last success.
+    std::int64_t failed_login_last_at = 0; // Unix seconds of the latest failed login; 0 for none.
+    std::string failed_login_last_host; // Remote host address of the latest failed login; empty for none.
+    std::string password_reset_code_hash; // Hash of the pending password-reset code; empty when none.
+    std::int64_t password_reset_code_sent_at = 0; // Unix seconds when the reset code was sent; 0 for none.
+    std::int64_t password_reset_code_expires_at = 0; // Unix seconds when the reset code expires; 0 for none.
+    std::int32_t password_reset_attempt_count = 0; // Failed tries against the pending reset code.
     std::string source_json; // The whole document as read; empty for a new record.
 };
 

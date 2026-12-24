@@ -12,8 +12,11 @@ namespace {
     template <class Record>
     [[nodiscard]] bool read_schema(Value& in_out_document, Record& in_out_record)
     {
-        return schema({ in_out_document, false }, in_out_record)
-            && !has_unclaimed_unsigned(in_out_document);
+        if (!schema({ in_out_document, false }, in_out_record)) {
+            return false;
+        }
+
+        return !has_unclaimed_unsigned(in_out_document);
     }
 
     // Attempts direct canonical encoding for CharacterRecord and InventoryBundleRecord:
@@ -52,17 +55,20 @@ namespace {
 
             Record previous;
             std::string previous_canonical;
-            if (try_direct_decode(record.source_json, previous)
-                && direct_encode(previous, previous_canonical)
-                && previous_canonical == record.source_json) {
-                out_path = EncodePath::DIRECT_CANONICAL_REWRITE;
-                return true;
+            if (try_direct_decode(record.source_json, previous)) {
+                if (direct_encode(previous, previous_canonical)) {
+                    if (previous_canonical == record.source_json) {
+                        out_path = EncodePath::DIRECT_CANONICAL_REWRITE;
+                        return true;
+                    }
+                }
             }
         }
 
         return false;
     }
 
+    // Decodes input into Record, using the direct decoder when eligible and falling back to DOM.
     template <class Record>
     [[nodiscard]] Result<Record> decode(std::string_view input)
     {
@@ -120,18 +126,30 @@ namespace {
         Value original;
         Value before;
         Record previous;
-        if (!parse_document(record.source_json, original) || !read_schema(original, previous)
-            || !schema({ before, true }, previous)) {
+        if (!parse_document(record.source_json, original)) {
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
+        }
+
+        if (!read_schema(original, previous)) {
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
+        }
+
+        if (!schema({ before, true }, previous)) {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
         Result<std::string> output = edit(record.source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
         // Revalidate the complete edited record before a store can publish it.
-        if (output && *output.value() != record.source_json) {
+        const std::string* edited = output.value();
+        if (edited != nullptr && *edited != record.source_json) {
             Value checked;
             Record reloaded;
-            if (!parse_document(*output.value(), checked) || !read_schema(checked, reloaded)) {
+            if (!parse_document(*edited, checked)) {
+                return Result<std::string>::failure(CodecError::INVALID_RECORD);
+            }
+
+            if (!read_schema(checked, reloaded)) {
                 return Result<std::string>::failure(CodecError::INVALID_RECORD);
             }
         }
@@ -139,6 +157,7 @@ namespace {
         return output;
     }
 
+    // Encodes input_record without reporting which internal encode branch ran.
     template <class Record>
     [[nodiscard]] Result<std::string> encode(const Record& input_record)
     {

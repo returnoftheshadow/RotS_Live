@@ -7,7 +7,7 @@ namespace rots::typed_commands {
 // how cmd_info and the CMD_ numbers are indexed. An empty entry is a command number no typed
 // word reaches, and the "\n" entry ends the list.
 inline constexpr const char* COMMAND_NAMES[] = {
-    "north", /* 1 */
+    "north", // 1
     "east",
     "south",
     "west",
@@ -17,18 +17,18 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "exits",
     "flee",
     "get",
-    "drink", /* 11 */
+    "drink", // 11
     "eat",
     "wear",
     "wield",
     "look",
     "score",
-    "say", /* 17, do not shift */
-    "yell", /* shout */
+    "say", // 17, do not shift
+    "yell",
     "tell",
     "inventory",
-    "qui", /* 21 */
-    "", /* bounce */
+    "qui", // 21
+    "",
     "kill",
     "insult",
     "help",
@@ -37,7 +37,7 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "echo",
     "stand",
     "sit",
-    "rest", /* 31 */
+    "rest", // 31
     "sleep",
     "wake",
     "force",
@@ -47,7 +47,7 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "buy",
     "sell",
     "value",
-    "list", /* 41 */
+    "list", // 41
     "drop",
     "goto",
     "weather",
@@ -57,27 +57,27 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "remove",
     "put",
     "shutdow",
-    "save", /* 51 */
+    "save", // 51
     "hit",
-    "petitio", /* string */
+    "petitio",
     "give",
     "quit",
     "stat",
-    "rank", /* skillset */
+    "rank",
     "time",
     "load",
     "purge",
-    "shutdown", /* 61 */
-    "compare", /* idea */
-    "wiztrack", /* typo */
-    "sing", /* bug */
+    "shutdown", // 61
+    "compare",
+    "wiztrack",
+    "sing",
     "whisper",
     "cast",
     "at",
     "ask",
     "order",
     "sip",
-    "taste", /* 71 */
+    "taste", // 71
     "snoop",
     "follow",
     "rent",
@@ -87,17 +87,17 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "close",
     "lock",
     "unlock",
-    "leave", /* 81 */
+    "leave", // 81
     "write",
     "hold",
-    "hold", /* never used */ /* 84 */
+    "hold", // 84, duplicate slot kept for numbering
     "sneak",
     "hide",
     "ambush",
     "pick",
-    "behead", /* steal */
+    "behead",
     "bash",
-    "rescue", /* 91 */
+    "rescue", // 91
     "kick",
     "practice",
     "examine",
@@ -107,8 +107,8 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "practise",
     "use",
     "where",
-    "levels", /* 101 */
-    "wizutil", /* reroll */
+    "levels", // 101
+    "wizutil",
     ":",
     "wizset",
     "wizlist",
@@ -117,87 +117,87 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "restore",
     "return",
     "switch",
-    "", /* quaff */ /* 111 */
-    "", /* recite */
+    "", // 111
+    "",
     "users",
-    "", /* immlist */
-    "afk", /* noshout */
+    "",
+    "afk",
     "wizhelp",
     "credits",
-    "petition", /* compact */
-    "pracreset", /* display */
+    "petition",
+    "pracreset",
     "poofin",
-    "poofout", /* 121 */
+    "poofout", // 121
     "teleport",
     "gecho",
-    "wiznet", /* don't move */
-    "search", /* holylight */
+    "wiznet", // Do not shift
+    "search",
     "invis",
     "specialize",
     "set",
     "ungroup",
-    "pray", /* notell */
-    "wizlock", /* 131 */
-    "jig", /* junk */
-    "", /* gsay */
-    "hunt", /* pardon */
-    "disengage", /* murder */
-    "alias", /* title */
-    ";", /* wiznet */
+    "pray",
+    "wizlock", // 131
+    "jig",
+    "",
+    "hunt",
+    "disengage",
+    "alias",
+    ";", // wiznet shortcut
     "balance",
     "deposit",
     "withdraw",
-    "", /* visible */ /* 141 */
-    "twohanded", /* quest */
-    "concentrate", /* freeze */
+    "", // 141
+    "twohanded",
+    "concentrate",
     "dc",
     "butcher",
     "assist",
     "split",
     "gtell",
     "reply",
-    "onehanded", /* norepeat */
-    "knock", /* toggle */ /* 151 */
+    "onehanded",
+    "knock", // 151
     "map",
     "check",
     "receive",
     "mail",
-    "register", /* holler */
+    "register",
     "vnum",
-    "whois", /* fill */
+    "whois",
     "uptime",
     "commands",
-    "socials", /* 161 */
+    "socials", // 161
     "ban",
     "unban",
     "date",
     "zreset",
     "colour",
     "show",
-    "next", /* prompt */
+    "next",
     "handbook",
     "policy",
-    "color", /* 171 */
-    "manual", /* nogossip */
-    "findzone", /* noauction */
-    "setfree", /* nograts */
-    "ride", /* roomflags */
+    "color", // 171
+    "manual",
+    "findzone",
+    "setfree",
+    "ride",
     "noshout",
-    "dismount", /* nowiz */
-    "pull", /* notitle */
-    "whistle", /* thaw */
-    "swing", /* unaffect */
-    "cls", /* 181 */
+    "dismount",
+    "pull",
+    "whistle",
+    "swing",
+    "cls", // 181
     "clear",
     "version",
-    "chat", /* gossip */
-    "narrate", /* auction */
-    "affections", /* grats */
-    "", /* donate */
+    "chat",
+    "narrate",
+    "affections",
+    "",
     "page",
     "report",
     "diagnose",
-    "reload", /* 191 */
+    "reload", // 191
     "syslog",
     "last",
     "slowns",
@@ -207,7 +207,7 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "beep",
     "lose",
     "shape",
-    "zone", /* 201 */
+    "zone", // 201
     "slay",
     "gather",
     "will",
@@ -215,9 +215,9 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "light",
     "blowout",
     "fame",
-    "trash", /* reserved for orc delay */
+    "trash", // Reserved for orc delay
     "tame",
-    "calm", /* 211 */
+    "calm", // 211
     "fish",
     "recruit",
     "refollow",
@@ -226,9 +226,9 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "lead",
     "exploits",
     "trophy",
-    "trap", /* "trap",   */
-    "account", /* 221 */
-    "", /* 222: was linkaccount, removed (no way into the game without an account) */
+    "trap",
+    "account", // 221
+    "", // 222
     "whoacct",
     "obj2html",
     "delete",
@@ -256,7 +256,7 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "renounce",
     "mob2csv",
     "savebench", // 249
-    "", /* 250: reserved for harness, PR #309 */
+    "", // 250, reserved for harness
     "debug",
     "unprotect", // 252
     "vault",

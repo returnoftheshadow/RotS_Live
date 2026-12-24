@@ -10,92 +10,102 @@
 
 namespace rots::pulse_timing {
 
-// The text the performance timer writes: its log lines, its history file and the perf screen.
-// Like the counters, it knows nothing about the game and never allocates.
+// Allocation-free formatters for pulse timing log lines, TSV history rows, and the perf screen.
 
-// Room for the longest text below.
-constexpr size_t PERF_TEXT_SIZE = 4096;
+// Buffer capacity guaranteed to hold any formatted output from the functions below.
+inline constexpr size_t PERF_TEXT_SIZE = 4096;
 
-// The players' connections at one reading.
+// Snapshot of active player network latency metrics.
 struct PerfNetwork {
-    // False when round-trip times cannot be read here; the rest is then 0.
+    // False when platform round-trip metrics are unavailable; all other fields are then 0.
     bool available;
-    // Players read, and how many were well above their own usual time.
+    // Number of players included in this network sample.
     int playing;
+    // Number of sampled players whose current latency is significantly above their baseline.
     int slowed;
-    // The middle and the worst round trip now, and the middle of the players' usual ones.
+    // Median current round-trip time across sampled players, in milliseconds.
     int typical_ms;
+    // Highest current round-trip time across sampled players, in milliseconds.
     int worst_ms;
+    // Median baseline round-trip time across sampled players, in milliseconds.
     int usual_ms;
-    // Packets sent again since the window the reading is shown for began.
+    // Total TCP packet retransmissions observed since the reporting window began.
     uint32_t resent;
 };
 
-// How many players were playing during a window.
+// Player-count summary across a reporting window.
 struct PerfPlayers {
+    // Peak concurrent player count observed during the window.
     int most;
+    // Mean concurrent player count across the window.
     double average;
 };
 
-// Where the game is in its work, for the report of a hang.
+// Execution location snapshot captured for a hang report.
 struct PerfPlace {
-    // Seconds since 1970, moved to local time; negative when unknown.
+    // Local wall-clock timestamp in seconds since 1970, or negative when unknown.
     int64_t local_time;
-    // The step being run, as a PerfStep's number.
+    // Active pulse phase index corresponding to a PerfStep value.
     int step;
-    // The command being run, or null.
+    // Name of the active player command, or nullptr if none.
     const char* command;
-    // The script or mob program being run.
+    // Active script or mob program location.
     RunningScript script;
 };
 
-// Lets one line through per gap, so a bad stretch cannot flood the log. Times are from a clock
-// that never goes back, so setting the system clock does not affect it.
+// Rate-limits log emission to at most one entry per configured monotonic microsecond interval.
 class LogLimiter {
 public:
+    // Creates a limiter requiring at least gap_us microseconds between allowed entries.
     explicit LogLimiter(int64_t gap_us);
 
-    // True when a line may be written at now_us. Then *skipped_before, unless null, receives how
-    // many were refused since the last one allowed.
-    bool allow(int64_t now_us, uint32_t* skipped_before);
+    // Returns true when an entry is permitted at monotonic timestamp now_us; on true, writes the
+    // suppressed count since the last allowed entry into *out_skipped_before when non-null.
+    bool allow(int64_t now_us, uint32_t* out_skipped_before);
 
 private:
+    // Minimum required spacing between allowed log entries, in microseconds.
     int64_t gap_us;
+    // Monotonic timestamp of the most recent allowed entry, in microseconds.
     int64_t last_allowed_us = 0;
+    // True once allow() has permitted at least one entry.
     bool any_allowed = false;
+    // Number of entries rejected since the last allowed entry.
     uint32_t skipped = 0;
 };
 
-// The step's name in logs, the history file and the screen; "?" for a value that is no step.
+// Returns step's display name for logs, history files, and the perf screen, or "?" if invalid.
 const char* perf_step_name(PerfStep step);
 
-// Each function below writes its text to out, which holds size bytes, always ending it with a
-// NUL. Each returns false when the text did not fit, or when out is null or size is 0.
+// Each bool-returning formatter below writes a NUL-terminated string into out_buffer[0..size) and
+// returns false if out_buffer is null, size is 0, or the formatted text did not fit.
 
-// The log line for a slow pulse. command is the slowest command's name, or null when the typed
-// line was not a command; skipped is how many slow pulses went unlogged before this one.
-bool perf_slow_line(char* out, size_t size, const PulseSample& sample, const char* command,
+// Formats the log line for a slow pulse. command is the slowest command name (or nullptr when
+// non-command input dominated); skipped is the suppressed count from LogLimiter.
+bool perf_slow_line(char* out_buffer, size_t size, const PulseSample& sample, const char* command,
     int playing, uint32_t skipped);
 
-// The log line for a pulse that hung and then finished.
-bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const char* command,
+// Formats the log line for a pulse that exceeded PERF_HANG_US and subsequently finished.
+bool perf_hang_line(char* out_buffer, size_t size, const PulseSample& sample, const char* command,
     int playing);
 
-// The line written while the game is still stuck, line break included. Returns its length; text
-// that does not fit is cut. Safe to call from a signal handler: it calls no library function.
-size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place);
+// Formats the signal-handler-safe log line (including trailing newline) while the server is hung.
+// Truncates safely to fit size bytes and returns the written length excluding NUL.
+size_t perf_stuck_line(char* out_buffer, size_t size, const PerfPlace& place);
 
-// The log line for many players' connections slowing down together.
-bool perf_network_line(char* out, size_t size, const PerfNetwork& network);
+// Formats the log line reporting widespread player network slowdown.
+bool perf_network_line(char* out_buffer, size_t size, const PerfNetwork& network);
 
-// The history file's first line, and one window's line. Columns are separated by tabs.
-bool perf_history_header(char* out, size_t size);
-bool perf_history_row(char* out, size_t size, time_t when, const char* build, int minutes,
+// Formats the tab-separated column header line for the performance history file.
+bool perf_history_header(char* out_buffer, size_t size);
+
+// Formats one tab-separated summary row for the performance history file.
+bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* build, int minutes,
     const PerfWindow& window, const PerfPlayers& players, long memory_kb,
     const PerfNetwork& network);
 
-// The perf command's screen. memory_kb is 0 when unknown.
-bool perf_screen(char* out, size_t size, time_t since, const char* build,
+// Formats the immortal perf command screen (LEVEL_GOD). memory_kb is 0 when unknown.
+bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
     const PerfWindow& window, int playing, long memory_kb, const PerfNetwork& network);
 
 } // namespace rots::pulse_timing

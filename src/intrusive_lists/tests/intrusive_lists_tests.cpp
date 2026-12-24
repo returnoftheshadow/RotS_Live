@@ -8,11 +8,13 @@ struct Node {
     Node* next = nullptr; // Following node for each() and each_removable().
     rots::intrusive_lists::Hook<Node> link; // Membership in the IntrusiveList under test.
 };
-}
+} // namespace
 
 TEST(IntrusiveLists, RejectsDuplicateAndForeignMembershipAndDetachesOnDestruction)
 {
-    Node first, middle, last;
+    Node first;
+    Node middle;
+    Node last;
     using List = rots::intrusive_lists::IntrusiveList<Node, &Node::link>;
     List other;
     {
@@ -39,7 +41,9 @@ TEST(IntrusiveLists, RejectsDuplicateAndForeignMembershipAndDetachesOnDestructio
 
 TEST(IntrusiveLists, OnlyLiveWalkFollowsAnInsertionAfterTheCurrentNode)
 {
-    Node first, inserted, last;
+    Node first;
+    Node inserted;
+    Node last;
     first.next = &last;
     inserted.next = &last;
     intrusive::list_view<&Node::next> live = intrusive::each<&Node::next>(&first);

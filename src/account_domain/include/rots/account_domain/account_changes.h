@@ -182,15 +182,15 @@ template <class Record>
 void finish_password_reset(Record& in_out_record, std::string password_hash,
     std::string password_salt, std::int64_t now)
 {
-    constexpr const char* reset_actor = "forgot-password";
+    constexpr const char* RESET_ACTOR = "forgot-password";
     replace_password(
-        in_out_record, std::move(password_hash), std::move(password_salt), reset_actor, now);
+        in_out_record, std::move(password_hash), std::move(password_salt), RESET_ACTOR, now);
     in_out_record.password_reset_code_hash.clear();
     in_out_record.password_reset_code_sent_at = 0;
     in_out_record.password_reset_code_expires_at = 0;
     in_out_record.password_reset_attempt_count = 0;
     if (!in_out_record.email_verified) {
-        mark_email_verified(in_out_record, reset_actor, now);
+        mark_email_verified(in_out_record, RESET_ACTOR, now);
     }
     forget_login_failures(in_out_record);
 }

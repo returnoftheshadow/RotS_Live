@@ -1,6 +1,7 @@
 #include "rots/storage_fs/player_files.h"
 #include "rots/storage_fs/player_migration.h"
 #include "storage_fixture.h"
+#include <array>
 
 namespace {
 using namespace rots::storage_fs;
@@ -176,9 +177,12 @@ TEST_F(PlayerStorage, BlocksNameReuseOverEachOrphanedAsset)
     CharacterRecord character;
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 66u };
-    for (const std::string suffix : { ".objects.json", ".exploits.json", ".migration.json" }) {
+    constexpr std::array<std::string_view, 3> ORPHAN_SUFFIXES {
+        ".objects.json", ".exploits.json", ".migration.json"
+    };
+    for (const std::string_view suffix : ORPHAN_SUFFIXES) {
         SCOPED_TRACE(suffix);
-        const std::string orphan = "accounts/u-con.smith@example.com/u-aux" + suffix;
+        const std::string orphan = "accounts/u-con.smith@example.com/u-aux" + std::string(suffix);
         ASSERT_TRUE(scratch.replace(orphan, "orphan", NEW_WITH_PARENTS));
         const GuardResult removal = scratch.begin_write();
         ASSERT_TRUE(removal);
@@ -342,9 +346,9 @@ TEST_F(PlayerStorage, RejectsPaddedNamesBeforeImportAndResavesAcceptedCharacters
     AtomicFileStore scratch(root, *this);
     std::vector<SnapshotFile> snapshot = fixture();
     std::string& text = snapshot[2].bytes;
-    constexpr std::string_view name = "Aux";
-    const std::size_t name_start = text.find(name);
-    text.insert(name_start + name.size(), " ");
+    constexpr std::string_view NAME = "Aux";
+    const std::size_t name_start = text.find(NAME);
+    text.insert(name_start + NAME.size(), " ");
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     EXPECT_FALSE(present(PLAYER_PATH));
     ASSERT_TRUE(migrate_players(scratch, fixture()));
@@ -429,9 +433,9 @@ TEST_F(PlayerStorage, RejectsTwoOwnersSharingAnIdentityAndKeepsTheLegacyRangeRes
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     EXPECT_FALSE(present("player-id"));
     std::string& hero = snapshot.back().bytes;
-    constexpr std::string_view shared_id = "65432";
-    const std::size_t id_start = hero.find(shared_id);
-    hero.replace(id_start, shared_id.size(), "65433");
+    constexpr std::string_view SHARED_ID = "65432";
+    const std::size_t id_start = hero.find(SHARED_ID);
+    hero.replace(id_start, SHARED_ID.size(), "65433");
     ASSERT_TRUE(migrate_players(scratch, snapshot));
     const StoreResult<rots::domain_ids::PersistentId> identity = allocate_player_id(scratch);
     ASSERT_TRUE(identity);
@@ -678,9 +682,9 @@ TEST_F(PlayerStorage, ResolvesOnlyValidatedObjectSubdirectoriesFromSnapshotKeys)
         = R"({"version":1,"account_name":"login","normalized_email":"con.smith@example.com","characters":["aux"],"character_links":[{"character_name":"aux","object_path":"../aux.objects.json"}]})";
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     std::string& source = snapshot.front().bytes;
-    constexpr std::string_view parent = "../";
-    const std::size_t parent_start = source.find(parent);
-    source.replace(parent_start, parent.size(), "old/");
+    constexpr std::string_view PARENT = "../";
+    const std::size_t parent_start = source.find(PARENT);
+    source.replace(parent_start, PARENT.size(), "old/");
     snapshot.push_back({ "accounts/A-E/con.smith@example.com/old/aux.objects.json",
         R"({"version":2,"rent":{"gold":15},"objects":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"aliases":[],"followers":[]})" });
     ASSERT_TRUE(migrate_players(scratch, snapshot));
@@ -693,13 +697,16 @@ TEST_F(PlayerStorage, ResolvesOnlyValidatedObjectSubdirectoriesFromSnapshotKeys)
 
 TEST_F(PlayerStorage, RejectsHostContinuationsThatCouldOverrideSavedFields)
 {
-    for (const std::string continuation : { "name", "idnum", "level", "name\v", "idnum\f" }) {
+    constexpr std::array<std::string_view, 5> CONTINUATIONS {
+        "name", "idnum", "level", "name\v", "idnum\f"
+    };
+    for (const std::string_view continuation : CONTINUATIONS) {
         SCOPED_TRACE(continuation);
         AtomicFileStore scratch(root, *this);
         std::vector<SnapshotFile> snapshot = fixture();
         std::string& player = snapshot[2].bytes;
         const std::size_t terminator = player.find("end");
-        player.insert(terminator, "host        example\n" + continuation + "\n");
+        player.insert(terminator, "host        example\n" + std::string(continuation) + "\n");
         EXPECT_FALSE(migrate_players(scratch, snapshot));
         EXPECT_FALSE(present("accounts"));
         EXPECT_FALSE(present("player-id"));
@@ -710,12 +717,13 @@ TEST_F(PlayerStorage, RejectsAffectBitsThatWouldBeLostBeforePublishingAnyFiles)
 {
     AtomicFileStore scratch(root, *this);
     // Each value sets an affect bit the JSON record has no name for.
-    for (const std::string flags : { "268435464", "16384" }) {
+    constexpr std::array<std::string_view, 2> UNMAPPED_FLAGS { "268435464", "16384" };
+    for (const std::string_view flags : UNMAPPED_FLAGS) {
         SCOPED_TRACE(flags);
         std::vector<SnapshotFile> snapshot = fixture();
         std::string& player = snapshot[2].bytes;
         const std::size_t terminator = player.find("end");
-        player.insert(terminator, "affect      0 5 10 0 0 " + flags + "\n");
+        player.insert(terminator, "affect      0 5 10 0 0 " + std::string(flags) + "\n");
         EXPECT_FALSE(migrate_players(scratch, snapshot));
         EXPECT_FALSE(present("accounts"));
         EXPECT_FALSE(present("player-id"));
@@ -742,11 +750,14 @@ TEST_F(PlayerStorage, RejectsVersionedIdsThatDisagreeWithTheRecordOrExceedLegacy
 TEST_F(PlayerStorage, RejectsVersionedNamesWithoutFiveNumbers)
 {
     AtomicFileStore scratch(root, *this);
-    for (const std::string version : { "..1.65432.17.0", ".47.1..17.0", ".47.1.65432.17.",
-             ".x.y.65432.z.w", ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1",
-             ".47/aux.47.1.65432.17.0" }) {
+    constexpr std::array<std::string_view, 8> INVALID_VERSIONS {
+        "..1.65432.17.0", ".47.1..17.0", ".47.1.65432.17.", ".x.y.65432.z.w",
+        ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1",
+        ".47/aux.47.1.65432.17.0"
+    };
+    for (const std::string_view version : INVALID_VERSIONS) {
         std::vector<SnapshotFile> snapshot = fixture();
-        snapshot[2].key += version;
+        snapshot[2].key.append(version);
         EXPECT_FALSE(migrate_players(scratch, snapshot)) << version;
         EXPECT_FALSE(present("accounts")) << version;
     }
@@ -799,9 +810,9 @@ TEST_F(PlayerStorage, SelectsOneVersionedSaveAheadOfTheStaleFlatFile)
     current.key += ".47.1.65432.1700010000.0";
     {
         std::string& stale = snapshot[2].bytes;
-        constexpr std::string_view level = "47";
-        const std::size_t level_start = stale.find(level);
-        stale.replace(level_start, level.size(), "15");
+        constexpr std::string_view LEVEL = "47";
+        const std::size_t level_start = stale.find(LEVEL);
+        stale.replace(level_start, LEVEL.size(), "15");
     }
 
     snapshot.push_back(current);

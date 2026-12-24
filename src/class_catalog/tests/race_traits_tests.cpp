@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 
 namespace class_catalog = rots::class_catalog;
@@ -17,12 +18,15 @@ TEST(ClassCatalogRaceTraits, ModifiersNameTheAbilityTheyChange)
     EXPECT_EQ(dwarf.constitution, 4);
     EXPECT_EQ(dwarf.learning, -1);
     EXPECT_EQ(dwarf.total(), 0);
-    EXPECT_EQ(class_catalog::ability_modifiers(class_catalog::RACE_ORC).total(), -14);
+    const AbilityModifiers orc = class_catalog::ability_modifiers(class_catalog::RACE_ORC);
+    EXPECT_EQ(orc.total(), -14);
 }
 
 TEST(ClassCatalogRaceTraits, OnlyFemalesAreLighterAndShorter)
 {
-    for (const int sex : { class_catalog::SEX_NEUTRAL, class_catalog::SEX_MALE, 3, -1 }) {
+    constexpr std::array<int, 4> NON_FEMALE_SEXES
+        = { class_catalog::SEX_NEUTRAL, class_catalog::SEX_MALE, 3, -1 };
+    for (const int sex : NON_FEMALE_SEXES) {
         EXPECT_EQ(class_catalog::base_weight(class_catalog::RACE_HUMAN, sex), 17000) << sex;
         EXPECT_EQ(class_catalog::base_height(class_catalog::RACE_HUMAN, sex), 180) << sex;
     }
@@ -72,7 +76,10 @@ TEST(ClassCatalogRaceTraits, OnlyBeorningsHaveABearsBody)
 
 TEST(ClassCatalogRaceTraits, ANumberNoRaceUsesHasNoModifiersAndOneSizeForEverySex)
 {
-    for (const int race : { -1, 7, 10, 19, 21, 32, std::numeric_limits<int>::min(), std::numeric_limits<int>::max() }) {
+    constexpr std::array<int, 8> UNKNOWN_RACES = { -1, 7, 10, 19, 21, 32,
+        std::numeric_limits<int>::min(), std::numeric_limits<int>::max() };
+    constexpr std::array<int, 2> SEXES = { class_catalog::SEX_MALE, class_catalog::SEX_FEMALE };
+    for (const int race : UNKNOWN_RACES) {
         const AbilityModifiers modifiers = class_catalog::ability_modifiers(race);
         EXPECT_EQ(modifiers.strength, 0) << race;
         EXPECT_EQ(modifiers.intelligence, 0) << race;
@@ -82,7 +89,7 @@ TEST(ClassCatalogRaceTraits, ANumberNoRaceUsesHasNoModifiersAndOneSizeForEverySe
         EXPECT_EQ(modifiers.learning, 0) << race;
         EXPECT_EQ(class_catalog::base_perception(race), 0) << race;
         EXPECT_EQ(class_catalog::spoken_language(race), 0) << race;
-        for (const int sex : { class_catalog::SEX_MALE, class_catalog::SEX_FEMALE }) {
+        for (const int sex : SEXES) {
             EXPECT_EQ(class_catalog::base_weight(race, sex), 15000) << race;
             EXPECT_EQ(class_catalog::base_height(race, sex), 200) << race;
         }

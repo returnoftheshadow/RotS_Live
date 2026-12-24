@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace rots::class_catalog {
 
@@ -192,19 +193,22 @@ namespace {
 
 int square_root_coefficient(int points)
 {
-    return SQUARE_ROOT_COEFFICIENTS[std::clamp(points, 0, MAX_COEFFICIENT_POINTS)];
+    const int clamped_points = std::clamp(points, 0, MAX_COEFFICIENT_POINTS);
+    return SQUARE_ROOT_COEFFICIENTS[static_cast<std::size_t>(clamped_points)];
 }
 
 int doubled_square_root_coefficient(int value)
 {
-    return static_cast<int>(std::sqrt(value) * 200.0);
+    const double root = std::sqrt(value);
+    return static_cast<int>(root * 200.0);
 }
 
+// Applies racial scaling to the base square-root coefficient: two thirds rounded up for Orcs,
+// and minus URUK_MAGE_PENALTY for Uruk-Hai mages.
 int profession_coefficient(int points, int profession, int race)
 {
     const int coefficient = square_root_coefficient(points);
     if (race == RACE_ORC) {
-        // Two thirds, rounded up.
         return (coefficient * 2 + 2) / 3;
     }
 
@@ -214,6 +218,8 @@ int profession_coefficient(int points, int profession, int race)
     return coefficient;
 }
 
+// Weights warrior x3, ranger x2, mystic x1, mage x0 (scaled by 4/7 for Orcs), then returns
+// 200 times the square root rounded down.
 int hit_point_coefficient(const ProfessionPoints::Split& points, int race)
 {
     double weighted_points = 3.0 * points[PROFESSION_WARRIOR] + 2.0 * points[PROFESSION_RANGER]
@@ -221,7 +227,8 @@ int hit_point_coefficient(const ProfessionPoints::Split& points, int race)
     if (race == RACE_ORC) {
         weighted_points = weighted_points * 4.0 / 7.0;
     }
-    return static_cast<int>(std::sqrt(weighted_points) * 200.0);
+    const double root = std::sqrt(weighted_points);
+    return static_cast<int>(root * 200.0);
 }
 
 } // namespace rots::class_catalog

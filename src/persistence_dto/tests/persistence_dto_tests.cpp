@@ -5,6 +5,7 @@
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/persistence_dto/operational_records.h"
 #include "rots/persistence_dto/world_document.h"
+#include <array>
 #include <gtest/gtest.h>
 #include <type_traits>
 
@@ -34,7 +35,8 @@ TEST(PersistenceDto, KeepsFullIdentitiesSeparateFromAuthoredAndRuntimeNumbers)
 TEST(PersistenceDto, KeepsNegativeLegacyReferencesDistinctFromUnsignedIdentities)
 {
     ExploitEntry event;
-    for (const std::int64_t reference : { -40'000, -1 }) {
+    const std::array<std::int64_t, 2> legacy_codes { -40'000, -1 };
+    for (const std::int64_t reference : legacy_codes) {
         event.victim = reference;
         const auto* saved = std::get_if<std::int64_t>(&event.victim);
         ASSERT_NE(saved, nullptr);

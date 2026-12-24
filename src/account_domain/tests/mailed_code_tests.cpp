@@ -46,8 +46,8 @@ TEST(AccountDomainCode, TrimmingRemovesOnlySurroundingWhitespace)
 
 TEST(AccountDomainCode, TimesPastTheThirtyTwoBitLimitStayExact)
 {
-    constexpr std::int64_t after_2038 = 5000000000;
-    EXPECT_EQ(code_expiry(after_2038), 5000000900);
-    EXPECT_EQ(seconds_until_resend(after_2038, after_2038 + 59), 1);
+    constexpr std::int64_t AFTER_2038 = 5'000'000'000;
+    EXPECT_EQ(code_expiry(AFTER_2038), 5'000'000'900);
+    EXPECT_EQ(seconds_until_resend(AFTER_2038, AFTER_2038 + 59), 1);
 }
 } // namespace

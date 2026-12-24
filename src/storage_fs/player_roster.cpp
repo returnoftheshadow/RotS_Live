@@ -27,6 +27,12 @@ namespace {
         return entry.front() == '.' || entry.substr(0, 3) == "CVS";
     }
 
+    // How an account record is laid out under accounts/<bucket>/.
+    enum class AccountLayout {
+        OWN_FOLDER, // Record lives at <email>/account.json inside its own folder.
+        FLAT_FILE // Record lives directly at <name>.json in the bucket folder.
+    };
+
     // Collects one lib's roster. Paths are relative to the lib unless said otherwise.
     class Scanner {
     public:
@@ -35,6 +41,7 @@ namespace {
         {
         }
 
+        // Scans accounts/, players/, and unclaimed/ and returns the collected roster.
         PlayerRoster run()
         {
             accounts();
@@ -101,7 +108,9 @@ namespace {
             fs::directory_iterator entry(lib / folder, error);
             while (!error && entry != end) {
                 // Unlike string(), this cannot fail on a Windows name outside the code page.
-                std::string name = entry->path().filename().u8string();
+                const fs::path& entry_path = entry->path();
+                const fs::path filename = entry_path.filename();
+                std::string name = filename.u8string();
                 if (name.front() != '.') {
                     names.push_back(std::move(name));
                 }
@@ -161,13 +170,15 @@ namespace {
             roster.players.push_back({ subject.area, subject.name, id, subject.irregular });
         }
 
+        // Scans every bucket folder under accounts/.
         void accounts()
         {
             if (!is_folder(RosterArea::ACCOUNTS, "accounts")) {
                 return;
             }
 
-            for (const std::string& bucket : entries(RosterArea::ACCOUNTS, "accounts")) {
+            const std::vector<std::string> buckets = entries(RosterArea::ACCOUNTS, "accounts");
+            for (const std::string& bucket : buckets) {
                 RosterProblem subject;
                 subject.area = RosterArea::ACCOUNTS;
                 subject.path = fs::path("accounts") / fs::u8path(bucket);
@@ -186,7 +197,8 @@ namespace {
         // an old record outside it.
         void account_folder(const fs::path& folder)
         {
-            for (const std::string& entry : entries(RosterArea::ACCOUNTS, folder)) {
+            const std::vector<std::string> folder_entries = entries(RosterArea::ACCOUNTS, folder);
+            for (const std::string& entry : folder_entries) {
                 RosterProblem subject;
                 subject.area = RosterArea::ACCOUNTS;
                 subject.path = folder / fs::u8path(entry);
@@ -196,8 +208,9 @@ namespace {
                     continue;
                 }
 
-                const bool own_folder = type == fs::file_type::directory;
-                if (own_folder) {
+                AccountLayout layout = AccountLayout::FLAT_FILE;
+                if (type == fs::file_type::directory) {
+                    layout = AccountLayout::OWN_FOLDER;
                     subject.path /= "account.json";
                     type = inspect(subject);
                 } else if (type == fs::file_type::regular && subject.path.extension() != ".json") {
@@ -211,13 +224,13 @@ namespace {
                 ++account_count;
                 subject.account = account_count;
                 if (is_file(*type, subject)) {
-                    account(subject, own_folder);
+                    account(subject, layout);
                 }
             }
         }
 
         // Reads one account record and the characters it lists.
-        void account(const RosterProblem& subject, bool own_folder)
+        void account(const RosterProblem& subject, AccountLayout layout)
         {
             const std::optional<std::string> bytes = contents(subject);
             if (!bytes) {
@@ -232,6 +245,7 @@ namespace {
 
             const persistence_dto::AccountRecord& record = *decoded.value();
             const std::string& email = record.normalized_email;
+            const bool own_folder = layout == AccountLayout::OWN_FOLDER;
             fs::path folder;
             if (own_folder) {
                 folder = subject.path.parent_path();
@@ -271,7 +285,7 @@ namespace {
         // Reads one character from the path its account gives, and from the path the game uses when
         // that is another one.
         void linked_character(
-            RosterProblem subject, const fs::path& folder, const std::string& linked_path)
+            RosterProblem subject, const fs::path& folder, std::string_view linked_path)
         {
             const std::string file = subject.name + keys::CHARACTER_SUFFIX;
             std::vector<fs::path> paths { folder / file };
@@ -314,7 +328,8 @@ namespace {
         {
             RosterProblem parent = subject;
             parent.path = folder.parent_path();
-            const fs::path below = subject.path.parent_path().lexically_relative(parent.path);
+            const fs::path subject_parent = subject.path.parent_path();
+            const fs::path below = subject_parent.lexically_relative(parent.path);
             for (const fs::path& part : below) {
                 parent.path /= part;
                 const std::optional<fs::file_type> type = inspect(parent);
@@ -335,6 +350,7 @@ namespace {
             return inspect(subject);
         }
 
+        // Scans every bucket folder under players/.
         void players()
         {
             if (!is_folder(RosterArea::PLAYERS, "players")) {
@@ -347,7 +363,8 @@ namespace {
                     continue;
                 }
 
-                for (const std::string& entry : entries(RosterArea::PLAYERS, folder)) {
+                const std::vector<std::string> folder_entries = entries(RosterArea::PLAYERS, folder);
+                for (const std::string& entry : folder_entries) {
                     if (!skipped_by_index(entry)) {
                         player_entry(folder / fs::u8path(entry), entry);
                     }
@@ -362,7 +379,9 @@ namespace {
             const std::optional<keys::LegacyPlayerFileName> file_name = keys::parse_player_file_name(entry);
             RosterProblem subject;
             subject.path = path;
-            subject.name = ascii::to_lower_copy(entry.substr(0, entry.find('.')));
+            const std::size_t dot = entry.find('.');
+            const std::string_view stem = entry.substr(0, dot);
+            subject.name = ascii::to_lower_copy(stem);
             subject.irregular = file_name
                 && (file_name->fields == keys::PlayerFileFields::OTHER
                     || file_name->fields == keys::PlayerFileFields::NUMBERS_WITH_GAPS);
@@ -408,6 +427,7 @@ namespace {
             }
         }
 
+        // Scans every bucket folder under unclaimed/.
         void unclaimed()
         {
             if (!is_folder(RosterArea::UNCLAIMED, "unclaimed")) {
@@ -420,8 +440,10 @@ namespace {
                     continue;
                 }
 
-                for (const std::string& entry : entries(RosterArea::UNCLAIMED, folder)) {
-                    const std::string name = entry.substr(0, entry.find('.'));
+                const std::vector<std::string> folder_entries = entries(RosterArea::UNCLAIMED, folder);
+                for (const std::string& entry : folder_entries) {
+                    const std::size_t dot = entry.find('.');
+                    const std::string name = entry.substr(0, dot);
                     if (entry == name + keys::CHARACTER_SUFFIX) {
                         unclaimed_character(folder / fs::u8path(entry), name);
                     }
@@ -429,6 +451,7 @@ namespace {
             }
         }
 
+        // Records one character file under unclaimed/ and its stored ID.
         void unclaimed_character(const fs::path& path, std::string_view name)
         {
             RosterProblem subject;

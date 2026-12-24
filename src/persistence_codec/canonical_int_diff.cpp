@@ -127,8 +127,11 @@ bool same_canonical_with_int_edits(std::string_view source, std::string_view can
 
         std::size_t next_source_pos = source_index - matched_prefix;
         std::size_t next_canonical_pos = value_start;
-        if (!consume_int32_token(source_data, source_size, next_source_pos)
-            || !consume_int32_token(canonical_data, canonical_size, next_canonical_pos)) {
+        if (!consume_int32_token(source_data, source_size, next_source_pos)) {
+            return false;
+        }
+
+        if (!consume_int32_token(canonical_data, canonical_size, next_canonical_pos)) {
             return false;
         }
 

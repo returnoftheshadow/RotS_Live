@@ -29,7 +29,8 @@ namespace {
 
     TEST(MaximumPools, AddsUpTheSources)
     {
-        const MaximumPools maximums = maximum_pools(make_warrior());
+        const PoolSources warrior = make_warrior();
+        const MaximumPools maximums = maximum_pools(warrior);
         // 10 + 30 + 20 * 15 / 20 + 2400 * 35 / 14 * 3000 / 100000
         EXPECT_EQ(maximums.hit, 235);
         EXPECT_EQ(maximums.mana, 40 + 12 + 4 + 6);

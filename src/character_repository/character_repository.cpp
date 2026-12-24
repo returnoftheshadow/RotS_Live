@@ -49,13 +49,13 @@ namespace {
         return !result && *result.error() == StoreError::NOT_FOUND;
     }
 
-    bool lists(const AccountRecord& account, const std::string& character_name)
+    bool lists(const AccountRecord& account, std::string_view character_name)
     {
         return std::find(account.characters.begin(), account.characters.end(), character_name)
             != account.characters.end();
     }
 
-    bool last_played(const AccountRecord& account, const std::string& character_name)
+    bool last_played(const AccountRecord& account, std::string_view character_name)
     {
         return normalize(account.last_played_character) == character_name;
     }
@@ -72,7 +72,8 @@ namespace {
     void add_to_roster(AccountRecord& in_out_account, const std::string& character_name)
     {
         in_out_account.characters.push_back(character_name);
-        set_link(in_out_account.character_links.emplace_back(), character_name);
+        AccountRecord::Link& link = in_out_account.character_links.emplace_back();
+        set_link(link, character_name);
     }
 
     void rename_on_roster(AccountRecord& in_out_account, const std::string& character_name,
@@ -94,14 +95,14 @@ namespace {
     void remove_from_roster(AccountRecord& in_out_account, const std::string& character_name)
     {
         std::vector<std::string>& characters = in_out_account.characters;
-        characters.erase(
-            std::remove(characters.begin(), characters.end(), character_name), characters.end());
+        const auto removed_names = std::remove(characters.begin(), characters.end(), character_name);
+        characters.erase(removed_names, characters.end());
         std::vector<AccountRecord::Link>& links = in_out_account.character_links;
-        links.erase(std::remove_if(links.begin(), links.end(),
-                        [&character_name](const AccountRecord::Link& link) -> bool {
-                            return link.character_name == character_name;
-                        }),
-            links.end());
+        const auto removed_links = std::remove_if(links.begin(), links.end(),
+            [&character_name](const AccountRecord::Link& link) -> bool {
+                return link.character_name == character_name;
+            });
+        links.erase(removed_links, links.end());
 
         if (last_played(in_out_account, character_name)) {
             in_out_account.last_played_character.clear();
@@ -245,6 +246,7 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
 
     const std::vector<std::string>& names = account.value()->characters;
     std::vector<RosterRow> rows;
+    rows.reserve(names.size());
     for (const std::string& name : names) {
         const StoreResult<CharacterRecord> character = stores.characters.load_character({ owner_email, name });
         RosterRow row;
@@ -257,6 +259,7 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
 
     const std::vector<std::size_t> order = roster_order::order_roster(rows, sort, filter);
     std::vector<RosterEntry> entries;
+    entries.reserve(order.size());
     for (const std::size_t position : order) {
         const RosterRow& row = rows[position];
         entries.push_back({ std::string(row.name), row.level, row.race, row.readable });
@@ -299,8 +302,8 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
     }
 
     const CharacterRecord& character = bundle.character;
-    if (!storage_keys::valid_character_name(character.name)
-        || character.persistent_id.value() == 0) {
+    const bool valid_name = storage_keys::valid_character_name(character.name);
+    if (!valid_name || character.persistent_id.value() == 0) {
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 
@@ -318,7 +321,8 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
     }
 
     AccountRecord account = *loaded.value();
-    add_to_roster(account, normalize(character.name));
+    const std::string normalized_name = normalize(character.name);
+    add_to_roster(account, normalized_name);
     account.updated_at = now;
 
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
@@ -461,7 +465,9 @@ StoreStatus CharacterRepository::rename_character(
     }
 
     AccountRecord account = *owner.value();
-    rename_on_roster(account, normalize(key.name), normalize(new_name));
+    const std::string old_normalized = normalize(key.name);
+    const std::string new_normalized = normalize(new_name);
+    rename_on_roster(account, old_normalized, new_normalized);
     account.updated_at = now;
     CharacterRecord character = *saved.value();
     character.name = new_name;
@@ -506,13 +512,18 @@ StoreStatus CharacterRepository::delete_character(
     }
 
     AccountRecord account = *owner.value();
-    remove_from_roster(account, normalize(key.name));
+    const std::string normalized_name = normalize(key.name);
+    remove_from_roster(account, normalized_name);
     account.updated_at = now;
 
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
-        const StoreStatus staged = unsaved
-            ? stores.characters.reserve_unsaved(batch, key)
-            : stores.characters.delete_character(batch, key, removal);
+        StoreStatus staged = done();
+        if (unsaved) {
+            staged = stores.characters.reserve_unsaved(batch, key);
+        } else {
+            staged = stores.characters.delete_character(batch, key, removal);
+        }
+
         if (!staged) {
             return staged;
         }
@@ -536,9 +547,13 @@ StoreStatus CharacterRepository::commit(
     }
 
     const bool reindexes = static_cast<bool>(update_directory);
-    const StoreStatus committed = reindexes
-        ? stores.transactions.commit_character_change(batch)
-        : stores.transactions.commit_unindexed_change(batch);
+    StoreStatus committed = done();
+    if (reindexes) {
+        committed = stores.transactions.commit_character_change(batch);
+    } else {
+        committed = stores.transactions.commit_unindexed_change(batch);
+    }
+
     if (storage_ports::published(committed)) {
         if (reindexes) {
             update_directory();
@@ -578,7 +593,12 @@ StoreResult<std::function<void()>> CharacterRepository::index_update(
 StoreResult<AccountRecord> CharacterRepository::load_owner(CharacterKey key) const
 {
     const StoreResult<AccountRecord> account = stores.accounts.load_by_email(key.owner_email);
-    if (account && !lists(*account.value(), normalize(key.name))) {
+    if (!account) {
+        return account;
+    }
+
+    const std::string normalized_name = normalize(key.name);
+    if (!lists(*account.value(), normalized_name)) {
         return StoreResult<AccountRecord>::failure(StoreError::NOT_FOUND);
     }
     return account;
@@ -607,14 +627,17 @@ StoreStatus CharacterRepository::check_save(
     }
 
     const domain_ids::PersistentId persistent_id = character.persistent_id;
-    if (normalize(character.name) != normalize(key.name) || persistent_id.value() == 0) {
+    const std::string character_key = normalize(character.name);
+    const std::string expected_key = normalize(key.name);
+    if (character_key != expected_key || persistent_id.value() == 0) {
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 
     // A listed character that was never saved takes the ID of its first save.
     const domain_ids::PersistentId listed_id = directory.find(key.name)->persistent_id;
     const bool replaced = listed_id.value() != 0 && listed_id != persistent_id;
-    if (replaced || directory.used_by_another(persistent_id, key.name)) {
+    const bool used_elsewhere = directory.used_by_another(persistent_id, key.name);
+    if (replaced || used_elsewhere) {
         return StoreStatus::failure(StoreError::CONFLICT);
     }
     return done();

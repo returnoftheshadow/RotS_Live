@@ -9,22 +9,27 @@
 namespace {
 using namespace rots::persistence_codec;
 
-constexpr auto FOUND = LegacyIdStatus::FOUND;
-constexpr auto MISSING = LegacyIdStatus::MISSING;
-constexpr auto DAMAGED = LegacyIdStatus::DAMAGED;
+constexpr LegacyIdStatus FOUND = LegacyIdStatus::FOUND;
+constexpr LegacyIdStatus MISSING = LegacyIdStatus::MISSING;
+constexpr LegacyIdStatus DAMAGED = LegacyIdStatus::DAMAGED;
 
+// One legacy player-file input and the ID lookup result expected from it.
 struct TextCase {
-    std::string text; // The whole file.
-    LegacyIdStatus status = MISSING; // Expected result.
-    std::int64_t id = 0; // Expected ID.
+    // Complete legacy player file text passed to find_legacy_player_id.
+    std::string text;
+    // Lookup status expected when scanning text for an idnum entry.
+    LegacyIdStatus expected_status = MISSING;
+    // Parsed numeric ID expected when expected_status is FOUND; zero otherwise.
+    std::int64_t expected_id = 0;
 };
 
+// Expects find_legacy_player_id to produce each case's expected status and numeric ID.
 void expect_ids(const std::vector<TextCase>& cases)
 {
     for (const TextCase& text_case : cases) {
         const LegacyPlayerId found = find_legacy_player_id(text_case.text);
-        EXPECT_EQ(found.status, text_case.status) << text_case.text;
-        EXPECT_EQ(found.id, text_case.id) << text_case.text;
+        EXPECT_EQ(found.status, text_case.expected_status) << text_case.text;
+        EXPECT_EQ(found.id, text_case.expected_id) << text_case.text;
     }
 }
 
@@ -32,6 +37,8 @@ TEST(LegacyPlayerId, ReadsTheFirstNumberOnTheFirstIdLine)
 {
     const std::int64_t largest = std::numeric_limits<std::int64_t>::max();
     const std::int64_t smallest = std::numeric_limits<std::int64_t>::min();
+    const std::string largest_text = std::to_string(largest);
+    const std::string smallest_text = std::to_string(smallest);
     expect_ids({ { "#player\nname        Bob\nidnum       42\nend\n", FOUND, 42 },
         { "idnum       42", FOUND, 42 },
         { "idnum       42\r\nend\r\n", FOUND, 42 },
@@ -42,8 +49,8 @@ TEST(LegacyPlayerId, ReadsTheFirstNumberOnTheFirstIdLine)
         { "idnum       42x\n", FOUND, 42 },
         { "idnum\t      42\n", FOUND, 42 },
         { "idnum       1\nidnum       2\n", FOUND, 1 },
-        { "idnum       " + std::to_string(largest) + "\n", FOUND, largest },
-        { "idnum       " + std::to_string(smallest) + "\n", FOUND, smallest } });
+        { "idnum       " + largest_text + "\n", FOUND, largest },
+        { "idnum       " + smallest_text + "\n", FOUND, smallest } });
 }
 
 TEST(LegacyPlayerId, TellsADamagedIdFromAMissingOne)

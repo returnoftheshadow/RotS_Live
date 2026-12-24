@@ -35,9 +35,11 @@ TEST(StorageKeysPlayerFolder, FilesEveryOtherFirstByteUnderZzz)
         const bool letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
         const std::string_view folder = player_folder(name);
         EXPECT_EQ(folder != OTHER_FOLDER, letter) << byte;
-        EXPECT_NE(std::find(PLAYER_FOLDERS.begin(), PLAYER_FOLDERS.end(), folder),
-            PLAYER_FOLDERS.end());
-        others += folder == OTHER_FOLDER;
+        const auto found = std::find(PLAYER_FOLDERS.begin(), PLAYER_FOLDERS.end(), folder);
+        EXPECT_NE(found, PLAYER_FOLDERS.end());
+        if (folder == OTHER_FOLDER) {
+            ++others;
+        }
     }
     EXPECT_EQ(others, 256 - 2 * 26);
 }

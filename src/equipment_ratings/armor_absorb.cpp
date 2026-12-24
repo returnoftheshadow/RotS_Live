@@ -27,8 +27,9 @@ std::optional<int> armor_absorb_percent(const ArmorStats& armor)
         return 0;
     }
 
-    const std::int64_t burden = static_cast<std::int64_t>(armor.encumbrance) * 6
-        + armor.weight / weight_divisor(armor.wear) / 20;
+    const int divisor = weight_divisor(armor.wear);
+    const std::int64_t burden
+        = static_cast<std::int64_t>(armor.encumbrance) * 6 + armor.weight / divisor / 20;
     std::int64_t points = armor.level + burden;
     // Light armour gains up to double, falling to nothing extra as its burden grows.
     if (burden < 30) {

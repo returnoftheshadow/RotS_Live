@@ -17,7 +17,7 @@ namespace {
             out_report += "s";
         }
     }
-}
+} // namespace
 
 void build_hour_text(int hours, std::string& out_text)
 {

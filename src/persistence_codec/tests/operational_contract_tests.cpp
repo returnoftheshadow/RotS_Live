@@ -12,10 +12,13 @@ using namespace rots::persistence_codec;
 TEST(OperationalContract, ReadsSignedWordsFromUnalignedLittleEndianBytes)
 {
     constexpr std::string_view BYTES("!\x00\x00\x00\x80\xff\xff\xff\x7f", 9);
-    EXPECT_EQ(legacy_word(BYTES, 1), std::numeric_limits<std::int32_t>::min());
-    EXPECT_EQ(legacy_word(BYTES, 5), std::numeric_limits<std::int32_t>::max());
+    constexpr std::int32_t MIN_WORD = std::numeric_limits<std::int32_t>::min();
+    constexpr std::int32_t MAX_WORD = std::numeric_limits<std::int32_t>::max();
+    constexpr std::size_t MAX_OFFSET = std::numeric_limits<std::size_t>::max();
+    EXPECT_EQ(legacy_word(BYTES, 1), MIN_WORD);
+    EXPECT_EQ(legacy_word(BYTES, 5), MAX_WORD);
     EXPECT_FALSE(legacy_word(BYTES, 6));
-    EXPECT_FALSE(legacy_word(BYTES, std::numeric_limits<std::size_t>::max()));
+    EXPECT_FALSE(legacy_word(BYTES, MAX_OFFSET));
 }
 
 TEST(OperationalContract, CountsRefusalsEvenWithoutRoomForDetails)

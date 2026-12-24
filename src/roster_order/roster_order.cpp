@@ -48,7 +48,8 @@ namespace {
             return class_catalog::profession_coefficient(
                 row.points[profession], profession, row.race);
         };
-        const int wanted = strength(filtered_profession(filter));
+        const int target_profession = filtered_profession(filter);
+        const int wanted = strength(target_profession);
         for (int profession = class_catalog::PROFESSION_MAGE;
             profession <= class_catalog::PROFESSION_WARRIOR; ++profession) {
             if (strength(profession) > wanted) {

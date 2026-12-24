@@ -30,7 +30,8 @@ namespace rots::persistence_codec::detail {
         return true;
     }
 
-    const std::uint64_t persistent_id = std::get<domain_ids::PersistentId>(reference).value();
+    const domain_ids::PersistentId& identity = std::get<domain_ids::PersistentId>(reference);
+    const std::uint64_t persistent_id = identity.value();
     writer.number(persistent_id);
     return true;
 }
@@ -40,7 +41,11 @@ namespace rots::persistence_codec::detail {
     JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
 {
     std::int64_t signed_value = 0;
-    if (!reader.parse_integer(signed_value) || !fits_int32(signed_value)) {
+    if (!reader.parse_integer(signed_value)) {
+        return false;
+    }
+
+    if (!fits_int32(signed_value)) {
         return false;
     }
 

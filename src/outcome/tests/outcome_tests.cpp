@@ -20,16 +20,20 @@ TEST(Outcome, DistinguishesIdenticalValueAndErrorTypesWithoutThrowing)
 TEST(Outcome, TransfersOwnershipAndPropagatesDistinctFailureReasons)
 {
     using Result = Outcome<std::unique_ptr<int>, ErrorCategory>;
-    const Result value = Result::success(std::make_unique<int>(42));
+    auto payload = std::make_unique<int>(42);
+    const Result value = Result::success(std::move(payload));
     ASSERT_TRUE(value);
     EXPECT_EQ(42, **value.value());
     const ErrorCategory reasons[]
         = { ErrorCategory::REJECTED, ErrorCategory::IO, ErrorCategory::CONTRACT };
     for (const ErrorCategory reason : reasons) {
         const Result failure = Result::failure(reason);
-        const Status status = Status::failure(*failure.error());
+        const ErrorCategory* failure_error = failure.error();
+        ASSERT_NE(nullptr, failure_error);
+        const Status status = Status::failure(*failure_error);
         ASSERT_FALSE(status);
         EXPECT_EQ(reason, *status.error());
     }
-    EXPECT_TRUE(Status::success({ }));
+    const Status ok = Status::success({ });
+    EXPECT_TRUE(ok);
 }

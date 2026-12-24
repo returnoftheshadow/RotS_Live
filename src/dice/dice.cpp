@@ -38,7 +38,7 @@ namespace {
         }
         return static_cast<int>(result);
     }
-}
+} // namespace
 
 unsigned int seed_random_numbers(
     std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)())

@@ -3,7 +3,7 @@
 namespace rots::bit_flags {
 std::string format_bitflags(BitFlags bits, const char* const* names, int mode)
 {
-    if (!bits) {
+    if (bits == 0u) {
         if (mode == 0) {
             return "<NONE>";
         }
@@ -11,7 +11,7 @@ std::string format_bitflags(BitFlags bits, const char* const* names, int mode)
     }
 
     std::string result;
-    for (; bits; bits >>= 1) {
+    for (; bits != 0u; bits >>= 1) {
         if ((bits & 1u) != 0) {
             if (mode == 0) {
                 result += " ";

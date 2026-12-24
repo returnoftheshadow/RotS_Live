@@ -32,6 +32,7 @@ constexpr RoomVnum START_ROOM { 3001 };
 // The base hit point draws: one for each hundredth of a level from 100 to 141.
 constexpr int HIT_POINT_DRAWS = 42;
 
+// Builds a male draft for race using the named standard class.
 CharacterCreationDraft make_draft(int race, std::string_view class_name)
 {
     const StandardClass* const standard_class = find_standard_class_named(class_name);
@@ -61,14 +62,15 @@ void script_creation(ScriptedRandomSource& random, int hit_point_coin, int lucky
     }
 }
 
-// The records of draft from the draws script_creation makes.
+// Returns the records of draft from the draws script_creation makes.
 InitialCharacterBundle create(
     const CharacterCreationDraft& draft, int hit_point_coin = 1, int lucky_draws = 0)
 {
     ScriptedRandomSource random;
     script_creation(random, hit_point_coin, lucky_draws);
-    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> created = CharacterInitializer(random).materialize(
-        draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
+    CharacterInitializer initializer(random);
+    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> created
+        = initializer.materialize(draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     EXPECT_EQ(0u, random.unused_draws());
     if (!created) {
         ADD_FAILURE() << "The draft was refused.";
@@ -77,12 +79,13 @@ InitialCharacterBundle create(
     return *created.value();
 }
 
-// The reason draft is refused, after checking that the refusal drew nothing.
+// Returns the reason draft is refused, after checking that the refusal drew nothing.
 CreationError refusal_of(const CharacterCreationDraft& draft)
 {
     ScriptedRandomSource random;
-    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> refused = CharacterInitializer(random).materialize(
-        draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
+    CharacterInitializer initializer(random);
+    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> refused
+        = initializer.materialize(draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     if (refused) {
         ADD_FAILURE() << "The draft was accepted.";
         return { };
@@ -90,6 +93,7 @@ CreationError refusal_of(const CharacterCreationDraft& draft)
     return *refused.error();
 }
 
+// Formats a character's abilities, resource pools, profession levels, and practice sessions.
 std::string describe_scores(const CharacterRecord& character)
 {
     const CharacterRecord::Abilities& scores = character.temporary_abilities;
@@ -170,8 +174,9 @@ TEST(CharacterInitializer, GivesEveryRaceItsBodyAndScores)
 {
     for (const ExpectedStart& expected : EXPECTED_STARTS) {
         SCOPED_TRACE(expected.title);
-        const CharacterRecord character
-            = create(make_draft(expected.race, expected.class_name)).character;
+        const CharacterCreationDraft draft = make_draft(expected.race, expected.class_name);
+        const InitialCharacterBundle bundle = create(draft);
+        const CharacterRecord& character = bundle.character;
         EXPECT_EQ(expected.race, character.race);
         EXPECT_EQ(expected.title, character.title);
         EXPECT_EQ(expected.weight, character.weight);
@@ -195,9 +200,10 @@ TEST(CharacterInitializer, WarriorAndRangerPointsGiveTheirLevels)
     for (int draw = 0; draw < HIT_POINT_DRAWS; ++draw) {
         random.add_unit(0.0);
     }
+    const CharacterCreationDraft draft = make_draft(RACE_HUMAN, "Swashbuckler");
+    CharacterInitializer initializer(random);
     const rots::outcome::Outcome<InitialCharacterBundle, CreationError> created
-        = CharacterInitializer(random).materialize(make_draft(RACE_HUMAN, "Swashbuckler"),
-            CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
+        = initializer.materialize(draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     ASSERT_TRUE(created);
     EXPECT_EQ(0u, random.unused_draws());
     EXPECT_EQ("str 19 int 11 wil 14 dex 17 con 15 lea 13\n"
@@ -208,7 +214,9 @@ TEST(CharacterInitializer, WarriorAndRangerPointsGiveTheirLevels)
 
 TEST(CharacterInitializer, FillsInTheValuesEveryCharacterStartsWith)
 {
-    const CharacterRecord character = create(make_draft(RACE_HUMAN, "Mage")).character;
+    const CharacterCreationDraft draft = make_draft(RACE_HUMAN, "Mage");
+    const InitialCharacterBundle bundle = create(draft);
+    const CharacterRecord& character = bundle.character;
     EXPECT_EQ(1u, character.schema_version);
     EXPECT_EQ(CHARACTER_ID, character.persistent_id);
     EXPECT_EQ("Aragorn", character.name);
@@ -284,7 +292,8 @@ TEST(CharacterInitializer, TheCoinAndEachLuckyDrawGiveOneBaseHitPoint)
 
 TEST(CharacterInitializer, StartsWithNoBelongingsAndOneBirthExploit)
 {
-    const InitialCharacterBundle bundle = create(make_draft(RACE_HUMAN, "Mage"));
+    const CharacterCreationDraft draft = make_draft(RACE_HUMAN, "Mage");
+    const InitialCharacterBundle bundle = create(draft);
     EXPECT_EQ(2u, bundle.inventory.schema_version);
     EXPECT_EQ(0, bundle.inventory.saved_at);
     EXPECT_EQ(1, bundle.inventory.rent_code);
@@ -314,13 +323,15 @@ TEST(CharacterInitializer, StartsTheNameWithACapital)
 TEST(CharacterInitializer, TakesNamesOfThreeToTwelveLetters)
 {
     CharacterCreationDraft draft = make_draft(RACE_HUMAN, "Mage");
-    for (const char* name : { "Bob", "Abcdefghijkl" }) {
+    constexpr std::array<const char*, 2> VALID_NAMES = { "Bob", "Abcdefghijkl" };
+    for (const char* const name : VALID_NAMES) {
         draft.name = name;
         EXPECT_EQ(name, create(draft).character.name);
     }
 
-    for (const char* name : { "", "Bo", "Abcdefghijklm", "Ara gorn", "Aragorn1", " Aragorn",
-             "Ara-gorn", "Arag\xf3rn" }) {
+    constexpr std::array<const char*, 8> INVALID_NAMES = { "", "Bo", "Abcdefghijklm", "Ara gorn",
+        "Aragorn1", " Aragorn", "Ara-gorn", "Arag\xf3rn" };
+    for (const char* const name : INVALID_NAMES) {
         draft.name = name;
         EXPECT_EQ(CreationError::INVALID_NAME, refusal_of(draft)) << name;
     }
@@ -348,7 +359,8 @@ TEST(CharacterInitializer, TakesExactlyThePlayableRaces)
 TEST(CharacterInitializer, TakesOnlyMalesAndFemales)
 {
     CharacterCreationDraft draft = make_draft(RACE_HUMAN, "Mage");
-    for (const int sex : { -1, SEX_NEUTRAL, SEX_FEMALE + 1 }) {
+    constexpr std::array<int, 3> INVALID_SEXES = { -1, SEX_NEUTRAL, SEX_FEMALE + 1 };
+    for (const int sex : INVALID_SEXES) {
         draft.sex = sex;
         EXPECT_EQ(CreationError::INVALID_SEX, refusal_of(draft)) << sex;
     }

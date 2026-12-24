@@ -40,11 +40,12 @@ namespace {
         }
 
         std::int64_t id = 0;
-        const std::from_chars_result parsed
-            = std::from_chars(value.data(), value.data() + value.size(), id);
+        const char* const value_end = value.data() + value.size();
+        const std::from_chars_result parsed = std::from_chars(value.data(), value_end, id);
         if (parsed.ec != std::errc()) {
             return { LegacyIdStatus::DAMAGED, 0 };
         }
+
         return { LegacyIdStatus::FOUND, id };
     }
 } // namespace
@@ -74,7 +75,8 @@ LegacyPlayerId find_legacy_player_id(std::string_view player_text)
         }
 
         const std::string_view key_field = line.substr(0, KEY_WIDTH);
-        const std::string_view key = key_field.substr(0, key_field.find_first_of(" \t"));
+        const std::size_t key_end = key_field.find_first_of(" \t");
+        const std::string_view key = key_field.substr(0, key_end);
         const std::string_view value = line.substr(KEY_WIDTH);
         if (key == "description") {
             in_description = value.find('~') == value.npos;

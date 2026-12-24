@@ -25,8 +25,10 @@ TEST_F(WorldStorage, KeepsIndexOrderAndPublishesOnlyTheCommittedEdit)
     const WorldDefinitionStore::DocumentKey& key = keys.value()->front();
     EXPECT_EQ("dock.wld", key.entry);
     EXPECT_EQ("11.wld", keys.value()->back().entry);
-    const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> mini = WorldFiles(storage, *this, WorldFiles::Index::MINI).index(WorldFormat::ROOMS);
-    const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> newer = WorldFiles(storage, *this, WorldFiles::Index::NEW).index(WorldFormat::ROOMS);
+    const WorldFiles mini_files(storage, *this, WorldFiles::Index::MINI);
+    const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> mini = mini_files.index(WorldFormat::ROOMS);
+    const WorldFiles new_files(storage, *this, WorldFiles::Index::NEW);
+    const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> newer = new_files.index(WorldFormat::ROOMS);
     ASSERT_TRUE(mini);
     ASSERT_TRUE(newer);
     ASSERT_EQ(1u, mini.value()->size());
@@ -104,9 +106,9 @@ TEST_F(WorldStorage, RejectsInvalidIndexesPathsAndMismatchedFormatWithoutPublish
 {
     AtomicFileStore storage(root, *this);
     WorldFiles files(storage, *this);
-    constexpr const char* invalid[] = { "../up.obj\n$", "item.mob\n$", "same.obj SAME.obj $",
+    constexpr const char* INVALID[] = { "../up.obj\n$", "item.mob\n$", "same.obj SAME.obj $",
         "item.obj", "$\nextra.obj", "$" };
-    for (const char* text : invalid) {
+    for (const char* text : INVALID) {
         SCOPED_TRACE(text);
         ASSERT_TRUE(storage.replace("world/obj/index", text, WITH_PARENTS));
         EXPECT_FALSE(files.index(WorldFormat::OBJECTS));

@@ -2,15 +2,19 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
 using namespace rots::storage_keys;
 
+// Maximum uint64_t value used to test ID parsing boundaries.
 constexpr std::uint64_t LARGEST_ID = std::numeric_limits<std::uint64_t>::max();
 
+// Expected parse_player_file_name outcome for one legacy filename input.
 struct NameCase {
     std::string file; // The whole file name.
     PlayerFileFields fields = PlayerFileFields::NONE; // Expected form.
@@ -20,9 +24,9 @@ struct NameCase {
 
 TEST(StorageKeysPlayerFileName, ReportsTheFactsOfEachForm)
 {
-    const auto numbers = PlayerFileFields::NUMBERS;
-    const auto gaps = PlayerFileFields::NUMBERS_WITH_GAPS;
-    const auto other = PlayerFileFields::OTHER;
+    const PlayerFileFields numbers = PlayerFileFields::NUMBERS;
+    const PlayerFileFields gaps = PlayerFileFields::NUMBERS_WITH_GAPS;
+    const PlayerFileFields other = PlayerFileFields::OTHER;
     const std::vector<NameCase> cases {
         { "bob" },
         { "bob.30.1.500.1700000000.0", numbers, 500 },
@@ -61,7 +65,8 @@ TEST(StorageKeysPlayerFileName, ReportsTheFactsOfEachForm)
 TEST(StorageKeysPlayerFileName, LeavesJudgingTheNameToTheCaller)
 {
     const std::string long_name(300, 'a');
-    for (const std::string name : { std::string("Bob"), std::string("a b"), long_name }) {
+    const std::vector<std::string> names { "Bob", "a b", long_name };
+    for (const std::string& name : names) {
         const std::optional<LegacyPlayerFileName> parsed = parse_player_file_name(name + ".1.2.3.4.5");
         ASSERT_TRUE(parsed) << name;
         EXPECT_EQ(parsed->name, name);
@@ -70,23 +75,32 @@ TEST(StorageKeysPlayerFileName, LeavesJudgingTheNameToTheCaller)
 
 TEST(StorageKeysPlayerFileName, RefusesNamesOfNeitherForm)
 {
-    for (const std::string file : { "", ".", ".bob", ".1.2.3.4.5", "bob.", "bob.bak", "bob.1.2.3.4",
-             "bob.1.2.3.4.5.6", "bob.1.2.3.4.5." }) {
+    const std::array<std::string_view, 9> invalid_files {
+        "", ".", ".bob", ".1.2.3.4.5", "bob.", "bob.bak", "bob.1.2.3.4",
+        "bob.1.2.3.4.5.6", "bob.1.2.3.4.5."
+    };
+    for (const std::string_view file : invalid_files) {
         EXPECT_FALSE(parse_player_file_name(file)) << file;
     }
 }
 
 TEST(StorageKeysPlayerFileName, TheGameTakesEmptyNumbersExceptTheLast)
 {
-    for (const std::string file : { "bob.30.1.500.1700000000.0", "bob..5.3.77.12", "bob.1..3.4.5",
-             "bob.1.2..4.5", "bob.1.2.3..5", "bob.....5" }) {
+    const std::array<std::string_view, 6> valid_versions {
+        "bob.30.1.500.1700000000.0", "bob..5.3.77.12", "bob.1..3.4.5",
+        "bob.1.2..4.5", "bob.1.2.3..5", "bob.....5"
+    };
+    for (const std::string_view file : valid_versions) {
         EXPECT_TRUE(is_saved_version(file, "bob")) << file;
         EXPECT_FALSE(is_saved_version(file, "bo")) << file;
         EXPECT_FALSE(is_saved_version(file, "Bob")) << file;
     }
 
-    for (const std::string file : { "", "bob", "bob.", "bob.1.2.3.4.", "bob.....", "bob.1.2.3.4",
-             "bob.1.2.3.4.5.6", "bob.x.2.3.4.5", "bob.1.2.3.4.-5", "bob.bak" }) {
+    const std::array<std::string_view, 10> invalid_versions {
+        "", "bob", "bob.", "bob.1.2.3.4.", "bob.....", "bob.1.2.3.4",
+        "bob.1.2.3.4.5.6", "bob.x.2.3.4.5", "bob.1.2.3.4.-5", "bob.bak"
+    };
+    for (const std::string_view file : invalid_versions) {
         EXPECT_FALSE(is_saved_version(file, "bob")) << file;
     }
 }

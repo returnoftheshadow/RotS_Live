@@ -10,12 +10,13 @@ namespace {
     constexpr std::string_view VERIFIER_PREFIX = "$6$"; // SHA-512-crypt.
 
     // Sets out_method from its name in the document. Returns false for an unknown name.
-    bool read_method(std::string_view name, ClaimRecord::Method& out_method)
+    [[nodiscard]] bool read_method(std::string_view name, ClaimRecord::Method& out_method)
     {
         if (name == LEGACY_PASSWORD) {
             out_method = ClaimRecord::Method::LEGACY_PASSWORD;
             return true;
         }
+
         out_method = ClaimRecord::Method::STAFF_ONLY;
         return name == STAFF_ONLY;
     }
@@ -31,11 +32,23 @@ bool schema(Fields fields, ClaimRecord& in_out_record)
         }
     }
 
-    if (!fields.field("version", in_out_record.schema_version)
-        || !fields.field("persistent_id", in_out_record.persistent_id)
-        || !fields.field("method", method)
-        || !fields.field("password_hash", in_out_record.password_hash)
-        || !read_method(method, in_out_record.method)) {
+    if (!fields.field("version", in_out_record.schema_version)) {
+        return false;
+    }
+
+    if (!fields.field("persistent_id", in_out_record.persistent_id)) {
+        return false;
+    }
+
+    if (!fields.field("method", method)) {
+        return false;
+    }
+
+    if (!fields.field("password_hash", in_out_record.password_hash)) {
+        return false;
+    }
+
+    if (!read_method(method, in_out_record.method)) {
         return false;
     }
 

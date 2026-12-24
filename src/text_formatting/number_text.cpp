@@ -43,22 +43,22 @@ namespace {
 // units, 1 for thousands. Groups of zero are left out.
 void append_groups(std::string& out_text, unsigned int magnitude, unsigned int group)
 {
-    constexpr std::string_view small[] = {
+    constexpr std::string_view SMALL_WORDS[] = {
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
         "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
         "eighteen", "nineteen"
     };
-    constexpr std::string_view tens[] = {
+    constexpr std::string_view TENS_WORDS[] = {
         "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
     };
-    constexpr std::string_view scale[] = { "", " thousand", " million", " billion" };
+    constexpr std::string_view SCALE_WORDS[] = { "", " thousand", " million", " billion" };
     static_assert(std::numeric_limits<unsigned int>::digits <= 32,
-        "scale must name every group of unsigned int");
+        "SCALE_WORDS must name every group of unsigned int");
 
     unsigned int remainder = magnitude % 1000;
     if (magnitude >= 1000) {
         append_groups(out_text, magnitude / 1000, group + 1);
-        if (!remainder) {
+        if (remainder == 0) {
             return;
         }
 
@@ -66,28 +66,28 @@ void append_groups(std::string& out_text, unsigned int magnitude, unsigned int g
     }
 
     if (remainder >= 100) {
-        out_text += small[remainder / 100];
+        out_text += SMALL_WORDS[remainder / 100];
         out_text += " hundred";
         remainder %= 100;
-        if (remainder) {
+        if (remainder != 0) {
             out_text += ' ';
         }
     }
 
     if (remainder >= 20) {
-        out_text += tens[remainder / 10];
+        out_text += TENS_WORDS[remainder / 10];
         remainder %= 10;
-        if (remainder) {
+        if (remainder != 0) {
             out_text += '-';
         }
     }
 
-    if (remainder || !magnitude) {
-        out_text += small[remainder];
+    if (remainder != 0 || magnitude == 0) {
+        out_text += SMALL_WORDS[remainder];
     }
-    out_text += scale[group];
+    out_text += SCALE_WORDS[group];
 }
-}
+} // namespace
 
 void append_number_words(std::string& out_text, int number)
 {

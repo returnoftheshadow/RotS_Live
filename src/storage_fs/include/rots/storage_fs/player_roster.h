@@ -31,12 +31,12 @@ struct FiledAccount {
     // Folder of its characters' files, starting with the lib's path. Empty for a record that has no
     // email and no folder of its own.
     std::filesystem::path folder;
-    persistence_dto::AccountRecord record;
+    persistence_dto::AccountRecord record; // Decoded account data read from file.
 };
 
 // One name in use, with one ID when this entry gives one. A character can have several entries.
 struct TakenPlayer {
-    RosterArea area = RosterArea::PLAYERS;
+    RosterArea area = RosterArea::PLAYERS; // Top-level lib folder where this entry was found.
     std::string name; // Normalized.
     // 0 when this entry gives none, and the largest value for a number too large to read.
     std::uint64_t id = 0;
@@ -47,6 +47,7 @@ struct TakenPlayer {
 
 // Something that may hide a name or an ID, or that the game would not have written.
 struct RosterProblem {
+    // Category of anomaly encountered during a roster scan.
     enum class Kind {
         LINK, // A symbolic link.
         NOT_A_FOLDER, // Something else stands where a folder belongs.
@@ -61,8 +62,8 @@ struct RosterProblem {
         DAMAGED_PLAYER, // The player file's contents, or the ID in them, cannot be read.
         NO_ID // Neither the contents of the player file nor its name give an ID.
     };
-    Kind kind = Kind::UNREADABLE;
-    RosterArea area = RosterArea::PLAYERS;
+    Kind kind = Kind::UNREADABLE; // Specific anomaly recorded for this entry.
+    RosterArea area = RosterArea::PLAYERS; // Top-level lib folder where the problem occurred.
     // Relative to the lib. Under accounts/ it can hold an email address.
     std::filesystem::path path;
     std::string name; // Normalized name of the character it concerns, or empty.

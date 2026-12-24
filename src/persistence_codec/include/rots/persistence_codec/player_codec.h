@@ -22,30 +22,36 @@ namespace rots::persistence_codec {
 // fields, and an unchanged record returns its exact bytes. Fails with INVALID_RECORD when a value
 // is out of range or the edit cannot keep an unknown field.
 
-// Account identity, roster and shared preferences.
+// Decodes an account record (identity, roster, and shared preferences) under the shared decode contract.
 [[nodiscard]] Result<persistence_dto::AccountRecord> decode_account(std::string_view input);
+// Encodes an account record under the shared encode contract.
 [[nodiscard]] Result<std::string> encode_account(const persistence_dto::AccountRecord& record);
 
-// One character.
+// Decodes one character record under the shared decode contract.
 [[nodiscard]] Result<persistence_dto::CharacterRecord> decode_character(std::string_view input);
+// Encodes one character record under the shared encode contract.
 [[nodiscard]] Result<std::string> encode_character(const persistence_dto::CharacterRecord& record);
 
-// One character's object save.
+// Decodes one character's object save under the shared decode contract.
 [[nodiscard]] Result<persistence_dto::InventoryBundleRecord> decode_inventory(
     std::string_view input);
+// Encodes one character's object save under the shared encode contract.
 [[nodiscard]] Result<std::string> encode_inventory(
     const persistence_dto::InventoryBundleRecord& record);
 
-// One account vault.
+// Decodes one account bank vault under the shared decode contract.
 [[nodiscard]] Result<persistence_dto::BankVaultRecord> decode_vault(std::string_view input);
+// Encodes one account bank vault under the shared encode contract.
 [[nodiscard]] Result<std::string> encode_vault(const persistence_dto::BankVaultRecord& record);
 
-// One character's exploit log.
+// Decodes one character's exploit history under the shared decode contract.
 [[nodiscard]] Result<persistence_dto::ExploitHistory> decode_exploits(std::string_view input);
+// Encodes one character's exploit history under the shared encode contract.
 [[nodiscard]] Result<std::string> encode_exploits(const persistence_dto::ExploitHistory& record);
 
-// One unowned character's claim. A password claim needs a $6$ verifier, a staff claim none.
+// Decodes one unowned character claim (password claims require a $6$ verifier; staff claims hold none).
 [[nodiscard]] Result<persistence_dto::ClaimRecord> decode_claim(std::string_view input);
+// Encodes one unowned character claim under the shared encode contract and claim verifier rules.
 [[nodiscard]] Result<std::string> encode_claim(const persistence_dto::ClaimRecord& record);
 
 } // namespace rots::persistence_codec

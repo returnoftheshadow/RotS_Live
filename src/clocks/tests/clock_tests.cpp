@@ -15,7 +15,7 @@ public:
     std::int64_t epoch = 0; // Independent wall clock.
     std::chrono::steady_clock::time_point instant { }; // Monotonic test reading.
 };
-}
+} // namespace
 
 static_assert(!std::is_constructible_v<LapTimer, TestClock&&>,
     "LapTimer must not borrow a temporary clock.");
@@ -36,7 +36,8 @@ TEST(Clock, SystemClockFollowsTheHostWallAndSteadyClocks)
     rots::clocks::SystemClock clock;
     const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     EXPECT_GE(clock.steady_now(), start);
-    const std::chrono::system_clock::duration epoch = std::chrono::system_clock::now().time_since_epoch();
+    const std::chrono::system_clock::time_point wall_now = std::chrono::system_clock::now();
+    const std::chrono::system_clock::duration epoch = wall_now.time_since_epoch();
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(epoch);
     const std::int64_t observed_seconds = clock.now_epoch_seconds();
     EXPECT_GE(observed_seconds, seconds.count() - 2);

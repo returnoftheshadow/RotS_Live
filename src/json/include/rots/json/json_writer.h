@@ -86,7 +86,8 @@ public:
     std::string take() { return std::move(m_out); }
 
 private:
-    std::string m_out; // Accumulated JSON output text.
+    // Owned buffer holding the JSON fragments appended so far until take() moves it out.
+    std::string m_out;
 };
 
 } // namespace rots::json

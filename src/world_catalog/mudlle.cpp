@@ -1,10 +1,38 @@
 #include "passes.h"
-#include <cstdlib>
+#include <charconv>
 #include <map>
+#include <string_view>
 
 namespace rots::world_catalog::detail {
 namespace {
     using Program = persistence_dto::WorldMudlleDef;
+
+    // Parses the leading base-10 integer in text, skipping leading ASCII whitespace and an
+    // optional '+', and returns 0 when no integer prefix is present.
+    int parse_program_number(std::string_view text)
+    {
+        const std::size_t first_non_space = text.find_first_not_of(" \t\n\r\v\f");
+        if (first_non_space == std::string_view::npos) {
+            return 0;
+        }
+        text.remove_prefix(first_non_space);
+
+        if (text.front() == '+') {
+            text.remove_prefix(1);
+            if (!text.empty() && text.front() == '-') {
+                return 0;
+            }
+        }
+
+        int number = 0;
+        const char* const begin = text.data();
+        const char* const end = begin + text.size();
+        const std::from_chars_result parsed = std::from_chars(begin, end, number);
+        if (parsed.ec != std::errc { }) {
+            return 0;
+        }
+        return number;
+    }
 
     // Overwrites width digits at position with address, zero-padded. Returns false if it does not
     // fit.
@@ -15,7 +43,9 @@ namespace {
         if (digits.size() > width) {
             return false;
         }
-        in_out_code.replace(position, width, std::string(width - digits.size(), '0') + digits);
+
+        const std::string padded = std::string(width - digits.size(), '0') + digits;
+        in_out_code.replace(position, width, padded);
         return true;
     }
 
@@ -24,8 +54,8 @@ namespace {
     // its index in the server's table.
     bool convert(Program& in_out_program, const std::map<int, std::size_t>& numbers)
     {
-        constexpr int mark_limit = 1000; // Entries in the server's mark table.
-        constexpr std::size_t unknown_program = 99999; // The server's index for an unknown program.
+        constexpr int MARK_LIMIT = 1000; // Entries in the server's mark table.
+        constexpr std::size_t UNKNOWN_PROGRAM = 99999; // The server's index for an unknown program.
         const std::string& source = in_out_program.source;
         std::string code;
         std::map<std::string, std::size_t> labels;
@@ -56,7 +86,7 @@ namespace {
                     }
 
                     if (letter == '@') {
-                        if (++mark_count > mark_limit) {
+                        if (++mark_count > MARK_LIMIT) {
                             return false;
                         }
                         std::string label = source.substr(offset + 1, 3);
@@ -73,10 +103,10 @@ namespace {
                     if (source.size() - offset < 6) {
                         return false;
                     }
-                    const std::string number_text = source.substr(offset + 1, 5);
-                    const int number = std::atoi(number_text.c_str());
+                    const std::string_view number_text = std::string_view(source).substr(offset + 1, 5);
+                    const int number = parse_program_number(number_text);
                     const auto target = numbers.find(number);
-                    std::size_t address = unknown_program;
+                    std::size_t address = UNKNOWN_PROGRAM;
                     if (target != numbers.end()) {
                         address = target->second;
                     }

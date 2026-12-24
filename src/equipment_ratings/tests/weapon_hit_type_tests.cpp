@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 
 namespace rots::equipment_ratings {
@@ -24,8 +25,9 @@ namespace {
 
     TEST(WeaponHitType, AnUnknownTypeIsAPlainHit)
     {
-        for (const int weapon_type : { -1, 15, std::numeric_limits<int>::min(),
-                 std::numeric_limits<int>::max() }) {
+        constexpr std::array<int, 4> UNKNOWN_TYPES = { -1, 15, std::numeric_limits<int>::min(),
+            std::numeric_limits<int>::max() };
+        for (const int weapon_type : UNKNOWN_TYPES) {
             EXPECT_EQ(weapon_hit_type(weapon_type), HIT_PLAIN) << weapon_type;
         }
     }

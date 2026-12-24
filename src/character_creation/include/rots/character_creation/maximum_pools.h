@@ -9,34 +9,34 @@ namespace rots::character_creation {
 // least this.
 inline constexpr double HIT_POINT_DRAW = 0.98;
 
-// What a character's maximum hit points, mana and movement follow from.
+// Character attributes and progression values used to derive maximum resource pools.
 struct PoolSources {
-    int race = 0; // A RACE_ number from race_traits.h.
-    int level = 0; // Whole level; only the first 30 count.
-    int mini_level = 0; // Hundredths of a level; only the first 3000 count.
-    int constitution = 0; // Current constitution.
-    int intelligence = 0; // Current intelligence.
-    int will = 0; // Current will.
-    int base_hit = 0; // Permanent hit points before everything else here.
-    int base_mana = 0; // Permanent mana before everything else here.
-    int base_move = 0; // Permanent movement before everything else here.
-    int mage_level = 0; // Levels in the mage profession.
-    int ranger_level = 0; // Levels in the ranger profession.
-    int stealth_knowledge = 0; // Knowledge of stealth, which costs hit points.
-    int travelling_knowledge = 0; // Knowledge of travelling, which gives movement.
-    bool is_defender = false; // Specialized in defending.
+    int race = 0; // RACE_* identifier from race_traits.h.
+    int level = 0; // Whole level; only the first 30 count toward hit points.
+    int mini_level = 0; // Hundredths of a level; only the first 3000 count toward hit points.
+    int constitution = 0; // Effective constitution score affecting hit points and movement.
+    int intelligence = 0; // Effective intelligence score affecting mana.
+    int will = 0; // Effective will score affecting mana.
+    int base_hit = 0; // Permanent base hit points before constitution and profession scaling.
+    int base_mana = 0; // Permanent base mana before mental abilities and mage levels.
+    int base_move = 0; // Permanent base movement before constitution, ranger, and racial bonuses.
+    int mage_level = 0; // Attained levels in the mage profession, contributing to mana.
+    int ranger_level = 0; // Attained levels in the ranger profession, contributing to movement.
+    int stealth_knowledge = 0; // Knowledge percentage in stealth, which reduces hit points.
+    int travelling_knowledge = 0; // Knowledge percentage in travelling, which raises movement.
+    bool is_defender = false; // Whether the character holds the defending specialization.
     class_catalog::ProfessionPoints::Split points { }; // Points per profession; none negative.
 };
 
-// The most hit points, mana and movement a character can have.
+// Maximum hit points, mana, and movement a character can hold.
 struct MaximumPools {
-    int hit = 0; // Maximum hit points, at least 10.
-    int mana = 0; // Maximum mana.
-    int move = 0; // Maximum movement.
+    int hit = 0; // Maximum hit-point capacity, floored at 10.
+    int mana = 0; // Maximum mana-point capacity.
+    int move = 0; // Maximum movement-point capacity.
 };
 
-// Returns the maximums that follow from sources. What equipment or affects add to a maximum itself
-// is not included.
+// Returns the maximum hit, mana, and movement pools derived from sources, excluding direct
+// additions from equipment or affects to a pool maximum itself.
 [[nodiscard]] MaximumPools maximum_pools(const PoolSources& sources);
 
 } // namespace rots::character_creation

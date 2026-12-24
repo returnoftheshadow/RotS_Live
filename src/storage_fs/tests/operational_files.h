@@ -75,7 +75,8 @@ void check_collection(const disk::path& root, diagnostic_log::DiagnosticLogger& 
     EXPECT_TRUE(empty.value()->entries.empty());
     if constexpr (disk::path::preferred_separator == '/') {
         std::error_code error;
-        const std::filesystem::perms mode = disk::status(root / key, error).permissions();
+        const disk::file_status file_status = disk::status(root / key, error);
+        const std::filesystem::perms mode = file_status.permissions();
         ASSERT_FALSE(error);
         EXPECT_EQ(mode & (disk::perms::group_all | disk::perms::others_all), disk::perms::none);
     }

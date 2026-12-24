@@ -17,7 +17,7 @@ public:
     Severity last = Severity::DEBUG; // Severity of the most recent call.
     std::string lines; // Exact bytes in delivery order.
 };
-}
+} // namespace
 
 TEST(DiagnosticLog, SuppressesOnlyWithinOneScopeAndPreservesBorrowedBytes)
 {
@@ -40,7 +40,8 @@ TEST(DiagnosticLog, NullLoggerDiscardsMessagesWithoutWritingToStderr)
     NullLogger discard;
     testing::internal::CaptureStderr();
     discard.log(Severity::ERROR, "ignored");
-    EXPECT_TRUE(testing::internal::GetCapturedStderr().empty());
+    const std::string captured = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(captured.empty());
 }
 
 TEST(DiagnosticLog, ClaimsTheFirstDeliveryBeforeCallingAReentrantSink)

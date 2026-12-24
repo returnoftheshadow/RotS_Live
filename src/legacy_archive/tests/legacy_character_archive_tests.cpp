@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -19,10 +20,13 @@ namespace fs = std::filesystem;
 // Creates and removes an isolated temporary directory for one test case.
 class ScopedTempDir {
 public:
+    // Creates a unique scratch directory under the system temp folder.
     ScopedTempDir()
     {
         static std::atomic<unsigned long long> counter { 0 };
-        const std::chrono::steady_clock::rep tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const std::chrono::steady_clock::duration elapsed = now.time_since_epoch();
+        const std::chrono::steady_clock::rep tick = elapsed.count();
         const unsigned long long sequence = counter.fetch_add(1);
         std::error_code temp_error;
         const fs::path base = fs::temp_directory_path(temp_error);
@@ -35,6 +39,7 @@ public:
         EXPECT_FALSE(create_error) << create_error.message();
     }
 
+    // Removes the scratch directory and all of its contents.
     ~ScopedTempDir()
     {
         std::error_code remove_error;
@@ -125,28 +130,36 @@ TEST(LegacyCharacterArchive, PortableSegmentEncodingRoundTripsReservedAndPrefixe
 
 TEST(LegacyCharacterArchive, EscapesEveryDeviceNameAndNoOthers)
 {
-    for (const std::string device : { "con", "prn", "aux", "nul", "com1", "com5", "com9", "lpt1",
-             "lpt9", "com0", "lpt0", "conin$", "conout$", "CON", "con.obj", "con .obj", "COM0.obj",
-             "Aux.1.2.3.4.5" }) {
-        EXPECT_EQ(legacy_archive::encode_portable_segment(device), "u-" + device);
+    const std::array<std::string_view, 18> device_names {
+        "con", "prn", "aux", "nul", "com1", "com5", "com9", "lpt1",
+        "lpt9", "com0", "lpt0", "conin$", "conout$", "CON", "con.obj", "con .obj", "COM0.obj",
+        "Aux.1.2.3.4.5"
+    };
+    for (const std::string_view device : device_names) {
+        const std::string expected = "u-" + std::string(device);
+        EXPECT_EQ(legacy_archive::encode_portable_segment(device), expected);
     }
 
-    for (const std::string name : { "com10", "com", "lptx", "conx", "conin", "nul-l" }) {
+    const std::array<std::string_view, 6> ordinary_names {
+        "com10", "com", "lptx", "conx", "conin", "nul-l"
+    };
+    for (const std::string_view name : ordinary_names) {
         EXPECT_EQ(legacy_archive::encode_portable_segment(name), name);
     }
 }
 
-// Earlier versions stored com0, lpt0, conin$ and conout$ unescaped.
+// Unescaped folders for com0, lpt0, conin$, and conout$ remain readable alongside escaped ones.
 TEST(LegacyCharacterArchive, StoresNewBundlesEscapedAndRestoresOnesStoredUnescaped)
 {
-    for (const std::string name : { "com0", "lpt0", "conin$", "conout$" }) {
+    const std::vector<std::string> unescaped_names { "com0", "lpt0", "conin$", "conout$" };
+    for (const std::string& name : unescaped_names) {
         SCOPED_TRACE(name);
         ScopedTempDir temp;
         const fs::path root = temp.path();
-        const std::string bucket = legacy_archive::character_archive_directory(root, name)
-                                       .parent_path()
-                                       .filename()
-                                       .string();
+        const fs::path archive_dir = legacy_archive::character_archive_directory(root, name);
+        const fs::path bucket_dir = archive_dir.parent_path();
+        const fs::path bucket_name = bucket_dir.filename();
+        const std::string bucket = bucket_name.string();
         const fs::path old_folder = root / "legacy_archive" / bucket / name;
         const fs::path new_folder = root / "legacy_archive" / bucket / ("u-" + name);
         const std::string old_file = name + ".20.1.42.1000.0";
@@ -621,6 +634,7 @@ TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerAndIgnoresNegative
 
 TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLive)
 {
+    // Expected live-conflict outcome for one candidate filename in players/A-E.
     struct NameCase {
         std::string file; // Name in players/A-E.
         bool live = false; // It stops a restore of aragorn.
@@ -665,7 +679,8 @@ TEST(LegacyCharacterArchive, FilesEachNameUnderItsFirstLetter)
     for (const std::pair<std::string, std::string>& name_case : cases) {
         const fs::path directory
             = legacy_archive::character_archive_directory(root, name_case.first);
-        EXPECT_EQ(directory.parent_path().filename(), name_case.second) << name_case.first;
+        const fs::path bucket_dir = directory.parent_path();
+        EXPECT_EQ(bucket_dir.filename(), name_case.second) << name_case.first;
     }
 }
 

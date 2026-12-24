@@ -1,6 +1,6 @@
 #pragma once
 
-// The platform macros and socket headers rots_net builds on, and the socket handle type.
+// Platform detection macros, platform socket headers, and the SocketType handle alias.
 
 // Exactly one of PREDEF_PLATFORM_LINUX, PREDEF_PLATFORM_APPLE and PREDEF_PLATFORM_WINDOWS is
 // defined. Linux and Apple are separate platforms that share the POSIX API, so both also define
@@ -40,9 +40,8 @@ using SocketType = int;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-// Sizes fd_set, so it must precede winsock2.h. Winsock's default of 64 is below the 256 sockets
-// the game's select() loop waits on: up to MAX_PLAYERS (255) connections plus the listening
-// socket, which comm.cpp asserts fit. FD_SET silently drops sockets past the limit.
+// Raises Winsock's fd_set capacity from its default of 64 to 256 before including winsock2.h;
+// FD_SET silently drops descriptors past the limit.
 #ifndef FD_SETSIZE
 #define FD_SETSIZE 256
 #endif

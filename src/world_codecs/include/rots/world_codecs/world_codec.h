@@ -12,7 +12,7 @@ struct Problem {
     // Byte offset into the input. From serialize: into the document's original bytes, or into
     // the edited bytes when the edit could not be read back.
     std::size_t offset = 0;
-    // A fixed message that never quotes the input, so it is safe to log.
+    // A static diagnostic message free of raw input bytes, safe to log.
     std::string_view reason;
 };
 

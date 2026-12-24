@@ -24,10 +24,11 @@ namespace {
     constexpr std::int32_t DIRECTION_COUNT = 6;
     // The longest mobile options text the editor accepts, in bytes (MOB_OPTIONS_MAX).
     constexpr std::size_t MOBILE_OPTIONS_LIMIT = 4000;
-    // The loaders' marker buffers (chk), in bytes including the terminator. load_mobiles has the
-    // smaller one; load_objects and load_rooms' sections use the larger. The other loaders, and
-    // the '#' of a room, read the number without a word buffer.
+    // Marker buffer sizes (chk) in bytes including terminator.
+    // Mobile loaders use a smaller buffer than object loaders and room sections; other loaders
+    // read numbers without a word buffer.
     constexpr std::size_t MOBILE_MARKER_BUFFER = 10;
+    // Object and room-section marker buffer size, in bytes including terminator.
     constexpr std::size_t MARKER_BUFFER = 50;
 
     // Whether the legacy converter can read body: each '@', 'M' and '$' outside quotes and
@@ -63,7 +64,7 @@ namespace {
         return true;
     }
 
-    // Walk the same grammar to populate a document, splice changes, or check the resulting bytes.
+    // Walks the world-file grammar to decode records, splice edits, or verify serialized output.
     class Reader {
     public:
         // What a scan does with each field it meets.
@@ -79,17 +80,22 @@ namespace {
             CLAMP // Use the nearest limit.
         };
 
+        // Creates a reader scanning input in the given operation mode.
         Reader(std::string_view input, Mode operation)
             : source(input)
             , mode(operation)
         {
         }
 
+        // Returns true when decoding fields from input into records.
         bool reading() const { return mode == Mode::DECODE; }
         // Only a splice has recorded spans for the bytes it reads, so only it can compare them.
         bool checks_offsets() const { return mode == Mode::SPLICE; }
+        // Returns true while no problem has been recorded.
         bool good() const { return problem.reason.empty(); }
+        // Returns the first problem recorded during the scan.
         Problem error() const { return problem; }
+        // Returns the current byte offset into source.
         std::size_t position() const { return cursor; }
 
         // Records reason at the cursor unless a problem is already recorded. Always returns false.
@@ -126,6 +132,7 @@ namespace {
             }
         }
 
+        // Moves past non-newline whitespace.
         void skip_inline_space()
         {
             while (is_space(peek()) && peek() != '\n') {
@@ -137,7 +144,8 @@ namespace {
         // record marker.
         bool skip_to_marker(std::string_view skipped)
         {
-            cursor = std::min(source.find_first_not_of(skipped, cursor), source.size());
+            const std::size_t next_non_skipped = source.find_first_not_of(skipped, cursor);
+            cursor = std::min(next_non_skipped, source.size());
             if (is_space(peek())) {
                 return reject("misplaced whitespace before record marker");
             }
@@ -175,6 +183,7 @@ namespace {
             return true;
         }
 
+        // Advances the cursor past the next newline, or to end of input.
         void next_line()
         {
             const std::size_t newline = source.find('\n', cursor);
@@ -240,7 +249,8 @@ namespace {
             if (reading()) {
                 in_out_field = value;
             } else if (value != in_out_field) {
-                replace(start, cursor, std::to_string(in_out_field));
+                const std::string replacement = std::to_string(in_out_field);
+                replace(start, cursor, replacement);
             }
             return good();
         }
@@ -276,9 +286,15 @@ namespace {
             if (is_space(peek())) {
                 return reject("missing marker number");
             }
-            return integer(in_out_field) && marker_end();
+
+            if (!integer(in_out_field)) {
+                return false;
+            }
+
+            return marker_end();
         }
 
+        // Reads each integer field in order.
         template <class... Fields>
         bool numbers(Fields&... in_out_fields)
         {
@@ -292,11 +308,11 @@ namespace {
         bool room_numbers(std::initializer_list<std::int32_t*> in_out_required,
             std::int32_t* in_out_level = nullptr)
         {
-            constexpr std::size_t line_limit = 254;
+            constexpr std::size_t LINE_LIMIT = 254;
             const std::size_t newline = source.find('\n', cursor);
             const std::string_view line = source.substr(cursor, newline - cursor);
-            if (line.size() > line_limit
-                && !std::all_of(line.begin() + line_limit, line.end(), is_space)) {
+            if (line.size() > LINE_LIMIT
+                && !std::all_of(line.begin() + LINE_LIMIT, line.end(), is_space)) {
                 return reject("room numbers exceed line buffer");
             }
 
@@ -307,13 +323,13 @@ namespace {
                 }
             }
 
-            if (in_out_level) {
+            if (in_out_level != nullptr) {
                 skip_inline_space();
                 if (numeric()) {
                     if (!integer(*in_out_level)) {
                         return false;
                     }
-                } else if (*in_out_level) {
+                } else if (*in_out_level != 0) {
                     return reject("absent room level");
                 }
             }
@@ -322,6 +338,7 @@ namespace {
             return true;
         }
 
+        // Reads every integer element of in_out_values in order.
         template <class Values>
         bool array(Values& in_out_values)
         {
@@ -333,9 +350,10 @@ namespace {
             return true;
         }
 
+        // Reads or splices one non-whitespace character at the cursor.
         bool letter(char& in_out_field)
         {
-            if (!peek() || is_space(peek())) {
+            if (peek() == '\0' || is_space(peek())) {
                 return reject("expected letter");
             }
 
@@ -343,7 +361,8 @@ namespace {
             if (reading()) {
                 in_out_field = value;
             } else if (in_out_field != value) {
-                replace(cursor - 1, cursor, std::string(1, in_out_field));
+                const std::string replacement(1, in_out_field);
+                replace(cursor - 1, cursor, replacement);
             }
             return good();
         }
@@ -551,8 +570,7 @@ namespace {
                 }
 
                 std::size_t empty_lines = 0;
-                while (!remaining.empty()
-                    && (remaining.front() == '\r' || remaining.front() == '\n')) {
+                while (!remaining.empty() && (remaining.front() == '\r' || remaining.front() == '\n')) {
                     ++empty_lines;
                     const bool plain_newline = remaining.front() == '\n';
                     remaining.remove_prefix(1);
@@ -598,8 +616,15 @@ namespace {
     // Reads one extra description after its E marker: a keyword string, then its text.
     bool extra(Reader& input, WorldExtra& in_out_detail)
     {
-        return input.marker_end() && input.text(in_out_detail.keyword)
-            && input.text(in_out_detail.description);
+        if (!input.marker_end()) {
+            return false;
+        }
+
+        if (!input.text(in_out_detail.keyword)) {
+            return false;
+        }
+
+        return input.text(in_out_detail.description);
     }
 
     // Each body overload reads one record after its number, in the legacy loader's field order.
@@ -607,8 +632,15 @@ namespace {
     // reason when the overload did not.
     bool body(Reader& input, WorldRoomDef& in_out_room)
     {
-        if (!input.text(in_out_room.name) || in_out_room.name.find('$') == 0
-            || !input.text(in_out_room.description)) {
+        if (!input.text(in_out_room.name)) {
+            return false;
+        }
+
+        if (in_out_room.name.find('$') == 0) {
+            return false;
+        }
+
+        if (!input.text(in_out_room.description)) {
             return false;
         }
 
@@ -627,34 +659,56 @@ namespace {
             }
 
             if (input.take('S')) {
-                return input.marker_end() && exit_count == in_out_room.exits.size()
+                if (!input.marker_end()) {
+                    return false;
+                }
+
+                return exit_count == in_out_room.exits.size()
                     && extra_count == in_out_room.extras.size()
                     && effect_count == in_out_room.effects.size();
             }
 
             if (input.take('D')) {
-                if (!input.element(in_out_room.exits, exit_count++, [&](auto& exit) -> bool {
-                        if (!input.marker_number(exit.direction) || exit.direction < 0
-                            || exit.direction >= DIRECTION_COUNT) {
+                const bool ok = input.element(
+                    in_out_room.exits, exit_count++, [&](WorldRoomDef::Exit& exit) -> bool {
+                        if (!input.marker_number(exit.direction)) {
                             return input.reject("invalid exit direction");
                         }
 
-                        return input.text(exit.description) && input.text(exit.keyword)
-                            && input.numbers(exit.flags, exit.key, exit.destination, exit.width);
-                    })) {
+                        if (exit.direction < 0 || exit.direction >= DIRECTION_COUNT) {
+                            return input.reject("invalid exit direction");
+                        }
+
+                        if (!input.text(exit.description)) {
+                            return false;
+                        }
+
+                        if (!input.text(exit.keyword)) {
+                            return false;
+                        }
+
+                        return input.numbers(exit.flags, exit.key, exit.destination, exit.width);
+                    });
+                if (!ok) {
                     return false;
                 }
             } else if (input.take('E')) {
-                if (!input.element(in_out_room.extras, extra_count++,
-                        [&](auto& detail) -> bool { return extra(input, detail); })) {
+                const bool ok = input.element(in_out_room.extras, extra_count++,
+                    [&](WorldExtra& detail) -> bool { return extra(input, detail); });
+                if (!ok) {
                     return false;
                 }
             } else if (input.take('F')) {
-                if (!input.element(in_out_room.effects, effect_count++, [&](auto& effect) -> bool {
-                        return input.marker_end()
-                            && input.room_numbers({ &effect.type, &effect.location,
-                                &effect.modifier, &effect.flags });
-                    })) {
+                const bool ok = input.element(
+                    in_out_room.effects, effect_count++, [&](WorldRoomDef::Effect& effect) -> bool {
+                        if (!input.marker_end()) {
+                            return false;
+                        }
+
+                        return input.room_numbers({ &effect.type, &effect.location,
+                            &effect.modifier, &effect.flags });
+                    });
+                if (!ok) {
                     return false;
                 }
             } else {
@@ -664,13 +718,27 @@ namespace {
         return false;
     }
 
+    // Reads one mobile record body after its vnum.
     bool body(Reader& input, WorldMobDef& in_out_mobile)
     {
         input.skip();
-        if (!input.text(in_out_mobile.keywords) || !input.text(in_out_mobile.short_description)
-            || !input.text(in_out_mobile.long_description) || !input.text(in_out_mobile.description)
-            || !input.numbers(
-                in_out_mobile.flags, in_out_mobile.affected, in_out_mobile.alignment)) {
+        if (!input.text(in_out_mobile.keywords)) {
+            return false;
+        }
+
+        if (!input.text(in_out_mobile.short_description)) {
+            return false;
+        }
+
+        if (!input.text(in_out_mobile.long_description)) {
+            return false;
+        }
+
+        if (!input.text(in_out_mobile.description)) {
+            return false;
+        }
+
+        if (!input.numbers(in_out_mobile.flags, in_out_mobile.affected, in_out_mobile.alignment)) {
             return false;
         }
 
@@ -681,7 +749,11 @@ namespace {
 
         input.skip();
         if (in_out_mobile.kind == 'N') {
-            if (!input.text(in_out_mobile.cry) || !input.text(in_out_mobile.distant_cry)) {
+            if (!input.text(in_out_mobile.cry)) {
+                return false;
+            }
+
+            if (!input.text(in_out_mobile.distant_cry)) {
                 return false;
             }
         } else if (in_out_mobile.kind != 'M' || !in_out_mobile.cry.empty()
@@ -689,20 +761,21 @@ namespace {
             return input.reject("invalid mobile kind");
         }
 
-        if (!input.numbers(
-                in_out_mobile.level, in_out_mobile.offense, in_out_mobile.parry,
-                in_out_mobile.dodge, in_out_mobile.hit, in_out_mobile.max_hit, in_out_mobile.damage,
-                in_out_mobile.energy_regen, in_out_mobile.gold, in_out_mobile.experience,
-                in_out_mobile.owner, in_out_mobile.position, in_out_mobile.default_position,
-                in_out_mobile.sex, in_out_mobile.race, in_out_mobile.preferences,
-                in_out_mobile.weight, in_out_mobile.height, in_out_mobile.program,
-                in_out_mobile.butcher_item, in_out_mobile.corpse, in_out_mobile.roleplay,
-                in_out_mobile.profession, in_out_mobile.mana, in_out_mobile.movement,
-                in_out_mobile.body, in_out_mobile.saving_throw, in_out_mobile.strength,
-                in_out_mobile.intelligence, in_out_mobile.will, in_out_mobile.dexterity,
-                in_out_mobile.constitution, in_out_mobile.learning, in_out_mobile.language,
-                in_out_mobile.perception, in_out_mobile.resistance, in_out_mobile.vulnerability,
-                in_out_mobile.script, in_out_mobile.spirit)) {
+        const bool stats_ok = input.numbers(
+            in_out_mobile.level, in_out_mobile.offense, in_out_mobile.parry,
+            in_out_mobile.dodge, in_out_mobile.hit, in_out_mobile.max_hit, in_out_mobile.damage,
+            in_out_mobile.energy_regen, in_out_mobile.gold, in_out_mobile.experience,
+            in_out_mobile.owner, in_out_mobile.position, in_out_mobile.default_position,
+            in_out_mobile.sex, in_out_mobile.race, in_out_mobile.preferences,
+            in_out_mobile.weight, in_out_mobile.height, in_out_mobile.program,
+            in_out_mobile.butcher_item, in_out_mobile.corpse, in_out_mobile.roleplay,
+            in_out_mobile.profession, in_out_mobile.mana, in_out_mobile.movement,
+            in_out_mobile.body, in_out_mobile.saving_throw, in_out_mobile.strength,
+            in_out_mobile.intelligence, in_out_mobile.will, in_out_mobile.dexterity,
+            in_out_mobile.constitution, in_out_mobile.learning, in_out_mobile.language,
+            in_out_mobile.perception, in_out_mobile.resistance, in_out_mobile.vulnerability,
+            in_out_mobile.script, in_out_mobile.spirit);
+        if (!stats_ok) {
             return false;
         }
 
@@ -712,7 +785,7 @@ namespace {
                 return false;
             }
             input.skip();
-        } else if (in_out_mobile.teach) {
+        } else if (in_out_mobile.teach != 0) {
             return input.reject("absent teaching mask");
         }
 
@@ -723,14 +796,35 @@ namespace {
         return input.text(in_out_mobile.options, MOBILE_OPTIONS_LIMIT);
     }
 
+    // Reads one object record body after its vnum.
     bool body(Reader& input, WorldObjDef& in_out_object)
     {
         input.skip();
-        if (!input.text(in_out_object.keywords) || !input.text(in_out_object.short_description)
-            || !input.text(in_out_object.description) || !input.text(in_out_object.action)
-            || !input.numbers(in_out_object.type, in_out_object.flags, in_out_object.wear)
-            || !input.array(in_out_object.values)
-            || !input.numbers(in_out_object.weight, in_out_object.cost, in_out_object.rent)) {
+        if (!input.text(in_out_object.keywords)) {
+            return false;
+        }
+
+        if (!input.text(in_out_object.short_description)) {
+            return false;
+        }
+
+        if (!input.text(in_out_object.description)) {
+            return false;
+        }
+
+        if (!input.text(in_out_object.action)) {
+            return false;
+        }
+
+        if (!input.numbers(in_out_object.type, in_out_object.flags, in_out_object.wear)) {
+            return false;
+        }
+
+        if (!input.array(in_out_object.values)) {
+            return false;
+        }
+
+        if (!input.numbers(in_out_object.weight, in_out_object.cost, in_out_object.rent)) {
             return false;
         }
 
@@ -745,7 +839,7 @@ namespace {
                 if (!input.integer(*column)) {
                     return false;
                 }
-            } else if (*column) {
+            } else if (*column != 0) {
                 return input.reject("absent level column");
             }
         }
@@ -757,8 +851,9 @@ namespace {
         input.skip();
         std::size_t extra_count = 0;
         while (input.take('E')) {
-            if (!input.element(in_out_object.extras, extra_count++,
-                    [&](auto& detail) -> bool { return extra(input, detail); })) {
+            const bool ok = input.element(in_out_object.extras, extra_count++,
+                [&](WorldExtra& detail) -> bool { return extra(input, detail); });
+            if (!ok) {
                 return false;
             }
 
@@ -767,12 +862,16 @@ namespace {
 
         for (WorldObjDef::Affect& affect : in_out_object.affects) {
             if (input.take('A')) {
-                if (!input.marker_end() || !input.numbers(affect.location, affect.modifier)) {
+                if (!input.marker_end()) {
+                    return false;
+                }
+
+                if (!input.numbers(affect.location, affect.modifier)) {
                     return false;
                 }
 
                 input.skip();
-            } else if (affect.location || affect.modifier) {
+            } else if (affect.location != 0 || affect.modifier != 0) {
                 return input.reject("absent object affect");
             }
         }
@@ -808,7 +907,7 @@ namespace {
 
         // A disabled row can start with a number in free text. The 32-bit
         // loader clamps it to long before writing the low half.
-        auto overflow = Reader::Overflow::REJECT;
+        Reader::Overflow overflow = Reader::Overflow::REJECT;
         if (in_out_command.opcode == '*') {
             overflow = Reader::Overflow::CLAMP;
         }
@@ -821,7 +920,7 @@ namespace {
                 field = &in_out_command.args[column - 1];
             }
 
-            if (count && column <= count) {
+            if (count > 0 && column <= count) {
                 input.skip_inline_space();
                 if (input.starts_reset_number()) {
                     if (!input.integer(*field, overflow)) {
@@ -831,7 +930,7 @@ namespace {
                     continue;
                 }
 
-                if (!input.peek() || is_space(input.peek())) {
+                if (input.peek() == '\0' || is_space(input.peek())) {
                     return input.reject("short zone command");
                 }
 
@@ -844,7 +943,7 @@ namespace {
                 count = 0;
             }
 
-            if (*field) {
+            if (*field != 0) {
                 return input.reject("absent zone argument");
             }
         }
@@ -853,19 +952,28 @@ namespace {
         return true;
     }
 
+    // Reads one zone record body after its vnum.
     bool body(Reader& input, WorldZoneDef& in_out_zone)
     {
         input.skip();
-        if (!input.text(in_out_zone.name) || !input.text(in_out_zone.description)
-            || !input.text(in_out_zone.map)) {
+        if (!input.text(in_out_zone.name)) {
+            return false;
+        }
+
+        if (!input.text(in_out_zone.description)) {
+            return false;
+        }
+
+        if (!input.text(in_out_zone.map)) {
             return false;
         }
 
         std::size_t owner_count = 0;
         input.skip();
         while (!input.at_number(0)) {
-            if (!input.element(in_out_zone.owners, owner_count++,
-                    [&](auto& owner) -> bool { return input.integer(owner); })) {
+            const bool ok = input.element(in_out_zone.owners, owner_count++,
+                [&](std::int32_t& owner) -> bool { return input.integer(owner); });
+            if (!ok) {
                 return false;
             }
 
@@ -873,43 +981,65 @@ namespace {
         }
 
         input.next_line();
-        if (owner_count != in_out_zone.owners.size() || !input.letter(in_out_zone.symbol)
-            || !input.numbers(in_out_zone.map_x, in_out_zone.map_y, in_out_zone.level,
-                in_out_zone.top, in_out_zone.lifespan, in_out_zone.mode)) {
+        if (owner_count != in_out_zone.owners.size()) {
+            return false;
+        }
+
+        if (!input.letter(in_out_zone.symbol)) {
+            return false;
+        }
+
+        const bool header_ok = input.numbers(in_out_zone.map_x, in_out_zone.map_y,
+            in_out_zone.level, in_out_zone.top, in_out_zone.lifespan, in_out_zone.mode);
+        if (!header_ok) {
             return false;
         }
 
         input.skip();
         std::size_t command_count = 0;
         while (!input.take('S')) {
-            if (!input.element(in_out_zone.commands, command_count++,
-                    [&](auto& command) -> bool { return reset(input, command); })) {
+            const bool ok = input.element(in_out_zone.commands, command_count++,
+                [&](WorldZoneDef::Command& command) -> bool { return reset(input, command); });
+            if (!ok) {
                 return false;
             }
         }
         return command_count == in_out_zone.commands.size();
     }
 
+    // Reads one script record body after its vnum.
     bool body(Reader& input, WorldScriptDef& in_out_script)
     {
         input.skip();
-        if (!input.text(in_out_script.name) || in_out_script.name.find('$') == 0
-            || !input.text(in_out_script.source)) {
+        if (!input.text(in_out_script.name)) {
+            return false;
+        }
+
+        if (in_out_script.name.find('$') == 0) {
+            return false;
+        }
+
+        if (!input.text(in_out_script.source)) {
             return false;
         }
 
         std::size_t command_count = 0;
         input.skip();
         while (!input.at_number(END_SCRIPT)) {
-            if (!input.element(in_out_script.commands, command_count++, [&](auto& command) -> bool {
-                    if (!input.numbers(command.opcode, command.line)
-                        || !input.array(command.parameters)) {
+            const bool ok = input.element(in_out_script.commands, command_count++,
+                [&](WorldScriptDef::Instruction& command) -> bool {
+                    if (!input.numbers(command.opcode, command.line)) {
+                        return false;
+                    }
+
+                    if (!input.array(command.parameters)) {
                         return false;
                     }
 
                     input.skip();
                     return input.text(command.text);
-                })) {
+                });
+            if (!ok) {
                 return false;
             }
 
@@ -921,11 +1051,22 @@ namespace {
         return command_count == in_out_script.commands.size();
     }
 
+    // Reads one shop record body after its vnum.
     bool body(Reader& input, WorldShopDef& in_out_shop)
     {
-        if (!input.take('~') || !input.array(in_out_shop.products)
-            || !input.numbers(in_out_shop.buy, in_out_shop.sell)
-            || !input.array(in_out_shop.trades)) {
+        if (!input.take('~')) {
+            return false;
+        }
+
+        if (!input.array(in_out_shop.products)) {
+            return false;
+        }
+
+        if (!input.numbers(in_out_shop.buy, in_out_shop.sell)) {
+            return false;
+        }
+
+        if (!input.array(in_out_shop.trades)) {
             return false;
         }
 
@@ -935,34 +1076,49 @@ namespace {
             }
         }
 
-        if (!input.numbers(in_out_shop.temper, in_out_shop.attack, in_out_shop.keeper,
-                in_out_shop.material, in_out_shop.room, in_out_shop.stock)
-            || !input.array(in_out_shop.hours)) {
+        const bool fields_ok = input.numbers(in_out_shop.temper, in_out_shop.attack,
+            in_out_shop.keeper, in_out_shop.material, in_out_shop.room, in_out_shop.stock);
+        if (!fields_ok) {
+            return false;
+        }
+
+        if (!input.array(in_out_shop.hours)) {
             return false;
         }
 
         input.skip();
         if (!input.numeric()) {
-            return !in_out_shop.second_close;
+            return !in_out_shop.second_close.has_value();
         }
 
         if (input.reading()) {
             in_out_shop.second_close.emplace();
         }
 
-        return in_out_shop.second_close && input.integer(*in_out_shop.second_close);
+        if (!in_out_shop.second_close.has_value()) {
+            return false;
+        }
+
+        return input.integer(*in_out_shop.second_close);
     }
 
+    // Reads one mudlle program body after its vnum.
     bool body(Reader& input, WorldMudlleDef& in_out_program)
     {
         return input.program(in_out_program.source);
     }
 
+    // Distinguishes the opening record marker of a file from markers that follow a record.
+    enum class RecordPosition {
+        FIRST, // Before the first record in the file.
+        SUBSEQUENT // After at least one record has been read.
+    };
+
     // Moves to the next record or stop marker over the whitespace that format's loader passes over.
     // Rejects whitespace that would hide the marker from the server, and a marker too long for the
     // server's buffer.
     template <class Definition>
-    bool find_marker(Reader& input, bool first_record)
+    bool find_marker(Reader& input, RecordPosition position)
     {
         if constexpr (std::is_same_v<Definition, WorldShopDef>) {
             // boot_the_shops reads each marker with fread_string, which drops a blank first line,
@@ -977,7 +1133,7 @@ namespace {
             || std::is_same_v<Definition, WorldScriptDef>) {
             // load_rooms and load_scripts scan for "#%d", which skips nothing. The last read of
             // each record skips the whitespace after it.
-            if (first_record) {
+            if (position == RecordPosition::FIRST) {
                 return input.skip_to_marker("");
             }
         }
@@ -998,13 +1154,22 @@ namespace {
     {
         std::size_t count = 0;
         while (input.good()) {
-            if (!find_marker<Definition>(input, count == 0)) {
+            RecordPosition position = RecordPosition::SUBSEQUENT;
+            if (count == 0) {
+                position = RecordPosition::FIRST;
+            }
+
+            if (!find_marker<Definition>(input, position)) {
                 return false;
             }
 
             if constexpr (std::is_same_v<Definition, WorldShopDef>) {
                 if (input.take('$')) {
-                    return input.take('~') && count == in_out_document.records.size();
+                    if (!input.take('~')) {
+                        return false;
+                    }
+
+                    return count == in_out_document.records.size();
                 }
             }
 
@@ -1022,7 +1187,13 @@ namespace {
                         }
 
                         input.skip();
-                        if (!input.take('$') || !input.take('~')) {
+                        const bool has_dollar = input.take('$');
+                        if (!has_dollar) {
+                            return input.reject("missing room stop string");
+                        }
+
+                        const bool has_tilde = input.take('~');
+                        if (!has_tilde) {
                             return input.reject("missing room stop string");
                         }
                     }
@@ -1031,19 +1202,31 @@ namespace {
                 }
             }
 
-            if (!input.element(in_out_document.records, count++, [&](auto& annotated) -> bool {
+            using Annotated = typename WorldFileDocument<Definition>::AnnotatedRecord;
+            const bool record_ok = input.element(
+                in_out_document.records, count++, [&](Annotated& annotated) -> bool {
                     Definition& record = annotated.record;
                     if constexpr (std::is_same_v<Definition, WorldMobDef>
                         || std::is_same_v<Definition, WorldObjDef>) {
-                        if (!input.marker_number(record.number) || !body(input, record)) {
+                        if (!input.marker_number(record.number)) {
+                            return false;
+                        }
+
+                        if (!body(input, record)) {
                             return false;
                         }
 
                         if (record.number.value() >= END_NUMBER) {
                             return input.reject("reserved record number");
                         }
-                    } else if (!input.integer(record.number) || !body(input, record)) {
-                        return false;
+                    } else {
+                        if (!input.integer(record.number)) {
+                            return false;
+                        }
+
+                        if (!body(input, record)) {
+                            return false;
+                        }
                     }
 
                     const std::size_t length = input.position() - start;
@@ -1056,7 +1239,8 @@ namespace {
                     }
 
                     return true;
-                })) {
+                });
+            if (!record_ok) {
                 return input.reject("invalid record");
             }
 

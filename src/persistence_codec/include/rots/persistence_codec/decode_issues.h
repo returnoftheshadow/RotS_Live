@@ -48,7 +48,7 @@ enum class DecodeReason {
     INVALID_VALUE // The field has no supported interpretation.
 };
 
-// A single field failure without source data.
+// One recorded field failure, carrying location and code without source bytes.
 struct DecodeIssue {
     SourcePosition source; // Coordinates before sorting.
     DecodeField field; // What the operator should inspect.
@@ -61,11 +61,12 @@ struct BoardDraft {
     std::int32_t message_number; // Saved number, which can have gaps.
 };
 
-// Supply a fresh collector per legacy input. The decoder borrows it for one call.
+// Collects bounded field diagnostics, output source positions, and legacy decode metadata.
+// Supply a fresh collector per legacy decode call; the decoder borrows it only for that call.
 struct DecodeIssues {
-    // Limit retained diagnostics independently of the number of errors observed.
-    explicit DecodeIssues(std::size_t remaining = 100)
-        : limit(remaining)
+    // Creates a collector retaining at most max_details failure entries while counting all observed failures.
+    explicit DecodeIssues(std::size_t max_details = 100)
+        : limit(max_details)
     {
     }
 
@@ -85,7 +86,7 @@ struct DecodeIssues {
     std::vector<BoardDraft> drafts; // Successful board decode only, bounded by board capacity.
     std::size_t wide_references = 0; // Positive IDs beyond the old unindexed encoding.
     std::size_t wide_rows = 0; // Kill rows containing one or more such IDs.
-    std::vector<std::size_t> ignored_blocks; // Offsets of the blocks decode_legacy_mail skipped, in file order, one per 100 bytes at most.
+    std::vector<std::size_t> ignored_blocks; // File-order byte offsets of unknown-tag blocks skipped by decode_legacy_mail.
 
 private:
     std::size_t limit; // Detail allowance for this file.

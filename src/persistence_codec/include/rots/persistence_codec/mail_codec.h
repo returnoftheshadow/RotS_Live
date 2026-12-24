@@ -17,27 +17,27 @@ using MailRecords = persistence_dto::OperationalRecords<persistence_dto::MailMes
 // Owned delivery names and their mailboxes in ascending folded name order.
 using LegacyMail = std::vector<std::pair<std::string, MailRecords>>;
 
-// Fold only ASCII capitals. Reject empty names, NUL, non-ASCII and names over 15 bytes.
+// Folds ASCII capitals to lowercase. Returns INVALID_RECORD for empty, NUL-containing, non-ASCII,
+// or >15-byte names.
 [[nodiscard]] Result<std::string> folded_name(std::string_view name);
 
-// Decode an entire confirmed 32-bit little-endian snapshot without resolving player IDs.
-// On success, the optional fresh collector has source offsets in group then delivery order.
-// A partial block is MALFORMED. Invalid fields, chains and limit violations are INVALID_RECORD.
-// As the server's boot scan does, skip a block with an unknown tag when no chain links to it.
-// On success its byte offset goes to ignored_blocks; a link to it is INVALID_RECORD.
-// Borrow inputs only for this call. Equal timestamps keep ascending header offset order.
-[[nodiscard]] Result<LegacyMail> decode_legacy_mail(std::string_view bytes, DecodeIssues* issues = nullptr);
+// Decodes a confirmed 32-bit little-endian mail snapshot grouped by ascending folded recipient name,
+// with equal timestamps keeping ascending header offset order. Returns MALFORMED on a partial block
+// and INVALID_RECORD on invalid fields, broken chains, or limit violations. Unreferenced unknown-tag
+// blocks are skipped; a link to one is INVALID_RECORD. When supplied, records diagnostics, positions
+// in group then delivery order, and skipped offsets in out_issues (see DecodeIssues).
+[[nodiscard]] Result<LegacyMail> decode_legacy_mail(
+    std::string_view bytes, DecodeIssues* out_issues = nullptr);
 
-// Decode one complete v1 collection. Order by ascending time, keeping ties in array order.
-// Reject malformed JSON with MALFORMED and unsupported records with INVALID_RECORD.
-// The store checks membership against the caller's key.
+// Decodes one complete v1 mailbox in ascending timestamp order (ties keep array order). Returns
+// MALFORMED on invalid JSON and INVALID_RECORD on unsupported records or limits.
 [[nodiscard]] Result<MailRecords> decode_mailbox(std::string_view bytes);
 
-// Return canonical v1 JSON in stable chronological order without mutating records.
-// Reject invalid records and output beyond max_bytes or the file limit with INVALID_RECORD.
+// Emits canonical v1 JSON in stable chronological order. Returns INVALID_RECORD on invalid records
+// or output exceeding max_bytes or MAX_JSON_BYTES.
 [[nodiscard]] Result<std::string> encode_mailbox(const MailRecords& records, std::size_t max_bytes);
 
-// Count the canonical bytes under the same constraints without building the document.
+// Returns the exact canonical byte count under the same validation and limits as encode_mailbox.
 [[nodiscard]] Result<std::size_t> measure_mailbox(const MailRecords& records, std::size_t max_bytes);
 
 } // namespace rots::persistence_codec

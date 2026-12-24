@@ -3,6 +3,7 @@
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_roster.h"
 #include "storage_fixture.h"
+#include <array>
 #include <limits>
 #include <optional>
 #include <set>
@@ -21,7 +22,13 @@ using Kind = RosterProblem::Kind;
 const std::string ACCOUNT = "accounts/K-O/other@example.com/";
 
 // Returns the ID line of a legacy player file.
-std::string id_line(const std::string& id) { return "idnum       " + id + "\n"; }
+std::string id_line(std::string_view id)
+{
+    std::string line = "idnum       ";
+    line.append(id);
+    line += '\n';
+    return line;
+}
 
 // Returns a character's JSON file.
 std::string character_json(std::uint64_t id)
@@ -39,12 +46,12 @@ std::string character_json(std::uint64_t id)
 
 // Returns the record of an account that lists one character for each pair of a name and a path.
 std::string account_json(const std::vector<std::pair<std::string, std::string>>& characters,
-    const std::string& email = "other@example.com")
+    std::string_view email = "other@example.com")
 {
     dto::AccountRecord record;
     record.schema_version = 1;
     record.account_name = "other";
-    record.normalized_email = email;
+    record.normalized_email = std::string(email);
     for (const auto& [name, path] : characters) {
         record.characters.push_back(name);
         record.character_links.push_back(
@@ -58,10 +65,11 @@ std::string account_json(const std::vector<std::pair<std::string, std::string>>&
     return *encoded.value();
 }
 
+// Fixture providing scratch-tree helpers for building lib files and checking roster scans.
 class PlayerRosterTest : public testing_support::ScratchTree {
 protected:
     // Writes one file of the lib, creating its folders.
-    void write(const std::string& relative, const std::string& text) const
+    void write(std::string_view relative, std::string_view text) const
     {
         const disk::path path = root / relative;
         std::error_code error;
@@ -106,12 +114,13 @@ TEST_F(PlayerRosterTest, FindsNothingInAnEmptyOrMissingLib)
 
 TEST_F(PlayerRosterTest, ReadsTheNameAndIdsOfEveryFormOfPlayerFile)
 {
+    // One legacy or JSON player file under players/A-E and the expected scan outcome.
     struct FileCase {
         std::string file; // Name in players/A-E.
-        std::string text;
-        std::set<std::string> taken;
-        std::optional<Kind> problem;
-        bool irregular = false;
+        std::string text; // Raw contents written to the player file.
+        std::set<std::string> taken; // Expected "name id" pairs reported by the scan.
+        std::optional<Kind> problem; // Expected sole problem kind, or nullopt if clean.
+        bool irregular = false; // Whether the entry should be flagged as irregular.
     };
     const std::string huge = std::to_string(std::numeric_limits<std::uint64_t>::max());
     const std::vector<FileCase> cases = {
@@ -260,8 +269,10 @@ TEST_F(PlayerRosterTest, CountsAFolderNamedLikeAPlayerFile)
 
 TEST_F(PlayerRosterTest, ReportsAFileWhereAFolderBelongs)
 {
-    for (const std::string folder :
-        { "accounts", "players", "players/A-E", "unclaimed", "unclaimed/ZZZ" }) {
+    constexpr std::array<std::string_view, 5> FOLDERS {
+        "accounts", "players", "players/A-E", "unclaimed", "unclaimed/ZZZ"
+    };
+    for (const std::string_view folder : FOLDERS) {
         SCOPED_TRACE(folder);
         write(folder, "");
         const PlayerRoster roster = scan_player_roster(root);
@@ -276,12 +287,14 @@ TEST_F(PlayerRosterTest, NeverFollowsALink)
 {
     const std::string linked_record = account_json({ { "bob", "old/bob.character.json" } });
     // Each case puts a link at path, after writing the account's record when that is under ACCOUNT.
-    for (const std::string& path : { std::string("accounts"), std::string("accounts/K-O"),
-             std::string("accounts/K-O/other@example.com"), ACCOUNT + "account.json",
-             ACCOUNT + "old", ACCOUNT + "old/bob.character.json", std::string("players"),
-             std::string("players/A-E"), std::string("players/A-E/bob"),
-             std::string("players/A-E/bob.1.2.42.4.5"), std::string("unclaimed"),
-             std::string("unclaimed/A-E"), std::string("unclaimed/A-E/bob.character.json") }) {
+    const std::vector<std::string> link_paths {
+        "accounts", "accounts/K-O", "accounts/K-O/other@example.com",
+        ACCOUNT + "account.json", ACCOUNT + "old", ACCOUNT + "old/bob.character.json",
+        "players", "players/A-E", "players/A-E/bob", "players/A-E/bob.1.2.42.4.5",
+        "unclaimed", "unclaimed/A-E", "unclaimed/A-E/bob.character.json"
+    };
+    constexpr std::array<std::string_view, 3> AREAS { "accounts", "players", "unclaimed" };
+    for (const std::string& path : link_paths) {
         SCOPED_TRACE(path);
         write("elsewhere/bob", id_line("7"));
         std::error_code error;
@@ -299,7 +312,7 @@ TEST_F(PlayerRosterTest, NeverFollowsALink)
         const PlayerRoster roster = scan_player_roster(root);
         EXPECT_EQ(only_problem(roster), Kind::LINK);
         EXPECT_EQ(taken(roster).count("bob 7"), 0u);
-        for (const char* folder : { "accounts", "players", "unclaimed" }) {
+        for (const std::string_view folder : AREAS) {
             disk::remove_all(root / folder, error);
             EXPECT_FALSE(error) << error.message();
         }
@@ -308,8 +321,11 @@ TEST_F(PlayerRosterTest, NeverFollowsALink)
 
 TEST_F(PlayerRosterTest, ReadsNoFileOverTheLimit)
 {
-    for (const auto& [extra, problem] : std::vector<std::pair<int, Kind>> {
-             { 0, Kind::NO_ID }, { 1, Kind::TOO_LARGE } }) {
+    constexpr std::array<std::pair<int, Kind>, 2> SIZE_CASES { {
+        { 0, Kind::NO_ID },
+        { 1, Kind::TOO_LARGE },
+    } };
+    for (const auto& [extra, problem] : SIZE_CASES) {
         write("players/A-E/bob", "");
         std::error_code error;
         disk::resize_file(root / "players/A-E/bob", MAX_PLAYER_FILE_BYTES + extra, error);
@@ -330,13 +346,16 @@ TEST_F(PlayerRosterTest, ReadsNoFileOverTheLimit)
 TEST(OwnedAssetPath, AcceptsTheFileItselfOrOneInPlainSubfolders)
 {
     const std::string file = "bob.character.json";
-    for (const std::string& path : { file, "old/" + file, "a/b/" + file }) {
+    const std::array<std::string, 3> accepted_paths { file, "old/" + file, "a/b/" + file };
+    for (const std::string& path : accepted_paths) {
         EXPECT_TRUE(owned_asset_path(path, file)) << path;
     }
 
-    for (const std::string& path : { std::string(), std::string("amy.character.json"), "/" + file,
-             "../" + file, "./" + file, "old//" + file, "c:/" + file, "old\\x/" + file,
-             "old\\" + file, file + "/", "old/x" + file }) {
+    const std::vector<std::string> rejected_paths {
+        "", "amy.character.json", "/" + file, "../" + file, "./" + file, "old//" + file,
+        "c:/" + file, "old\\x/" + file, "old\\" + file, file + "/", "old/x" + file
+    };
+    for (const std::string& path : rejected_paths) {
         EXPECT_FALSE(owned_asset_path(path, file)) << path;
     }
 }

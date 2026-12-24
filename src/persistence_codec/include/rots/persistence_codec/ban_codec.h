@@ -13,20 +13,21 @@ namespace rots::persistence_codec {
 // Restrictions in stable creation order, oldest first. Ties keep input order.
 using BanRecords = persistence_dto::OperationalRecords<persistence_dto::BanRecord>;
 
-// Decode a complete badsites file, preserving site and issuer spelling. An incomplete
-// group is MALFORMED. Invalid values and exceeded limits are INVALID_RECORD. An optional
-// fresh collector receives original token locations and is borrowed only for this call.
+// Decodes a complete badsites file, preserving site and issuer spelling. Returns MALFORMED on an
+// incomplete group and INVALID_RECORD on invalid values or exceeded limits. Records diagnostics
+// and output-order positions in out_issues when supplied (see DecodeIssues).
 [[nodiscard]] Result<BanRecords> decode_legacy_bans(
-    std::string_view bytes, DecodeIssues* issues = nullptr);
+    std::string_view bytes, DecodeIssues* out_issues = nullptr);
 
-// Decode an entire v1 document into owned restrictions. Reject malformed JSON or invalid fields.
+// Decodes a complete v1 ban document in stable creation order. Returns MALFORMED on invalid JSON
+// and INVALID_RECORD on unsupported fields or limits.
 [[nodiscard]] Result<BanRecords> decode_bans(std::string_view bytes);
 
-// Emit canonical v1 JSON in stable creation order without modifying the input.
-// Invalid records or output exceeding max_bytes or the format ceiling return INVALID_RECORD.
+// Emits canonical v1 JSON in stable creation order. Returns INVALID_RECORD on invalid records or
+// output exceeding max_bytes or MAX_JSON_BYTES.
 [[nodiscard]] Result<std::string> encode_bans(const BanRecords& records, std::size_t max_bytes);
 
-// Return the exact byte count under the same validation and limits as encode_bans.
+// Returns the exact byte count under the same validation and limits as encode_bans.
 [[nodiscard]] Result<std::size_t> measure_bans(const BanRecords& records, std::size_t max_bytes);
 
 } // namespace rots::persistence_codec

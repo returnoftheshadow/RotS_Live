@@ -9,7 +9,7 @@ namespace rots::storage_ports {
 // Reads and replaces the saved player kill history.
 class PkillStore {
 public:
-    // Load and save all kills oldest first, keeping input order for equal timestamps.
+    // Stored kill entries, ordered oldest first with input order preserved for equal timestamps.
     using Records = persistence_dto::OperationalRecords<persistence_dto::PkillRecord>;
     virtual ~PkillStore() = default;
     // Returns the whole history.

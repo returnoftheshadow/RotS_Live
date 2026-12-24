@@ -76,38 +76,24 @@ struct WorldMobDef {
     std::string cry; // Local death message.
     std::string distant_cry; // Adjacent death message.
 
-    // Level, offensive bonus, parry and dodge.
-    std::int32_t level = 0;
-    std::int32_t offense = 0;
-    std::int32_t parry = 0;
-    std::int32_t dodge = 0;
-
-    // Lowest and highest hit points a loaded mobile can roll; it starts at full health.
-    std::int32_t hit = 0;
-    std::int32_t max_hit = 0;
-
+    std::int32_t level = 0; // Combat level of the mobile.
+    std::int32_t offense = 0; // Base offensive combat bonus.
+    std::int32_t parry = 0; // Base parry defense bonus.
+    std::int32_t dodge = 0; // Base dodge defense bonus.
+    std::int32_t hit = 0; // Minimum hit points rolled when loaded.
+    std::int32_t max_hit = 0; // Maximum hit points rolled when loaded.
     std::int32_t damage = 0; // Bonus added to each hit before offense and strength scale it.
     std::int32_t energy_regen = 0; // Rate attack energy returns; higher attacks faster.
-
-    // Copper carried, and experience for killing it.
-    std::int32_t gold = 0;
-    std::int32_t experience = 0;
-
+    std::int32_t gold = 0; // Copper coins carried when loaded.
+    std::int32_t experience = 0; // Experience points awarded for killing the mobile.
     std::int32_t owner = 0; // Legacy owner column discarded at boot.
-
-    // POSITION_* when loaded, and the posture it returns to.
-    std::int32_t position = 0;
-    std::int32_t default_position = 0;
-
-    // Sex (0 neutral, 1 male, 2 female) and RACE_* code.
-    std::int32_t sex = 0;
-    std::int32_t race = 0;
-
+    std::int32_t position = 0; // Initial POSITION_* posture when loaded.
+    std::int32_t default_position = 0; // Default POSITION_* posture the mobile returns to.
+    std::int32_t sex = 0; // Gender code: 0 neutral, 1 male, 2 female.
+    std::int32_t race = 0; // RACE_* code of the mobile.
     std::int32_t preferences = 0; // Races it attacks on sight, bit N for race N.
-
-    // Weight in hundredths of a pound and height in centimeters.
-    std::int32_t weight = 0;
-    std::int32_t height = 0;
+    std::int32_t weight = 0; // Weight in hundredths of a pound.
+    std::int32_t height = 0; // Height in centimeters.
 
     // Special procedure number when MOB_SPEC is set, otherwise a mudlle vnum; 0 for none.
     std::int32_t program = 0;
@@ -116,30 +102,23 @@ struct WorldMobDef {
     std::int32_t corpse = 0; // Vnum of a special corpse, read only from N records; 0 for none.
     std::int32_t roleplay = 0; // Races it offers its services to, bit N for race N; 0 for all.
     std::int32_t profession = 0; // PROF_* code.
-
-    // Maximum mana and movement points.
-    std::int32_t mana = 0;
-    std::int32_t movement = 0;
-
+    std::int32_t mana = 0; // Maximum mana points.
+    std::int32_t movement = 0; // Maximum movement points.
     std::int32_t body = 0; // Index into the server's hit-location table.
     std::int32_t saving_throw = 0; // Higher means less spell damage taken; may be negative.
-
-    // Ability scores; the server loads a score of 0 or less as 17.
-    std::int32_t strength = 0;
-    std::int32_t intelligence = 0;
-    std::int32_t will = 0;
-    std::int32_t dexterity = 0;
-    std::int32_t constitution = 0;
-    std::int32_t learning = 0;
+    std::int32_t strength = 0; // Strength score; values of 0 or less load as 17.
+    std::int32_t intelligence = 0; // Intelligence score; values of 0 or less load as 17.
+    std::int32_t will = 0; // Willpower score; values of 0 or less load as 17.
+    std::int32_t dexterity = 0; // Dexterity score; values of 0 or less load as 17.
+    std::int32_t constitution = 0; // Constitution score; values of 0 or less load as 17.
+    std::int32_t learning = 0; // Learning score; values of 0 or less load as 17.
 
     // Authored 0 common, 1 animal, 2 human, 3 orc; a WorldCatalog holds the skill number.
     std::int32_t language = 0;
 
     std::int32_t perception = 0; // 0-100; -1 for the race default.
-
-    // Attack kinds it resists and is vulnerable to, bit N for RESIST_* kind N.
-    std::int32_t resistance = 0;
-    std::int32_t vulnerability = 0;
+    std::int32_t resistance = 0; // Resisted RESIST_* attack kinds, bit N for kind N.
+    std::int32_t vulnerability = 0; // Vulnerable RESIST_* attack kinds, bit N for kind N.
 
     std::int32_t script = 0; // Script vnum; 0 for none.
     std::int32_t spirit = 0; // Spirit points.
@@ -191,9 +170,8 @@ struct WorldZoneDef {
     std::vector<std::int32_t> owners; // Ordered builder IDs without sentinel.
     char symbol = '?'; // Map glyph.
 
-    // World map column and row.
-    std::int32_t map_x = 0;
-    std::int32_t map_y = 0;
+    std::int32_t map_x = 0; // World map column coordinate.
+    std::int32_t map_y = 0; // World map row coordinate.
 
     std::int32_t level = 0; // Suggested level.
     std::int32_t top = 0; // Highest room vnum in the zone.
@@ -231,14 +209,10 @@ struct WorldShopDef {
 
     std::int32_t temper = 0; // Reaction code when the player cannot pay.
 
-    // Authored reaction code for an attack on the keeper; the server loads it but never uses it.
-    std::int32_t attack = 0;
-
+    std::int32_t attack = 0; // Authored attack-reaction code retained for round-trip compatibility.
     std::int32_t material = 0; // Bits of the materials the keeper buys; 0 for all.
-
-    // Vnums of the trading room and the stock room.
-    std::int32_t room = 0;
-    std::int32_t stock = 0;
+    std::int32_t room = 0; // Vnum of the trading room.
+    std::int32_t stock = 0; // Vnum of the stock room holding shop inventory.
 
     std::array<std::int32_t, 3> hours { }; // Game hours: first opening and closing, second opening.
     std::optional<std::int32_t> second_close; // Absent in some authored shops.

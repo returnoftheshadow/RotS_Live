@@ -17,8 +17,8 @@ enum class Severity {
 class DiagnosticLogger {
 public:
     virtual ~DiagnosticLogger() = default;
-    // Finishes with message before returning, keeping no view of it. A delivered message is
-    // unchanged. Implementations absorb sink failures.
+    // Delivers message unchanged at severity before returning, without retaining a view of it.
+    // Implementations absorb sink failures.
     virtual void log(Severity severity, std::string_view message) noexcept = 0;
 };
 

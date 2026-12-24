@@ -27,9 +27,9 @@ class FieldEntry;
 
 // Result of renaming an object member key in place.
 enum class RenameResult {
-    MISSING,
-    RENAMED,
-    COLLISION
+    MISSING, // Old key was absent.
+    RENAMED, // Old key was renamed to the new key in place.
+    COLLISION // New key already existed in the object.
 };
 
 // Stores a JSON object's insertion-ordered members in a contiguous vector.
@@ -188,17 +188,20 @@ inline std::size_t FieldMap::find_index(std::string_view key) const noexcept
 
 inline FieldMap::iterator FieldMap::find(std::string_view key) noexcept
 {
-    return entries.begin() + static_cast<std::ptrdiff_t>(find_index(key));
+    const std::size_t index = find_index(key);
+    return entries.begin() + static_cast<std::ptrdiff_t>(index);
 }
 
 inline FieldMap::const_iterator FieldMap::find(std::string_view key) const noexcept
 {
-    return entries.begin() + static_cast<std::ptrdiff_t>(find_index(key));
+    const std::size_t index = find_index(key);
+    return entries.begin() + static_cast<std::ptrdiff_t>(index);
 }
 
 inline std::size_t FieldMap::count(std::string_view key) const noexcept
 {
-    if (find_index(key) != entries.size()) {
+    const std::size_t index = find_index(key);
+    if (index != entries.size()) {
         return 1u;
     }
 
@@ -226,7 +229,8 @@ inline std::pair<FieldMap::iterator, bool> FieldMap::try_emplace(std::string_vie
         return { found, false };
     }
 
-    entries.emplace_back(std::string(key), Value { });
+    std::string owned_key(key);
+    entries.emplace_back(std::move(owned_key), Value { });
     return { entries.end() - 1, true };
 }
 
@@ -281,7 +285,8 @@ inline RenameResult FieldMap::rename_key(std::string_view old_key, std::string_v
         return RenameResult::MISSING;
     }
 
-    if (find(new_key) != entries.end()) {
+    const auto existing = find(new_key);
+    if (existing != entries.end()) {
         return RenameResult::COLLISION;
     }
 
@@ -351,8 +356,10 @@ struct Fields {
         }
 
         if (writing) {
-            const auto created = node.fields.try_emplace(key).first;
-            return visit(Fields { created->value(), true });
+            const auto [created, inserted] = node.fields.try_emplace(key);
+            (void)inserted;
+            Value& created_value = created->value();
+            return visit(Fields { created_value, true });
         }
 
         const auto found = node.fields.find(key);
@@ -360,7 +367,8 @@ struct Fields {
             return presence == Presence::OPTIONAL;
         }
 
-        return visit(Fields { found->value(), false });
+        Value& found_value = found->value();
+        return visit(Fields { found_value, false });
     }
 
     // Maps a string. Returns false when it contains a NUL.
@@ -454,10 +462,15 @@ struct Fields {
         }
 
         if (auto* historical = std::get_if<std::int64_t>(&in_out_reference)) {
-            return valid_player_reference(in_out_reference) && scalar(*historical);
+            if (!valid_player_reference(in_out_reference)) {
+                return false;
+            }
+
+            return scalar(*historical);
         }
 
-        return scalar(std::get<domain_ids::PersistentId>(in_out_reference));
+        domain_ids::PersistentId& identity = std::get<domain_ids::PersistentId>(in_out_reference);
+        return scalar(identity);
     }
 
     // Maps the scalar member called name. A plain std::int64_t must fit 32 bits.
@@ -532,7 +545,8 @@ struct Fields {
             }
 
             for (std::size_t index = 0; index < Count; ++index) {
-                if (!Fields { list.node.elements[index], writing }.scalar(in_out_values[index])) {
+                Fields element_fields { list.node.elements[index], writing };
+                if (!element_fields.scalar(in_out_values[index])) {
                     return false;
                 }
             }

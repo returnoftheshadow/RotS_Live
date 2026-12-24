@@ -45,7 +45,7 @@ namespace {
     // line would reset that field, so it is not treated as host text.
     [[nodiscard]] bool legacy_field(std::string_view line)
     {
-        constexpr std::string_view keys[] = {
+        constexpr std::string_view KEYS[] = {
             "alignment",
             "act",
             "affect",
@@ -113,7 +113,7 @@ namespace {
             "weight",
             "wimpy",
         };
-        return std::find(std::begin(keys), std::end(keys), line) != std::end(keys);
+        return std::find(std::begin(KEYS), std::end(KEYS), line) != std::end(KEYS);
     }
 
     // The integers of one field's value, in line order.
@@ -271,13 +271,18 @@ namespace {
         [[nodiscard]] bool indexed(std::string_view key, const Numbers& values)
         {
             const int index = values.front();
-            if (index < 0 || !seen.emplace(key, index).second) {
+            if (index < 0) {
+                return false;
+            }
+
+            const bool unique = seen.emplace(key, index).second;
+            if (!unique) {
                 return false;
             }
 
             if (key == "affect" && values.size() == 6 && index < 32 && values[1] > 0
                 && values[1] < 256) {
-                if (static_cast<std::uint32_t>(values[5]) & ~supported_affects()) {
+                if ((static_cast<std::uint32_t>(values[5]) & ~supported_affects()) != 0u) {
                     return false;
                 }
 
@@ -297,12 +302,18 @@ namespace {
                 const auto is_channel = [](int component) -> bool {
                     return component >= 0 && component <= 255;
                 };
-                if (values[2] < 0 || values[2] > 14
-                    || !std::all_of(values.begin() + 3, values.end(), is_channel)) {
+                if (values[2] < 0 || values[2] > 14) {
                     return false;
                 }
 
-                ColorSetting& slot = record.colors[std::string(detail::COLOR_KEYS[index])];
+                const bool valid_channels
+                    = std::all_of(values.begin() + 3, values.end(), is_channel);
+                if (!valid_channels) {
+                    return false;
+                }
+
+                const std::string slot_key(detail::COLOR_KEYS[index]);
+                ColorSetting& slot = record.colors[slot_key];
                 ColorValue* color = &slot.background;
                 if (key == "colorfg") {
                     color = &slot.foreground;
@@ -382,11 +393,21 @@ namespace {
             }
 
             if (parsed.size() == 1) {
-                return seen.emplace(key, -1).second && scalar(key, parsed.front());
+                const bool unique = seen.emplace(key, -1).second;
+                if (!unique) {
+                    return false;
+                }
+
+                return scalar(key, parsed.front());
             }
 
             if (key == "tmpstats" || key == "permstats") {
-                if (parsed.size() != 6 || !seen.emplace(key, -1).second) {
+                if (parsed.size() != 6) {
+                    return false;
+                }
+
+                const bool unique = seen.emplace(key, -1).second;
+                if (!unique) {
                     return false;
                 }
 
@@ -405,7 +426,12 @@ namespace {
             }
 
             if (key == "tmpabil" || key == "permabil") {
-                if (parsed.size() != 4 || !seen.emplace(key, -1).second) {
+                if (parsed.size() != 4) {
+                    return false;
+                }
+
+                const bool unique = seen.emplace(key, -1).second;
+                if (!unique) {
                     return false;
                 }
 
@@ -428,7 +454,11 @@ namespace {
         // the record cannot be saved as JSON without changing it.
         [[nodiscard]] bool finish()
         {
-            if (!seen.count({ "version", -1 }) || !record.persistent_id.value()) {
+            if (seen.count({ "version", -1 }) == 0) {
+                return false;
+            }
+
+            if (record.persistent_id.value() == 0) {
                 return false;
             }
 
@@ -456,8 +486,8 @@ namespace {
                 }
 
                 // The historical loader promotes even a zero palette entry to ANSI reset.
-                ColorValue& foreground
-                    = record.colors[std::string(detail::COLOR_KEYS[index])].foreground;
+                const std::string slot_key(detail::COLOR_KEYS[index]);
+                ColorValue& foreground = record.colors[slot_key].foreground;
                 if (foreground.mode == "default") {
                     foreground.mode = "ansi16";
                     foreground.value = palette[index];
@@ -476,15 +506,21 @@ namespace {
                 }
             }
 
-            return static_cast<bool>(encode_character(record));
+            const Result<std::string> encoded = encode_character(record);
+            return static_cast<bool>(encoded);
         }
     };
+
+    // True when character is CR or LF.
+    [[nodiscard]] bool is_line_break(char character) noexcept
+    {
+        return character == '\n' || character == '\r';
+    }
 
     // Advances past the line ends at the start of in_out_text.
     void skip_breaks(std::string_view& in_out_text)
     {
-        while (!in_out_text.empty()
-            && (in_out_text.front() == '\n' || in_out_text.front() == '\r')) {
+        while (!in_out_text.empty() && is_line_break(in_out_text.front())) {
             in_out_text.remove_prefix(1);
         }
     }
@@ -493,8 +529,13 @@ namespace {
 Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
 {
     using Response = Result<CharacterRecord>;
+    if (text.find('\0') != text.npos) {
+        return Response::failure(CodecError::MALFORMED);
+    }
+
     const std::size_t header_end = text.find_first_of("\r\n");
-    if (text.find('\0') != text.npos || text.substr(0, header_end) != PLAYER_HEADER) {
+    const std::string_view header = text.substr(0, header_end);
+    if (header != PLAYER_HEADER) {
         return Response::failure(CodecError::MALFORMED);
     }
 
@@ -522,8 +563,10 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
         const std::size_t key_end = line.find_first_of(" \t\v\f");
         const std::string_view key = line.substr(0, key_end);
         // A host value can span bare lines. A known field name ends it.
-        if (player.host_continuation && key.size() == line.size() && !legacy_field(key)) {
-            continue;
+        if (player.host_continuation && key.size() == line.size()) {
+            if (!legacy_field(key)) {
+                continue;
+            }
         }
 
         if (line.size() < VALUE_COLUMN) {
@@ -534,8 +577,12 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
         const std::string_view value = line.substr(VALUE_COLUMN);
         if (key == "description") {
             const std::size_t end = text.find('~');
-            if (end == text.npos || end >= DESCRIPTION_BUFFER_SIZE
-                || !player.seen.emplace(key, -1).second) {
+            if (end == text.npos || end >= DESCRIPTION_BUFFER_SIZE) {
+                return Response::failure(CodecError::MALFORMED);
+            }
+
+            const bool unique = player.seen.emplace(key, -1).second;
+            if (!unique) {
                 return Response::failure(CodecError::MALFORMED);
             }
 

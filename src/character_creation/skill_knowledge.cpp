@@ -45,7 +45,7 @@ namespace {
 
 int knowledge_percent(const PracticedSkill& practiced)
 {
-    // Three sessions of weapon mastery are worth one in every weapon skill.
+    // Each weapon mastery session counts as three-eighths of a session in every weapon skill.
     std::int64_t practice = static_cast<std::int64_t>(practiced.practices) * 20;
     if (gains_from_weapon_mastery(practiced.skill)) {
         practice += static_cast<std::int64_t>(practiced.mastery_practices) * 20 * 3 / 8;
@@ -56,12 +56,16 @@ int knowledge_percent(const PracticedSkill& practiced)
         strength = session_strength(practiced.coefficient, practiced.level);
     }
 
-    const int difficulty = practiced.difficulty == 0 ? DEFAULT_DIFFICULTY : practiced.difficulty;
+    int difficulty = practiced.difficulty;
+    if (difficulty == 0) {
+        difficulty = DEFAULT_DIFFICULTY;
+    }
     const std::int64_t missing = 1000 - practice * strength * 10 / (difficulty * 100);
     if (missing < 0) {
         return FULL_KNOWLEDGE;
     }
-    return static_cast<std::uint8_t>((10000 - wrapping_square(missing) / 100) / 99);
+    const std::int32_t wrapped_square = wrapping_square(missing);
+    return static_cast<std::uint8_t>((10000 - wrapped_square / 100) / 99);
 }
 
 bool is_native_language(int race, int skill)
@@ -69,7 +73,8 @@ bool is_native_language(int race, int skill)
     if (skill < class_catalog::LANGUAGE_ANIMAL || skill > class_catalog::LANGUAGE_ORC) {
         return false;
     }
-    return race == class_catalog::RACE_GOD || skill == class_catalog::spoken_language(race);
+    const int native_language = class_catalog::spoken_language(race);
+    return race == class_catalog::RACE_GOD || skill == native_language;
 }
 
 int starter_knowledge(int race, int skill)
@@ -77,7 +82,10 @@ int starter_knowledge(int race, int skill)
     const bool is_racial_skill
         = (race == class_catalog::RACE_URUK_LHUTH && skill == class_catalog::SPELL_BLINK)
         || (race == class_catalog::RACE_BEORNING && skill == class_catalog::SKILL_NATURAL_ATTACK);
-    return is_racial_skill ? STARTER_KNOWLEDGE : 0;
+    if (is_racial_skill) {
+        return STARTER_KNOWLEDGE;
+    }
+    return 0;
 }
 
 } // namespace rots::character_creation

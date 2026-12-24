@@ -157,16 +157,21 @@ std::optional<IdentityError> check_email(std::string_view email)
         return IdentityError::EMAIL_DOMAIN_WITHOUT_DOT;
     }
 
-    if (starts_or_ends_with_dot(local) || starts_or_ends_with_dot(domain)) {
+    const bool local_edge_dot = starts_or_ends_with_dot(local);
+    const bool domain_edge_dot = starts_or_ends_with_dot(domain);
+    if (local_edge_dot || domain_edge_dot) {
         return IdentityError::EMAIL_DOT_AT_EDGE;
     }
 
-    if (repeats_dot(local) || repeats_dot(domain)) {
+    const bool local_repeated_dot = repeats_dot(local);
+    const bool domain_repeated_dot = repeats_dot(domain);
+    if (local_repeated_dot || domain_repeated_dot) {
         return IdentityError::EMAIL_REPEATED_DOT;
     }
 
-    if (!std::all_of(local.begin(), local.end(), is_email_local_character)
-        || !std::all_of(domain.begin(), domain.end(), is_email_domain_character)) {
+    const bool local_valid = std::all_of(local.begin(), local.end(), is_email_local_character);
+    const bool domain_valid = std::all_of(domain.begin(), domain.end(), is_email_domain_character);
+    if (!local_valid || !domain_valid) {
         return IdentityError::EMAIL_UNSUPPORTED_CHARACTER;
     }
     return std::nullopt;
@@ -203,7 +208,8 @@ std::optional<IdentityError> check_password(std::string_view password)
 
 std::string account_name_candidate(std::string_view normalized_email, int sequence)
 {
-    const std::string_view local = normalized_email.substr(0, normalized_email.find('@'));
+    const std::size_t separator = normalized_email.find('@');
+    const std::string_view local = normalized_email.substr(0, separator);
     std::string name;
     std::copy_if(local.begin(), local.end(), std::back_inserter(name), is_name_character);
     if (name.size() < MIN_ACCOUNT_NAME_LENGTH) {

@@ -31,7 +31,7 @@ public:
         domain_ids::RoomRnum stock { -1 }; // Stock room index, or -1 when unknown.
     };
 
-    // Indexed tables, excluding the dummy extension room and null program.
+    // Indexed world definition tables holding real entries in boot order.
     struct Tables {
         std::vector<Room> rooms; // A position is the room's index.
         std::vector<Zone> zones; // File order; Room::definition.zone indexes this table.

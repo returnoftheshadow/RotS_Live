@@ -20,33 +20,33 @@ inline constexpr int CREATION_POINT_BUDGET = 150;
 // Most points the creation dialogue lets one profession hold while a player is still adjusting.
 inline constexpr int CREATION_POINT_STEP_CAP = 165;
 
-// One valid split of creation points across the four professions: none below zero and no more
-// than CREATION_POINT_BUDGET in total.
+// Validated allocation of creation points across the four professions: each non-negative and
+// summing to at most CREATION_POINT_BUDGET.
 class ProfessionPoints {
 public:
-    // Points per profession, PROFESSION_MAGE to PROFESSION_WARRIOR; slot 0 unused.
+    // Points per profession, indexed by PROFESSION_MAGE through PROFESSION_WARRIOR; slot 0 unused.
     using Split = std::array<int, PROFESSION_WARRIOR + 1>;
 
-    // Returns the split if a player could finish creation with it; otherwise nothing, with the
-    // reason in out_error_message. Slot 0 is ignored.
+    // Validates split and returns a ProfessionPoints if valid; otherwise returns std::nullopt and
+    // writes the reason to out_error_message. Slot 0 is ignored.
     [[nodiscard]] static std::optional<ProfessionPoints> create(const Split& split, std::string& out_error_message);
 
     // Returns the points in one profession, PROFESSION_MAGE to PROFESSION_WARRIOR; 0 for any
     // other value.
     [[nodiscard]] int points(int profession) const;
 
-    // Returns the points used across all four professions.
+    // Returns the total points allocated across all four professions.
     [[nodiscard]] int total() const;
 
-    // Returns the whole split, with slot 0 zero.
-    [[nodiscard]] const Split& split() const { return m_split; }
+    // Returns the validated split with slot 0 set to zero.
+    [[nodiscard]] const Split& split() const { return points_split; }
 
 private:
-    // Wraps a split create() has already checked.
+    // Wraps a split already validated by create().
     explicit ProfessionPoints(const Split& split);
 
-    // The checked points; slot 0 is zero.
-    Split m_split;
+    // Validated profession point counts indexed by PROFESSION_*; slot 0 is always zero.
+    Split points_split;
 };
 
 } // namespace rots::class_catalog

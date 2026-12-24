@@ -9,6 +9,7 @@ namespace rots::class_catalog {
 
 namespace {
 
+    // Playable races in creation-menu order (free peoples, then evil races).
     constexpr std::array<PlayableRace, 10> PLAYABLE_RACES = { {
         { 'h', "Human", RACE_HUMAN },
         { 'd', "Dwarf", RACE_DWARF },

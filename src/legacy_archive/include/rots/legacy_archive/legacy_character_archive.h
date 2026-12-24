@@ -86,21 +86,21 @@ struct AccountBackupResult {
     std::vector<std::filesystem::path> backed_up_files;
 };
 
-// Encodes one path segment reversibly so that no stored name is one Windows gives to a device.
+// Encodes one path segment reversibly so no stored name matches a Windows reserved device name.
 [[nodiscard]] std::string encode_portable_segment(std::string_view segment);
 
 // Decodes a path segment previously encoded with encode_portable_segment().
 [[nodiscard]] std::string decode_portable_segment(std::string_view encoded_segment);
 
-// Returns <root>/<ARCHIVE_ROOT_NAME>/<bucket>/<encoded_character_name>, where new bundles go. A
-// character called com0, lpt0, conin$ or conout$ may also have bundles in a folder with that name
-// unescaped, which earlier versions wrote. The functions below read both.
+// Returns <root>/<ARCHIVE_ROOT_NAME>/<bucket>/<encoded_character_name>, where new bundles are
+// written. Bundles for com0, lpt0, conin$, and conout$ may also reside in an unescaped folder
+// under the same bucket, which lookup and restore operations read alongside this directory.
 [[nodiscard]] std::filesystem::path character_archive_directory(
     const std::filesystem::path& root_directory, std::string_view character_name);
 
-// Reserves a fresh write-once bundle directory for one conversion; resets out_reserved first.
-// Negative migrated_at and idnum values are clamped to 0. The bundle ID is unique across every
-// folder the character has.
+// Reserves a fresh write-once bundle directory; resets out_reserved first.
+// Negative migrated_at and idnum values are clamped to 0. The bundle ID is unique across all
+// archive folders for character_name.
 [[nodiscard]] bool reserve_bundle(const std::filesystem::path& root_directory,
     std::string_view character_name, long migrated_at, long idnum,
     ReservedBundle& out_reserved, std::string& out_error_message);

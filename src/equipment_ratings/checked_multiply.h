@@ -6,7 +6,7 @@
 
 namespace rots::equipment_ratings {
 
-// Sets out_product to left times right and returns true, or returns false when it does not fit.
+// Sets out_product to left times right and returns true, or returns false if the product overflows.
 [[nodiscard]] inline bool checked_multiply(
     std::int64_t left, std::int64_t right, std::int64_t& out_product)
 {
@@ -14,10 +14,18 @@ namespace rots::equipment_ratings {
     constexpr std::int64_t LOWEST = std::numeric_limits<std::int64_t>::min();
     bool fits = true;
     if (left > 0) {
-        fits = right >= 0 ? right <= HIGHEST / left : right >= LOWEST / left;
+        if (right >= 0) {
+            fits = right <= HIGHEST / left;
+        } else {
+            fits = right >= LOWEST / left;
+        }
     } else if (left < 0) {
-        // LOWEST / -1 would itself overflow.
-        fits = right >= 0 ? (left == -1 || right <= LOWEST / left) : right >= HIGHEST / left;
+        if (right >= 0) {
+            // LOWEST / -1 would itself overflow.
+            fits = left == -1 || right <= LOWEST / left;
+        } else {
+            fits = right >= HIGHEST / left;
+        }
     }
 
     if (fits) {
