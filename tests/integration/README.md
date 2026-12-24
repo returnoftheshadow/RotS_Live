@@ -197,7 +197,8 @@ PYTHONPATH=tests/integration .venv/bin/python -m rots_harness.changed_groups --l
 ## Continuous integration
 
 The `Integration` workflow (`.github/workflows/integration.yml`) runs on pull requests into
-`master`, `release-frodo`, `release-frodo-next` and `release-frodo-architecture`.
+`master`, `release-frodo`, `release-frodo-next`, `release-frodo-architecture` and
+`release-frodo-server-integration`.
 The same PR targets support requested ASan checks. Integration runs every scenario on each push to
 `release-frodo` or `release-frodo-next`. Its "Choose the integration groups" job first runs
 `make integration-unit`, which includes the test world check (`unit/test_world_files.py`), so a
