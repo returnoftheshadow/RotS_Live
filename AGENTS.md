@@ -1,5 +1,16 @@
 # Repository Guidelines
 
+## Priorities
+The product is the live game server, which runs on Linux. When two goals conflict, the higher one wins:
+1. The live server on Linux: stable, correct and fast for the people playing on it.
+2. A development environment that matches the live server, so that what passes there holds on live.
+3. Everything else: features, tools, cleanup.
+4. Cross-platform support. It is welcome and worth keeping in mind, but the needs of production come first.
+
+Cross-platform can mean two different things, so say which one you mean:
+- Developing on another system: editing, building and testing from a Mac or Windows machine. The Docker setup is the shared way to do this. Other personal setups are fine too; each is looked after by the person who uses it.
+- Hosting on another system: running a game server on something other than Linux, such as a test game on Windows. Improvements that help with this are welcome when they do not get in the way of the priorities above.
+
 ## Project Structure & Module Organization
 - src/: C/C++ game server sources, headers, and build scripts (`Makefile`, `CMakeLists.txt`).
 - src/<component>/: Portable component libraries, listed in `src/components/standalone.txt`. See "Component Libraries" below.
@@ -24,7 +35,7 @@
 - Do not keep a shared status or feature-list file in the repository.
 
 ## Build, Test, and Development Commands
-The game and its unit tests are 32-bit Linux programs, so pick the route that fits your machine.
+The game and its unit tests are 32-bit Linux programs, so pick the route that fits your machine. Native is the default. We recommend Docker when your machine can run it, because its image has the live server's Linux and compiler.
 
 Native, on Linux with the 32-bit packages from the README's prerequisites (`make configure` stops with an error without them):
 - Configure: `make configure` — generates the CMake build tree in `build/`. The first configure downloads GoogleTest; without network access, see README.md prerequisite 6.
@@ -36,7 +47,7 @@ Native, on Linux with the 32-bit packages from the README's prerequisites (`make
 - Clean: `make clean` — removes build outputs from the configured tree.
 - Raw CMake fallback: `cmake -S src -B build -DCMAKE_CXX_COMPILER=g++ && cmake --build build --target ageland`
 
-Docker, on a Mac or any machine without 32-bit support (details in `docs/BUILD.md`):
+Docker, recommended, and the route for a Mac or any machine without 32-bit support (details in `docs/BUILD.md`):
 - `scripts/rots-docker.sh build` — builds the toolchain image, once and after a `Dockerfile` change.
 - `scripts/rots-docker.sh compile` — compiles the server.
 - `scripts/rots-docker.sh test` — builds and runs the unit tests; it passes GoogleTest flags through, such as `--gtest_filter=PlayerFinalize.*`.
@@ -57,7 +68,7 @@ Either way:
 
 ### New C++ code
 These rules cover new code, new tests and the test helpers they use. Do not convert existing code in passing.
-- Write standard C++17. Linux is the supported platform, and nobody needs a macOS or Windows build to contribute.
+- Write standard C++17. The live server runs on Linux, and nobody needs a macOS or Windows build to contribute (see "Priorities" above).
 - If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice. Component libraries keep the stricter rule in "Component Libraries" above.
 - Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. `i` is fine as the counter of a short loop; otherwise avoid one- and two-letter names, and vague ones such as `tmp` and `data`.
 - Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.

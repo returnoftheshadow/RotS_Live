@@ -38,9 +38,12 @@ void PerfWindow::add(const PulseSample& sample, std::time_t when)
     }
 
     ++pulse_count;
-    sum_us += total_us;
-    if (total_us >= PERF_SLOW_US) {
+    const bool is_slow = total_us >= PERF_SLOW_US;
+    if (is_slow) {
         ++slow_count;
+        slow_sum_us += total_us;
+    } else {
+        sum_us += total_us;
     }
 
     if (total_us > PERF_BEHIND_US) {
@@ -66,19 +69,30 @@ void PerfWindow::add(const PulseSample& sample, std::time_t when)
         }
 
         const std::int64_t step_us = std::max<std::int64_t>(sample.step_us[step_index], 0);
-        ++step_runs[step_index];
-        step_sum_us[step_index] += step_us;
+        step_seen[step_index] = true;
+        if (!is_slow) {
+            ++step_run_count[step_index];
+            step_sum_us[step_index] += step_us;
+        }
+
         step_max_us[step_index] = std::max(step_max_us[step_index], step_us);
     }
 }
 
+void PerfWindow::add_late(std::int64_t late_us)
+{
+    ++late_count;
+    late_max_us = std::max(late_max_us, late_us);
+}
+
 std::int64_t PerfWindow::average_us() const
 {
-    if (pulse_count == 0) {
+    const std::uint32_t averaged_count = averaged();
+    if (averaged_count == 0) {
         return 0;
     }
 
-    return sum_us / pulse_count;
+    return sum_us / averaged_count;
 }
 
 std::int64_t PerfWindow::percentile_99_us() const
@@ -108,12 +122,21 @@ std::int64_t PerfWindow::percentile_99_us() const
 
 std::int64_t PerfWindow::step_average_us(PerfStep step) const
 {
-    if (!step_ever_ran(step)) {
+    const std::uint32_t runs = step_runs(step);
+    if (runs == 0) {
         return 0;
     }
 
-    const std::size_t index = static_cast<std::size_t>(step);
-    return step_sum_us[index] / step_runs[index];
+    return step_sum_us[static_cast<std::size_t>(step)] / runs;
+}
+
+std::uint32_t PerfWindow::step_runs(PerfStep step) const
+{
+    if (!is_step(step)) {
+        return 0;
+    }
+
+    return step_run_count[static_cast<std::size_t>(step)];
 }
 
 std::int64_t PerfWindow::step_worst_us(PerfStep step) const
@@ -127,7 +150,7 @@ std::int64_t PerfWindow::step_worst_us(PerfStep step) const
 
 bool PerfWindow::step_ever_ran(PerfStep step) const
 {
-    return is_step(step) && step_runs[static_cast<std::size_t>(step)] > 0;
+    return is_step(step) && step_seen[static_cast<std::size_t>(step)];
 }
 
 } // namespace rots::pulse_timing

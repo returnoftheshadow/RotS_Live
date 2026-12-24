@@ -202,6 +202,8 @@ remote command string is built with `shlex.quote`.
    lcd <checkout>/src
    cd /rots/<dir>/src
    put -r *
+   lcd <temp directory>
+   put build_commit.h
    lcd <checkout>/lib/text
    cd /rots/<dir>/lib/text
    put help
@@ -209,6 +211,11 @@ remote command string is built with `shlex.quote`.
    ...one put per help file...
    ```
    `-b` makes sftp exit non-zero on the first failed command.
+
+   `build_commit.h` holds the commit's short ID, which the game shows in `perf` and writes in
+   `lib/perf_history`. It is written to the temp directory, not the checkout, where it would count as an
+   extra file in `src/`. The backup and the revert cover it with the rest of `src/`. Source uploaded by
+   hand leaves the last deploy's file in place, so the game would name the wrong commit.
 
 **Remote (ssh)**
 
