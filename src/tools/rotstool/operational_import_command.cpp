@@ -23,8 +23,8 @@ namespace {
         }
 
         for (std::size_t index = 0; index < arguments.size(); index += 2) {
-            const auto& flag = arguments[index];
-            const auto& value = arguments[index + 1];
+            const std::string& flag = arguments[index];
+            const std::string& value = arguments[index + 1];
             if (value.empty() || value.rfind("--", 0) == 0) {
                 return false;
             }
@@ -53,7 +53,8 @@ namespace {
             paths::RelativePathPolicy::REQUIRE_ABSOLUTE,
             paths::LeafExistencePolicy::MAY_BE_ABSENT,
         };
-        const auto resolved_input = paths::resolve_boundary_path(request.source, boundary_options);
+        const rots::outcome::Outcome<std::filesystem::path, paths::BoundaryError> resolved_input =
+            paths::resolve_boundary_path(request.source, boundary_options);
         if (!resolved_input) {
             report.bind(Phase::SOURCE, {});
             report.complete = false;
@@ -61,7 +62,8 @@ namespace {
             return EXIT_CODE_FAILURE;
         }
 
-        const auto resolved_output = paths::resolve_boundary_path(request.destination, boundary_options);
+        const rots::outcome::Outcome<std::filesystem::path, paths::BoundaryError> resolved_output =
+            paths::resolve_boundary_path(request.destination, boundary_options);
         if (!resolved_output) {
             report.bind(Phase::DESTINATION, {});
             report.complete = false;
@@ -74,7 +76,7 @@ namespace {
         rots::diagnostic_log::NullLogger logger;
         rots::storage_fs::AtomicFileStore source(input, logger, &report);
         rots::storage_fs::AtomicFileStore destination(output, logger, &report);
-        const auto checked = preflight(source, input, destination, output, report);
+        const std::optional<ValidatedImport> checked = preflight(source, input, destination, output, report);
         if (!checked) {
             return EXIT_CODE_FAILURE;
         }

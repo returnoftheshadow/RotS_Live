@@ -98,7 +98,7 @@ namespace {
             err << " limit_records=" << MAX_ENTRIES;
             break;
         case DecodeField::BOARD_COUNT:
-            if (const auto* board = find_board(static_cast<std::int32_t>(location.number))) {
+            if (const BoardDefinition* board = find_board(static_cast<std::int32_t>(location.number))) {
                 err << " limit_posts=" << board->capacity;
             }
             break;
@@ -135,7 +135,7 @@ namespace {
     // every vnum the report holds comes from the catalog.
     void describe_board_file(std::int32_t vnum, std::ostream& err)
     {
-        if (const auto* board = find_board(vnum)) {
+        if (const BoardDefinition* board = find_board(vnum)) {
             err << " file=boards/" << board->short_name << ".boa";
         }
     }
@@ -177,8 +177,8 @@ void ImportReport::append(const Detail& detail) noexcept
 
 void ImportReport::record(const FileIssue& issue) noexcept
 {
-    auto location = active;
-    auto input = active_file;
+    Location location = active;
+    InputName input = active_file;
     const bool spans_files = issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH;
     if (!reads_input(current) || spans_files) {
         // A store root, an output entry or a staged output is not an input file.
@@ -188,14 +188,14 @@ void ImportReport::record(const FileIssue& issue) noexcept
     }
 
     if (issue.scope == FileScope::BATCH && issue.item > 0 && issue.item <= targets.size()) {
-        auto& target = targets[issue.item - 1];
+        Location& target = targets[issue.item - 1];
         if (current == Phase::COMMIT && issue.reason == StoreError::CLEANUP_FAILED) {
             target.cleanup_failed = true;
         }
         location = target;
     }
-    const auto reason = label(issue.reason);
-    auto retained = issue;
+    const std::string_view reason = label(issue.reason);
+    FileIssue retained = issue;
     // The entry name is borrowed for this call only; input holds the copy.
     retained.child = { };
     append({ current, location, input, reason, { }, retained });
@@ -206,22 +206,22 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     complete = complete && issues.complete;
     wide_references += issues.wide_references;
     wide_rows += issues.wide_rows;
-    for (const auto& draft : issues.drafts) {
+    for (const BoardDraft& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
     }
 
-    for (const auto block : issues.ignored_blocks) {
+    for (const std::size_t block : issues.ignored_blocks) {
         ignored_blocks.push_back({ active_file, block });
     }
 
-    for (const auto& issue : issues.details) {
-        auto reason = label(issue.reason);
+    for (const DecodeIssue& issue : issues.details) {
+        std::string_view reason = label(issue.reason);
         if (issue.field == DecodeField::LEVEL && issue.reason == DecodeReason::INVALID_VALUE) {
             reason = "UNKNOWN_BAN_LEVEL";
         }
         append({ Phase::VALIDATE, location, active_file, reason, issue });
     }
-    const auto suppressed = issues.observed - issues.details.size();
+    const std::size_t suppressed = issues.observed - issues.details.size();
     details.count_omitted(suppressed);
     failures[static_cast<std::size_t>(location.store)] += suppressed;
 }
@@ -238,7 +238,7 @@ void ImportReport::reject(std::string_view reason) noexcept
 
 void ImportReport::describe(const Detail& detail, std::ostream& err)
 {
-    const auto& location = detail.location;
+    const Location& location = detail.location;
     err << "ERROR " << label(detail.phase) << ' ' << label(location.store);
     if (!detail.input.empty()) {
         err << " file=";
@@ -275,7 +275,7 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
     }
 
     if (detail.decode) {
-        const auto& source = detail.decode->source;
+        const SourcePosition& source = detail.decode->source;
         if (source.item) {
             if (location.store == Store::BANS) {
                 err << " group=";
@@ -301,7 +301,7 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
     }
 
     if (detail.file) {
-        const auto& file = *detail.file;
+        const FileIssue& file = *detail.file;
         if (file.scope == FileScope::BATCH && file.item) {
             err << " target=" << file.item;
         } else if (file.scope == FileScope::LISTING && file.item) {
@@ -337,35 +337,35 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
 
 void ImportReport::print(int code, std::ostream& out, std::ostream& err) const noexcept
 {
-    const auto* outcome = publication_decision(code);
+    const PublicationDecision* outcome = publication_decision(code);
     if (!outcome) {
         return;
     }
-    const auto& decision = *outcome;
+    const PublicationDecision& decision = *outcome;
 
     try {
-        for (const auto vnum : absent) {
+        for (const std::int32_t vnum : absent) {
             err << "SKIP boards";
             describe_board_file(vnum, err);
             err << " vnum=" << vnum << " reason=ABSENT\n";
         }
 
-        for (const auto& file : excluded) {
+        for (const std::filesystem::path& file : excluded) {
             describe_skip(file, "EXCLUDED", err);
         }
 
-        for (const auto& file : uncatalogued) {
+        for (const std::filesystem::path& file : uncatalogued) {
             describe_skip(file, "UNCATALOGUED_BOARD_FILE", err);
         }
 
-        for (const auto& warning : drafts) {
+        for (const DraftWarning& warning : drafts) {
             err << "WARN boards";
             describe_board_file(static_cast<std::int32_t>(warning.vnum), err);
             err << " vnum=" << warning.vnum << " post=" << warning.draft.post
                 << " message=" << warning.draft.message_number << " reason=DRAFT_AS_EMPTY\n";
         }
 
-        for (const auto block : ignored_blocks) {
+        for (const IgnoredBlock block : ignored_blocks) {
             err << "WARN mail file=";
             block.input.print(err);
             err << " block=" << block.byte << " reason=UNKNOWN_BLOCK_IGNORED\n";
@@ -395,7 +395,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             }
         }
 
-        for (const auto store : { Store::COMMAND, Store::BOARDS, Store::MAIL, Store::KILLS, Store::BANS }) {
+        for (const Store store : { Store::COMMAND, Store::BOARDS, Store::MAIL, Store::KILLS, Store::BANS }) {
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows

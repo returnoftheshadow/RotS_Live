@@ -315,7 +315,7 @@ ReadBack read_published_file(const PrivateStaging& staging, const fs::path& path
     const FixtureStorageOptions& options, std::string& out_bytes,
     std::string& out_error)
 {
-    const auto published = staging.read_back(path);
+    const rots::outcome::Outcome<std::string, PublicationError> published = staging.read_back(path);
     if (!published && published.error()->action == rotstool::publication::READBACK_REPLACED) {
         return ReadBack::REPLACED;
     }
@@ -386,7 +386,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
         return false;
     }
 
-    const auto decoded_account = codec::decode_account(account_bytes);
+    const codec::Result<dto::AccountRecord> decoded_account = codec::decode_account(account_bytes);
     if (!decoded_account) {
         out_failure = {"verify", "account", "Account record read back invalid.", {}};
         if (out_legacy_detail != nullptr) {
@@ -455,7 +455,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
             }
             return false;
         }
-        const auto decoded_char = codec::decode_character(char_bytes);
+        const codec::Result<dto::CharacterRecord> decoded_char = codec::decode_character(char_bytes);
         if (!decoded_char) {
             out_failure = {"verify", item, "Character file read back invalid.", {}};
             if (out_legacy_detail != nullptr) {
@@ -540,7 +540,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
             }
             return false;
         }
-        const auto decoded_exploits = codec::decode_exploits(exploits_bytes);
+        const codec::Result<dto::ExploitHistory> decoded_exploits = codec::decode_exploits(exploits_bytes);
         if (!decoded_exploits) {
             out_failure = {"verify", item, "Exploits file read back invalid.", {}};
             if (out_legacy_detail != nullptr) {
@@ -577,7 +577,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     using Result = rots::outcome::Outcome<FixturePublication, FixtureFailure>;
     const PublicationOps &ops = options.ops != nullptr ? *options.ops : PublicationOps::system();
 
-    const auto boundary = validate_directory_boundary(root, ops, options.require_owner_only_root);
+    const rots::outcome::Outcome<fs::path, PublicationError> boundary = validate_directory_boundary(root, ops, options.require_owner_only_root);
     if (!boundary) {
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = "The lib '" + root.string() + "' is not a directory.";
@@ -587,13 +587,13 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     const fs::path resolved_root = *boundary.value();
 
     // Validate account email and password rules before inspecting or scanning.
-    if (const auto email_error = domain::check_email(input.email)) {
+    if (const std::optional<domain::IdentityError> email_error = domain::check_email(input.email)) {
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = std::string(domain::describe(*email_error));
         }
         return Result::failure({"input", "email", std::string(domain::describe(*email_error)), {}});
     }
-    if (const auto password_error = domain::check_password(input.password)) {
+    if (const std::optional<domain::IdentityError> password_error = domain::check_password(input.password)) {
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = std::string(domain::describe(*password_error));
         }
@@ -634,7 +634,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
             {"claim", "account", "Destination account directory already exists.", {}});
     }
 
-    const auto inventory = scan_fixture_lib_internal(resolved_root, out_legacy_detail);
+    const rots::outcome::Outcome<FixtureLibInventory, FixtureFailure> inventory = scan_fixture_lib_internal(resolved_root, out_legacy_detail);
     if (!inventory) {
         return Result::failure(*inventory.error());
     }
@@ -650,7 +650,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     for (std::size_t index = 0; index < input.characters.size(); ++index) {
         const std::string &raw_name = input.characters[index].record.name;
         const std::string item = "character #" + std::to_string(index + 1);
-        if (const auto name_error = domain::check_character_name(raw_name)) {
+        if (const std::optional<domain::IdentityError> name_error = domain::check_character_name(raw_name)) {
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Could not write " + raw_name + "'s character file: " +
                                      std::string(domain::describe(*name_error));
@@ -682,7 +682,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     // Reserve the complete ID range safely before materializing or staging any file.
-    const auto first_id =
+    const rots::outcome::Outcome<std::int64_t, FixtureFailure> first_id =
         reserve_fixture_id_range(inventory.value()->highest_idnum, input.characters.size());
     if (!first_id) {
         if (out_legacy_detail != nullptr) {
@@ -695,7 +695,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         return Result::failure(*first_id.error());
     }
 
-    const auto account_name =
+    const std::optional<std::string> account_name =
         allocate_account_name(normalized_email, inventory.value()->account_names_lower);
     if (!account_name) {
         if (out_legacy_detail != nullptr) {
@@ -709,7 +709,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     // Hash password independently of the command RNG stream.
     domain::Sha512CryptHasher default_hasher;
     domain::PasswordHasher &hasher = options.hasher != nullptr ? *options.hasher : default_hasher;
-    const auto hashed = hasher.hash(input.password);
+    const std::optional<domain::HashedSecret> hashed = hasher.hash(input.password);
     if (!hashed || hashed->hash.empty() || !hasher.matches(input.password, hashed->hash)) {
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = "Failed to generate account password verifier.";
@@ -754,7 +754,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
             rots::domain_ids::PersistentId{static_cast<std::uint64_t>(assigned_id)};
         record.last_logon = now;
 
-        const auto encoded_char = codec::encode_character(record);
+        const codec::Result<std::string> encoded_char = codec::encode_character(record);
         if (!encoded_char) {
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Could not encode " + record.name + "'s character file.";
@@ -786,7 +786,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         account_record.character_links.push_back(std::move(link));
     }
 
-    const auto encoded_account = codec::encode_account(account_record);
+    const codec::Result<std::string> encoded_account = codec::encode_account(account_record);
     if (!encoded_account) {
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = "Could not encode the account record.";
@@ -817,7 +817,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     PrivateStaging staging;
-    const auto staging_result = staging.reserve(bucket_dir, ops);
+    const rots::outcome::Outcome<std::monostate, PublicationError> staging_result = staging.reserve(bucket_dir, ops);
     if (!staging_result) {
         std::string recovery;
         if (created_bucket_dir) {
@@ -851,7 +851,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
                                  std::string item) -> bool {
         ++staged_index;
         const std::string staged_name = "entry-" + std::to_string(staged_index);
-        const auto staged = staging.stage_file(staged_name, bytes);
+        const rots::outcome::Outcome<fs::path, PublicationError> staged = staging.stage_file(staged_name, bytes);
         if (!staged) {
             const CleanupReport rolled_back = staging.rollback();
             failure = {"stage", std::move(item), staged.error()->reason,
@@ -899,7 +899,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         }
     }
 
-    const auto claimed = staging.claim_directory(account_dir);
+    const rots::outcome::Outcome<std::monostate, PublicationError> claimed = staging.claim_directory(account_dir);
     if (!claimed) {
         const CleanupReport rolled_back = staging.rollback();
         if (out_legacy_detail != nullptr) {
@@ -913,7 +913,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     for (const PendingLink &pending : pending_links) {
-        const auto linked = staging.publish_file(pending.staged_name, pending.final_path);
+        const rots::outcome::Outcome<std::monostate, PublicationError> linked = staging.publish_file(pending.staged_name, pending.final_path);
         if (!linked) {
             const CleanupReport rolled_back = staging.rollback();
             if (out_legacy_detail != nullptr) {
@@ -991,7 +991,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
     };
 
     const PublicationOps &ops = PublicationOps::system();
-    const auto boundary = validate_directory_boundary(lib_directory, ops, false);
+    const rots::outcome::Outcome<fs::path, PublicationError> boundary = validate_directory_boundary(lib_directory, ops, false);
     if (!boundary) {
         return fail({"root", "lib", boundary.error()->reason, {}},
                     "The lib '" + lib_directory.string() + "' is not a directory.");
@@ -999,11 +999,11 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
     const fs::path resolved_lib = *boundary.value();
 
     // Check email/password and target account directory before scanning existing records.
-    if (const auto email_error = domain::check_email(spec.email)) {
+    if (const std::optional<domain::IdentityError> email_error = domain::check_email(spec.email)) {
         const std::string detail(domain::describe(*email_error));
         return fail({"account", "email", detail, {}}, detail);
     }
-    if (const auto password_error = domain::check_password(spec.password)) {
+    if (const std::optional<domain::IdentityError> password_error = domain::check_password(spec.password)) {
         const std::string detail(domain::describe(*password_error));
         return fail({"account", "password", detail, {}}, detail);
     }
@@ -1019,7 +1019,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
     }
 
     // Preflight inventory and ID reservation through the offline implementation.
-    const auto inventory = scan_fixture_lib_internal(resolved_lib, out_legacy_detail);
+    const rots::outcome::Outcome<FixtureLibInventory, FixtureFailure> inventory = scan_fixture_lib_internal(resolved_lib, out_legacy_detail);
     if (!inventory) {
         return Result::failure(*inventory.error());
     }
@@ -1039,7 +1039,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
         }
     }
 
-    const auto first_id =
+    const rots::outcome::Outcome<std::int64_t, FixtureFailure> first_id =
         reserve_fixture_id_range(inventory.value()->highest_idnum, spec.characters.size());
     if (!first_id) {
         const std::string detail = "The lib's highest idnum, " +
@@ -1050,7 +1050,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
         return fail(*first_id.error(), detail);
     }
 
-    const auto account_name =
+    const std::optional<std::string> account_name =
         allocate_account_name(normalized_email, inventory.value()->account_names_lower);
     if (!account_name) {
         return fail({"account",
@@ -1069,7 +1069,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
     for (std::size_t index = 0; index < spec.characters.size(); ++index) {
         const FixtureSpec::Character &character = spec.characters[index];
         const std::int64_t assigned_id = *first_id.value() + static_cast<std::int64_t>(index);
-        if (const auto name_error = domain::check_character_name(character.name)) {
+        if (const std::optional<domain::IdentityError> name_error = domain::check_character_name(character.name)) {
             const std::string detail(domain::describe(*name_error));
             return fail({"draft", "character #" + std::to_string(index + 1), detail, {}},
                         "Could not write " + character.name + "'s character file: " + detail);
@@ -1081,7 +1081,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
             return fail(*made.error(), "Could not make the character " + character.name + ": " +
                                            made.error()->reason);
         }
-        const auto &fixture = *made.value();
+        const FixtureCharacter &fixture = *made.value();
         if (fixture.knowledge.size() != character.skill_practices.size()) {
             const std::string detail =
                 "The maker reported knowledge for " + std::to_string(fixture.knowledge.size()) +
@@ -1148,7 +1148,7 @@ bool write_fixtures_to_lib(const FixtureSpec &spec, const fs::path &lib_director
     out_written.clear();
     out_error_message.clear();
     rots::dice::StdlibRandomSource random;
-    const auto published = write_fixtures_to_lib_internal(
+    const rots::outcome::Outcome<FixturePublication, FixtureFailure> published = write_fixtures_to_lib_internal(
         spec, lib_directory, static_cast<std::int64_t>(now), random, &out_error_message);
     if (!published) {
         if (out_error_message.empty()) {

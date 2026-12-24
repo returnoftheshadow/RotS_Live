@@ -86,7 +86,7 @@ namespace {
 void PlayerImportReport::record(const FileIssue& issue) noexcept
 {
     // Output names repeat character names and emails, so only the operation is kept.
-    const auto reason = rotstool::label(issue.reason);
+    const std::string_view reason = rotstool::label(issue.reason);
     failures.append({ current, reason, { }, issue.action, issue.platform_error }, issue.reason);
 }
 
@@ -105,15 +105,15 @@ void PlayerImportReport::reject(const PlayerSnapshotReader::Problem& problem) no
 void PlayerImportReport::reject(
     const PlayerImportRefusal& refusal, const std::vector<SnapshotFile>& snapshot) noexcept
 {
-    const auto reason = label(refusal.reason);
-    const auto name = name_at(snapshot, refusal.position);
+    const std::string_view reason = label(refusal.reason);
+    const InputName name = name_at(snapshot, refusal.position);
     failures.append({ current, reason, name, { }, 0 });
 }
 
 void PlayerImportReport::describe(
     const PlayerImportPlan& plan, const std::vector<SnapshotFile>& snapshot)
 {
-    for (const auto& entry : plan.held) {
+    for (const HeldEntry& entry : plan.held) {
         Notice notice;
         notice.input = name_at(snapshot, entry.position);
         notice.detail = label(entry.reason);
@@ -121,7 +121,7 @@ void PlayerImportReport::describe(
         held.push_back(notice);
     }
 
-    for (const auto& entry : plan.rescued) {
+    for (const RescuedEntry& entry : plan.rescued) {
         Notice notice;
         notice.input = name_at(snapshot, entry.position);
         notice.detail = label(entry.first_lost);
@@ -134,13 +134,13 @@ void PlayerImportReport::describe(
 
 void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) const noexcept
 {
-    const auto* decision = publication_decision(code);
+    const PublicationDecision* decision = publication_decision(code);
     if (!decision) {
         return;
     }
 
     try {
-        for (const auto& notice : held) {
+        for (const Notice& notice : held) {
             err << "HELD players file=";
             notice.input.print(err);
             if (!notice.character.empty()) {
@@ -150,7 +150,7 @@ void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) c
             err << " reason=" << notice.detail << '\n';
         }
 
-        for (const auto& notice : rescued) {
+        for (const Notice& notice : rescued) {
             err << "RESCUED players file=";
             notice.input.print(err);
             err << " lost=" << notice.detail << '\n';

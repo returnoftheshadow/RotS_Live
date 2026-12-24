@@ -20,7 +20,7 @@ namespace {
     // Return name with its ASCII letters lower-cased.
     std::string fold_case(std::string name)
     {
-        for (auto& letter : name) {
+        for (char& letter : name) {
             if (letter >= 'A' && letter <= 'Z') {
                 letter = static_cast<char>(letter + ('a' - 'A'));
             }
@@ -32,7 +32,7 @@ namespace {
         AtomicFileStore& destination, const disk::path& output, ImportReport& report)
     {
         report.bind(Phase::DESTINATION, { });
-        const auto existing = destination.list_bounded({ }, MAX_CHILDREN);
+        const rots::storage_ports::StoreResult<std::vector<DirectoryEntry>> existing = destination.list_bounded({ }, MAX_CHILDREN);
         if (!existing) {
             return false;
         }
@@ -48,7 +48,7 @@ namespace {
         }
 
         report.bind(Phase::SOURCE, { });
-        const auto listing = source.list_bounded({ }, MAX_CHILDREN);
+        const rots::storage_ports::StoreResult<std::vector<DirectoryEntry>> listing = source.list_bounded({ }, MAX_CHILDREN);
         if (!listing) {
             return false;
         }
@@ -58,8 +58,8 @@ namespace {
             return false;
         }
 
-        for (const auto* required : { "boards", "misc" }) {
-            const auto& entries = *listing.value();
+        for (const char* required : { "boards", "misc" }) {
+            const std::vector<DirectoryEntry>& entries = *listing.value();
             const auto matches = [required](const DirectoryEntry& entry) -> bool {
                 return entry.directory && entry.key == required;
             };
@@ -85,13 +85,13 @@ namespace {
         std::optional<ValidatedImport> read()
         {
             report.bind(Phase::SOURCE, { Store::BOARDS }, "boards");
-            const auto boards = source.list_bounded("boards", MAX_CHILDREN);
+            const rots::storage_ports::StoreResult<std::vector<DirectoryEntry>> boards = source.list_bounded("boards", MAX_CHILDREN);
             if (!boards || !inventory(*boards.value())) {
                 report.complete = false;
                 return std::nullopt;
             }
             report.bind(Phase::SOURCE, { }, "misc");
-            const auto misc = source.list_bounded("misc", MAX_CHILDREN);
+            const rots::storage_ports::StoreResult<std::vector<DirectoryEntry>> misc = source.list_bounded("misc", MAX_CHILDREN);
             if (!misc) {
                 report.complete = false;
                 return std::nullopt;
@@ -113,28 +113,28 @@ namespace {
         // has already validated.
         bool inventory(const std::vector<DirectoryEntry>& entries)
         {
-            const auto& catalog = board_catalog();
+            const std::array<BoardDefinition, 24>& catalog = board_catalog();
             std::set<disk::path> allowed;
             std::set<std::string> reserved;
-            for (const auto& board : catalog) {
+            for (const BoardDefinition& board : catalog) {
                 const auto base = std::string(board.short_name);
-                for (const auto* extension : { ".boa", ".index", ".html" }) {
-                    const auto file_name = base + extension;
+                for (const char* extension : { ".boa", ".index", ".html" }) {
+                    const std::string file_name = base + extension;
                     allowed.emplace(file_name);
-                    auto folded_name = fold_case(file_name);
+                    std::string folded_name = fold_case(file_name);
                     reserved.insert(std::move(folded_name));
                 }
             }
             std::set<disk::path> excluded;
-            for (const auto file : EXCLUDED_BOARD_FILES) {
+            for (const std::string_view file : EXCLUDED_BOARD_FILES) {
                 excluded.emplace(file);
-                auto folded_name = fold_case(std::string(file));
+                std::string folded_name = fold_case(std::string(file));
                 reserved.insert(std::move(folded_name));
             }
 
-            for (const auto& entry : entries) {
-                const auto name = entry.key.filename();
-                const auto folded_name = fold_case(name.string());
+            for (const DirectoryEntry& entry : entries) {
+                const disk::path name = entry.key.filename();
+                const std::string folded_name = fold_case(name.string());
                 report.bind(Phase::SOURCE, { Store::BOARDS }, entry.key);
                 if (entry.directory) {
                     report.reject("UNEXPECTED_BOARD_DIRECTORY");
@@ -172,11 +172,11 @@ namespace {
             if (exhausted) {
                 return false;
             }
-            const auto limit = std::min(input_left, MAX_LEGACY_BYTES);
+            const std::size_t limit = std::min(input_left, MAX_LEGACY_BYTES);
             location.bytes = limit;
             report.bind(Phase::SOURCE, location, key);
-            const auto before = report.errors();
-            const auto raw = source.read_bounded(key, limit);
+            const std::size_t before = report.errors();
+            const rots::storage_ports::StoreResult<std::string> raw = source.read_bounded(key, limit);
             if (!raw) {
                 if (before == report.errors()) {
                     report.reject("SOURCE_READ_FAILED");
@@ -197,7 +197,7 @@ namespace {
             input_left -= raw.value()->size();
             report.bind(Phase::VALIDATE, location, key);
             DecodeIssues issues;
-            const auto decoded = decode(*raw.value(), &issues);
+            const Result<Records> decoded = decode(*raw.value(), &issues);
             report.collect(location, issues);
             if (!decoded) {
                 if (!issues.observed) {
@@ -236,13 +236,13 @@ namespace {
         {
             std::size_t posts = 0;
             bool valid = true;
-            const auto& catalog = board_catalog();
-            for (const auto& board : catalog) {
+            const std::array<BoardDefinition, 24>& catalog = board_catalog();
+            for (const BoardDefinition& board : catalog) {
                 if (exhausted) {
                     return;
                 }
-                const auto name = std::string(board.short_name) + ".boa";
-                const auto key = disk::path("boards") / name;
+                const std::string name = std::string(board.short_name) + ".boa";
+                const disk::path key = disk::path("boards") / name;
                 if (!present.count(name)) {
                     report.absent.push_back(board.vnum);
                     continue;
@@ -259,8 +259,8 @@ namespace {
                     valid = false;
                     continue;
                 }
-                const auto bytes = measure_board(records, MAX_JSON_BYTES, board.capacity);
-                const auto exports = measure_board_exports(board, records, MAX_JSON_BYTES);
+                const Result<std::size_t> bytes = measure_board(records, MAX_JSON_BYTES, board.capacity);
+                const Result<BoardExportSizes> exports = measure_board_exports(board, records, MAX_JSON_BYTES);
                 if (!bytes || !exports) {
                     report.reject("BOARD_OUTPUT_LIMIT");
                     valid = false;
@@ -268,7 +268,7 @@ namespace {
                 }
 
                 const std::size_t board_bytes = *bytes.value();
-                const auto& board_exports = *exports.value();
+                const BoardExportSizes& board_exports = *exports.value();
                 if (!target(location, key, board_bytes, std::move(positions))
                     || !target({ Store::BOARDS, vnum, Artifact::INDEX }, key, board_exports.index)
                     || !target({ Store::BOARDS, vnum, Artifact::HTML }, key, board_exports.html)) {
@@ -296,19 +296,19 @@ namespace {
             for (const auto& [name, records] : result.mail) {
                 Location location { Store::MAIL, ++group };
                 report.bind(Phase::VALIDATE, location, key);
-                const auto count = records.entries.size();
+                const std::size_t count = records.entries.size();
                 if (count == 0 || count > positions.size() - offset || mailbox_key(name).empty()) {
                     stop("INVALID_MAILBOX");
                     return;
                 }
-                const auto end = offset + count;
+                const std::size_t end = offset + count;
                 std::vector<SourcePosition> origins(positions.begin() + offset, positions.begin() + end);
-                for (const auto& origin : origins) {
+                for (const SourcePosition& origin : origins) {
                     if (!location.header || origin.offset < location.header) {
                         location.header = origin.offset;
                     }
                 }
-                const auto bytes = measure_mailbox(records, MAX_JSON_BYTES);
+                const Result<std::size_t> bytes = measure_mailbox(records, MAX_JSON_BYTES);
                 if (!bytes) {
                     stop("MAIL_OUTPUT_LIMIT");
                     return;
@@ -330,12 +330,12 @@ namespace {
             if (!read_file(location, key, decode, out_records, positions)) {
                 return;
             }
-            const auto bytes = measure(out_records, MAX_JSON_BYTES);
+            const Result<std::size_t> bytes = measure(out_records, MAX_JSON_BYTES);
             if (!bytes) {
                 report.reject("HISTORY_OUTPUT_LIMIT");
                 return;
             }
-            const auto index = static_cast<std::size_t>(location.store) - 1;
+            const std::size_t index = static_cast<std::size_t>(location.store) - 1;
             report.counts[index] = out_records.entries.size();
             const std::size_t history_bytes = *bytes.value();
             target(location, key, history_bytes, std::move(positions));

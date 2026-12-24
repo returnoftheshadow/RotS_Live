@@ -27,7 +27,7 @@ public:
             return;
         }
 
-        const auto kind = publication_kind(detail.phase, error);
+        const std::optional<std::size_t> kind = publication_kind(detail.phase, error);
         if (kind && !reserved[*kind]) {
             reserved[*kind] = detail;
         }
@@ -43,7 +43,7 @@ public:
     [[nodiscard]] std::size_t omitted() const noexcept
     {
         std::size_t kept = used;
-        for (const auto& detail : reserved) {
+        for (const std::optional<Detail>& detail : reserved) {
             if (detail) {
                 ++kept;
             }
@@ -59,7 +59,7 @@ public:
             visit(first[index]);
         }
 
-        for (const auto& detail : reserved) {
+        for (const std::optional<Detail>& detail : reserved) {
             if (detail) {
                 visit(*detail);
             }

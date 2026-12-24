@@ -168,7 +168,7 @@ bool PublicationOps::is_empty_directory(const fs::path &path,
 bool PublicationOps::write_regular_file(const fs::path &path, std::string_view bytes,
                                         fs::perms mode, std::error_code &out_error) const noexcept {
     out_error.clear();
-    constexpr auto stream_limit = std::numeric_limits<std::streamsize>::max();
+    constexpr std::streamsize stream_limit = std::numeric_limits<std::streamsize>::max();
     if (bytes.size() > static_cast<std::uintmax_t>(stream_limit)) {
         out_error = std::make_error_code(std::errc::file_too_large);
         return false;
@@ -300,7 +300,7 @@ validate_directory_boundary(const fs::path &boundary_dir, const PublicationOps &
         [&ops](const fs::path& path, std::error_code& out_error) -> fs::file_status {
         return ops.symlink_status(path, out_error);
     };
-    const auto resolved =
+    const rots::outcome::Outcome<fs::path, paths::BoundaryError> resolved =
         paths::resolve_boundary_path(boundary_dir, boundary_options, inspect_via_ops);
     if (!resolved) {
         const paths::BoundaryError &boundary_error = *resolved.error();
@@ -515,7 +515,7 @@ PrivateStaging::seal_file(std::string_view staged_name) {
 rots::outcome::Outcome<fs::path, PublicationError>
 PrivateStaging::stage_file(std::string_view staged_name, std::string_view bytes) {
     using Result = rots::outcome::Outcome<fs::path, PublicationError>;
-    const auto prepared = prepare_file(staged_name);
+    const Result prepared = prepare_file(staged_name);
     if (!prepared) {
         return prepared;
     }

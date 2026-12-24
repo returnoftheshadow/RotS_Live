@@ -181,7 +181,7 @@ namespace {
     // Returns current wall-clock Unix time in seconds via standard chrono.
     std::int64_t current_time_in_seconds()
     {
-        const auto now = std::chrono::system_clock::now().time_since_epoch();
+        const std::chrono::system_clock::duration now = std::chrono::system_clock::now().time_since_epoch();
         const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now);
         return static_cast<std::int64_t>(seconds.count());
     }
@@ -210,7 +210,7 @@ namespace {
     bool read_file(const std::filesystem::path& file_path, std::string_view failure,
         std::string& out_bytes, std::string& out_error_message)
     {
-        const auto bytes = rots::storage_fs::read_player_file(file_path);
+        const rots::outcome::Outcome<std::string, rots::storage_fs::FileReadFailure> bytes = rots::storage_fs::read_player_file(file_path);
         if (bytes) {
             out_bytes = *bytes.value();
             return true;
@@ -240,7 +240,7 @@ namespace {
         }
 
         using rots::persistence_codec::LegacyIdStatus;
-        const auto saved = rots::persistence_codec::find_legacy_player_id(player_text);
+        const rots::persistence_codec::LegacyPlayerId saved = rots::persistence_codec::find_legacy_player_id(player_text);
         const bool fits = saved.id >= std::numeric_limits<long>::min()
             && saved.id <= std::numeric_limits<long>::max();
         if (saved.status == LegacyIdStatus::DAMAGED || !fits) {
@@ -279,7 +279,7 @@ namespace {
                 relative_file.size() - PLAYERS_PREFIX_LENGTH);
             const std::string decoded_basename
                 = legacy_archive::decode_portable_segment(encoded_basename);
-            const auto file_name = keys::parse_player_file_name(decoded_basename);
+            const std::optional<keys::LegacyPlayerFileName> file_name = keys::parse_player_file_name(decoded_basename);
             if (file_name && file_name->fields == keys::PlayerFileFields::NUMBERS) {
                 add_unique_positive_idnum(indexed_idnum(*file_name), out_idnums);
             }
@@ -849,7 +849,7 @@ namespace {
         }
         updated.updated_at = now_seconds;
 
-        const auto encoded = rots::persistence_codec::encode_account(updated);
+        const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_account(updated);
         if (!encoded) {
             out_error_message = "failed to encode updated account record.";
             restore_staged();
@@ -914,7 +914,7 @@ namespace {
             return false;
         }
 
-        const auto decoded = rots::persistence_codec::decode_character(bytes);
+        const rots::persistence_codec::Result<rots::persistence_dto::CharacterRecord> decoded = rots::persistence_codec::decode_character(bytes);
         if (!decoded) {
             out_error_message = "refusing to unlink: failed to parse active account character file.";
             return false;

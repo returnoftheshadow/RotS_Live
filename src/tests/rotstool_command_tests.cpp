@@ -70,7 +70,7 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
         { { "help", "fixtures" }, unknown_topic },
         { { "help", "fixtures", "write", "extra" }, unknown_topic },
     };
-    for (const auto& refusal : refusals) {
+    for (const std::pair<std::vector<std::string>, std::string>& refusal : refusals) {
         std::ostringstream output;
         std::ostringstream errors;
         const int result = rotstool::run_rotstool(refusal.first, output, errors);
@@ -89,7 +89,7 @@ TEST(RotstoolCommand, EscapesControlCharactersInUnknownWordsAndOptions)
         { { "fixtures", "write", "--\xc3\xa9\t" },
             "rotstool fixtures write: unknown option --\\xc3\\xa9\\x09.\n" },
     };
-    for (const auto& refusal : refusals) {
+    for (const std::pair<std::vector<std::string>, std::string>& refusal : refusals) {
         std::ostringstream out;
         std::ostringstream err;
         const int result = rotstool::run_rotstool(refusal.first, out, err);

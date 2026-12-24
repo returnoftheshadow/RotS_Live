@@ -63,7 +63,7 @@ public:
     StoreResult<std::unique_ptr<TransactionGuard>> begin_write() override
     {
         using Response = StoreResult<std::unique_ptr<TransactionGuard>>;
-        const auto opened = plan.step(Phase::OPEN);
+        const StoreStatus opened = plan.step(Phase::OPEN);
         if (!opened) {
             return Response::failure(*opened.error());
         }
@@ -87,7 +87,7 @@ int simulate(Script& script, ImportReport& report)
         EXPECT_EQ(policy == ReservationPolicy::IGNORE,
             script.error == StoreError::COMMITTED_CLEANUP_FAILED);
         report.bind(Phase::VERIFY, { Store::MAIL, 2 });
-        const auto checked = script.step(Phase::VERIFY);
+        const StoreStatus checked = script.step(Phase::VERIFY);
         return checked && !script.corrupt;
     };
     return publish_once(destination, report, stage, verify);
@@ -111,13 +111,13 @@ TEST(OperationalPublish, ClassifiesPublicationAndVerificationFailuresSeparately)
         { { }, true, 6, 1 },
         { StoreError::COMMITTED_CLEANUP_FAILED, true, 7, 1 }
     };
-    for (const auto& example : cases) {
+    for (const Case& example : cases) {
         SCOPED_TRACE(example.code);
         ImportReport report;
         Script script;
         script.error = example.error;
         script.corrupt = example.corrupt;
-        const auto code = simulate(script, report);
+        const int code = simulate(script, report);
         EXPECT_EQ(code, example.code);
         EXPECT_EQ(script.commits, 1);
         EXPECT_EQ(script.checks, example.checks);
@@ -127,7 +127,7 @@ TEST(OperationalPublish, ClassifiesPublicationAndVerificationFailuresSeparately)
 
 TEST(OperationalPublish, KeepsTheFailingStepWhenIdenticalErrorsPrecedeCommit)
 {
-    for (const auto phase : { Phase::OPEN, Phase::STAGE }) {
+    for (const Phase phase : { Phase::OPEN, Phase::STAGE }) {
         Script script;
         script.failure = phase;
         script.error = StoreError::IO_FAILURE;
@@ -149,11 +149,11 @@ TEST(OperationalPublish, KeepsTheFailingStepWhenIdenticalErrorsPrecedeCommit)
 
 TEST(OperationalPublish, PreservesTheDecisionAndRedactsExceptionsAcrossAllSteps)
 {
-    for (const auto step : { Phase::OPEN, Phase::STAGE, Phase::COMMIT, Phase::VERIFY }) {
+    for (const Phase step : { Phase::OPEN, Phase::STAGE, Phase::COMMIT, Phase::VERIFY }) {
         Script script;
         script.exception = step;
         ImportReport report;
-        const auto code = simulate(script, report);
+        const int code = simulate(script, report);
         if (step == Phase::VERIFY) {
             EXPECT_EQ(code, 6);
             EXPECT_EQ(script.checks, 1);
@@ -186,7 +186,7 @@ TEST(OperationalPublish, DetectsWrongOrderWrongRecordsAndUnexpectedArtifactsAfte
     ASSERT_TRUE(tree.enter());
     std::error_code error;
     ASSERT_TRUE(disk::create_directory("out", error));
-    const auto root = disk::canonical("out", error);
+    const disk::path root = disk::canonical("out", error);
     ASSERT_FALSE(error);
     rots::diagnostic_log::NullLogger logger;
     ImportReport report;
@@ -222,7 +222,7 @@ TEST(OperationalPublish, ChecksBothProjectionsAndMailboxBytesWhileCleanupIsPendi
     ASSERT_TRUE(tree.enter());
     std::error_code error;
     ASSERT_TRUE(disk::create_directory("out", error));
-    const auto root = disk::canonical("out", error);
+    const disk::path root = disk::canonical("out", error);
     ASSERT_FALSE(error);
     rots::diagnostic_log::NullLogger logger;
     ImportReport report;
@@ -243,15 +243,15 @@ TEST(OperationalPublish, ChecksBothProjectionsAndMailboxBytesWhileCleanupIsPendi
     report.bind(Phase::COMMIT, { });
     report.record({ FileScope::BATCH, 6, "cleanup", StoreError::CLEANUP_FAILED, 5 });
     ASSERT_TRUE(verify_publication(input, destination, report, ReservationPolicy::IGNORE));
-    const auto unexpected = root / ".rots-txn-unknown";
+    const disk::path unexpected = root / ".rots-txn-unknown";
     ASSERT_TRUE(disk::create_directory(unexpected));
     EXPECT_FALSE(verify_publication(input, destination, report, ReservationPolicy::IGNORE));
     ASSERT_TRUE(disk::remove(unexpected));
-    const auto residue = root / ".rots-txn-badsites.json/private-marker";
+    const disk::path residue = root / ".rots-txn-badsites.json/private-marker";
     std::ofstream(residue) << "private-data";
     EXPECT_FALSE(verify_publication(input, destination, report, ReservationPolicy::IGNORE));
     ASSERT_TRUE(disk::remove(residue));
-    const auto before = report.errors();
+    const std::size_t before = report.errors();
     std::ofstream(root / "boards/general.index", std::ios::app) << "extra";
     std::ofstream(root / "boards/general.html", std::ios::app) << "extra";
     std::ofstream(root / "mail/name-626f62.json") << "{}";

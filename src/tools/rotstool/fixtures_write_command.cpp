@@ -92,7 +92,7 @@ bool parse_fixtures_write_options(const std::vector<std::string> &arguments,
             continue;
         }
 
-        const auto option = split_option(argument);
+        const std::pair<std::string_view, std::optional<std::string_view>> option = split_option(argument);
         const std::string_view option_name = option.first;
         if (option_name == "--verbose") {
             if (option.second.has_value()) {
@@ -155,7 +155,7 @@ bool parse_fixtures_write_options(const std::vector<std::string> &arguments,
 }
 
 std::int64_t current_time_in_seconds() {
-    const auto now = std::chrono::system_clock::now();
+    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
     const auto since_epoch =
         std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch());
     return static_cast<std::int64_t>(since_epoch.count());
@@ -190,11 +190,11 @@ void print_written_characters(const FixtureSpec &spec,
             continue;
         }
 
-        const auto &practices = spec.characters[character_index].skill_practices;
+        const std::vector<std::pair<int, int>> &practices = spec.characters[character_index].skill_practices;
         const std::size_t skill_count =
             std::min(practices.size(), character.skill_knowledge.size());
         for (std::size_t skill_index = 0; skill_index < skill_count; ++skill_index) {
-            const auto &knowledge = character.skill_knowledge[skill_index];
+            const std::pair<int, int> &knowledge = character.skill_knowledge[skill_index];
             out << character.name << '\t' << rots::class_catalog::skill_name(knowledge.first)
                 << '\t' << practices[skill_index].second << '\t' << knowledge.second << '\n';
         }
@@ -236,13 +236,13 @@ int run_fixtures_write(const std::vector<std::string> &arguments, std::ostream &
     report_fixture_seed(seed, options.seed, std::cerr);
     const std::int64_t now = current_time_in_seconds();
     rots::dice::StdlibRandomSource random;
-    const auto written = write_fixtures_to_lib(spec, options.lib, now, random);
+    const rots::outcome::Outcome<FixturePublication, FixtureFailure> written = write_fixtures_to_lib(spec, options.lib, now, random);
     if (!written) {
         report_fixture_failure(*written.error(), err);
         return EXIT_CODE_FAILURE;
     }
 
-    const auto &publication = *written.value();
+    const FixturePublication &publication = *written.value();
     print_written_characters(spec, publication.characters, options.verbose, out);
     for (const std::string& warning : publication.warnings) {
         err << MESSAGE_PREFIX << "warning: " << printable(warning) << '\n';
