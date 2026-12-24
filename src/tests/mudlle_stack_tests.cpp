@@ -268,12 +268,14 @@ TEST_F(MudlleStackTest, AHangInAProgramNamesTheProgramAndItsCommand)
     char no_argument[] = "";
 
     testing::internal::CaptureStderr();
+    perf_set_log_path_for_tests("/dev/null");
     perf_reset_for_tests();
     perf_begin_pulse();
     perf_enter_step(PerfStep::Mobs);
     intelligent(&m_host, &m_host, 0, no_argument, SPECIAL_DELAY, nullptr);
     perf_end_pulse();
     perf_reset_for_tests();
+    perf_set_log_path_for_tests(nullptr);
     const std::string logged = testing::internal::GetCapturedStderr();
 
     assign_command_pointers();
@@ -300,12 +302,14 @@ static std::string run_until_stuck(char_data& host)
     char no_argument[] = "";
 
     testing::internal::CaptureStderr();
+    perf_set_log_path_for_tests("/dev/null");
     perf_reset_for_tests();
     perf_begin_pulse();
     perf_enter_step(PerfStep::Mobs);
     intelligent(&host, &host, 0, no_argument, SPECIAL_DELAY, nullptr);
     perf_end_pulse();
     perf_reset_for_tests();
+    perf_set_log_path_for_tests(nullptr);
     const std::string logged = testing::internal::GetCapturedStderr();
 
     assign_command_pointers();

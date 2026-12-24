@@ -15,7 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
+#include <system_error>
 
 extern struct ban_list_element* ban_list;
 extern struct char_data* character_list;
@@ -34,6 +36,10 @@ class LoginWorldTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
+        // Selecting a character can record its player ID here.
+        std::error_code error;
+        std::filesystem::create_directories("misc", error);
+        ASSERT_FALSE(error) << error.message();
         std::string error_message;
         ASSERT_TRUE(account::create_account(".", ACCOUNT_NAME, ACCOUNT_EMAIL, ACCOUNT_PASSWORD,
             ACCOUNT_CREATED_AT, nullptr, &error_message))

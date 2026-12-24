@@ -17,6 +17,7 @@ rots_component(
         object_text.cpp
         object_utils.cpp
         owned_character.cpp
+        player_id_record.cpp
         room_exits.cpp
         skill_timer.cpp
         utility.cpp
@@ -36,6 +37,7 @@ rots_component(
         object_text.h
         object_utils.h
         owned_character.h
+        player_id_record.h
         professions.h
         protos.h
         room_exits.h
@@ -54,6 +56,7 @@ rots_component(
         tests/CharPlayerDataBuilder.cpp
         tests/char_utils_tests.cpp
         tests/db_loader_tests.cpp
+        tests/player_id_record_tests.cpp
         tests/player_path_tests.cpp
         tests/world_boot_tests.cpp
         tests/intrusive_list_tests.cpp

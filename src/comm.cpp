@@ -2283,10 +2283,13 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
     // Bug: dereferences snooping->desc and snoop_by->desc without checking for null.
     if (conn_descriptor->snoop.snooping) {
         conn_descriptor->snoop.snooping->desc->snoop.snoop_by = 0;
+        // A link-dead connection is closed a second time, when its player returns.
+        conn_descriptor->snoop.snooping = nullptr;
     }
     if (conn_descriptor->snoop.snoop_by) {
         send_to_char("Your victim is no longer among us.\n\r", conn_descriptor->snoop.snoop_by);
         conn_descriptor->snoop.snoop_by->desc->snoop.snooping = 0;
+        conn_descriptor->snoop.snoop_by = nullptr;
     }
 
     if (conn_descriptor->character) {

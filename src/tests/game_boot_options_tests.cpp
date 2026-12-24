@@ -3,11 +3,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -84,6 +86,41 @@ protected:
     ScopedBootOptionsTempDir m_temp_dir; // Removed after resetting the host state.
 };
 
+// A lib directory with one object file, removed afterwards.
+class TempLib {
+public:
+    TempLib()
+    {
+        std::error_code error;
+        std::filesystem::create_directories(objects(), error);
+        EXPECT_FALSE(error) << error.message();
+        std::ofstream(objects() / "1.obj") << "#99999\n";
+    }
+
+    std::string path() const { return m_folder.file_path("lib").string(); }
+    std::filesystem::path objects() const { return m_folder.file_path("lib") / "world" / "obj"; }
+
+private:
+    ScopedBootOptionsTempDir m_folder; // Holds the lib directory.
+};
+
+// What an implementor reads after typing `gameoptions`, without the carriage returns.
+std::string gameoptions_screen()
+{
+    char_data character { };
+    descriptor_data connection { };
+    character.desc = &connection;
+    connection.character = &character;
+    connection.output = connection.small_outbuf;
+    connection.bufspace = SMALL_BUFSIZE - 1;
+    TestDescriptorRelease cleanup(&connection);
+    char no_argument[] = "";
+    do_gameoptions(&character, no_argument, nullptr, 0, 0);
+    std::string screen = connection.output;
+    screen.erase(std::remove(screen.begin(), screen.end(), '\r'), screen.end());
+    return screen;
+}
+
 } // namespace
 
 using BootOptions = BootOptionsPortableTest;
@@ -140,15 +177,16 @@ TEST_F(BootOptions, ATextSettingTakesEffectWhenSetAndKeepsTheNumbers)
 {
     using rots::boot_options::OptionId;
     using rots::boot_options::TextOptionId;
+    const TempLib live;
     const auto path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(OptionId::BANK_SLOTS, 30, &error, path.c_str())) << error;
-    ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, "/rots/live/lib", &error, path.c_str())) << error;
-    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), "/rots/live/lib");
-    EXPECT_EQ(game_boot_options.pending(TextOptionId::LIVE_LIB), "/rots/live/lib");
+    ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, live.path(), &error, path.c_str())) << error;
+    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), live.path());
+    EXPECT_EQ(game_boot_options.pending(TextOptionId::LIVE_LIB), live.path());
     game_boot_options.load(path.c_str());
-    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), "/rots/live/lib");
+    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), live.path());
     EXPECT_EQ(game_boot_options.running(OptionId::BANK_SLOTS), 30);
 
     ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, "", &error, path.c_str())) << error;
@@ -160,13 +198,15 @@ TEST_F(BootOptions, ATextSettingRefusesBadValuesAndAnUnreadableFile)
 {
     using rots::boot_options::MAX_TEXT_VALUE_LENGTH;
     using rots::boot_options::TextOptionId;
+    const TempLib live;
     const auto path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, "a\tb", &error, path.c_str()));
     EXPECT_EQ(error, "live_lib: the value has a control character.");
-    const std::string longest(MAX_TEXT_VALUE_LENGTH, 'a');
-    EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, longest + "a", &error, path.c_str()));
+    // Extra slashes make a real path as long as a value may be.
+    const std::string longest = live.path() + std::string(MAX_TEXT_VALUE_LENGTH - live.path().size(), '/');
+    EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, longest + "/", &error, path.c_str()));
     EXPECT_EQ(error, "live_lib: the value is longer than 200 characters.");
     EXPECT_FALSE(std::ifstream(path).good()) << "a refused value writes nothing";
     EXPECT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, longest, &error, path.c_str())) << error;
@@ -176,6 +216,115 @@ TEST_F(BootOptions, ATextSettingRefusesBadValuesAndAnUnreadableFile)
     EXPECT_TRUE(game_boot_options.file_unreadable());
     EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, "/x", &error, path.c_str()));
     EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.");
+}
+
+TEST_F(BootOptions, LiveLibRefusesAFolderWithoutObjectFiles)
+{
+    using rots::boot_options::TextOptionId;
+    const TempLib live;
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::string error;
+    ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, live.path(), &error, path.c_str())) << error;
+
+    EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, "/no/such/lib", &error, path.c_str()));
+    EXPECT_EQ(error, "live_lib: no object files can be read in\n\r  /no/such/lib/world/obj");
+
+    const TempLib empty;
+    std::error_code file_error;
+    std::filesystem::remove(empty.objects() / "1.obj", file_error);
+    EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, empty.path(), &error, path.c_str())) << "an empty folder";
+    std::filesystem::create_directory(empty.objects() / "2.obj", file_error);
+    std::ofstream(empty.objects() / "index") << "1.obj\n";
+    EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, empty.path(), &error, path.c_str()))
+        << "a folder named like an object file, and another kind of file";
+
+    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), live.path()) << "a refused value changes nothing";
+    game_boot_options.load(path.c_str());
+    EXPECT_EQ(game_boot_options.running(TextOptionId::LIVE_LIB), live.path()) << "nor the file";
+}
+
+TEST_F(BootOptions, LiveLibRefusesThisPortsOwnLib)
+{
+    using rots::boot_options::TextOptionId;
+    const TempLib own;
+    const TempLib live;
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::error_code error;
+    const std::filesystem::path before = std::filesystem::current_path(error);
+    ASSERT_FALSE(error) << error.message();
+    const std::string link = live.path() + "/link";
+    std::filesystem::create_directory_symlink(own.path(), link, error);
+    ASSERT_FALSE(error) << error.message();
+    std::filesystem::current_path(own.path(), error); // The game runs inside its lib.
+    ASSERT_FALSE(error) << error.message();
+    std::string own_error;
+    std::string link_error;
+    std::string live_error;
+    const bool own_set = game_boot_options.set(TextOptionId::LIVE_LIB, own.path(), &own_error, path.c_str());
+    const bool link_set = game_boot_options.set(TextOptionId::LIVE_LIB, link, &link_error, path.c_str());
+    const bool live_set = game_boot_options.set(TextOptionId::LIVE_LIB, live.path(), &live_error, path.c_str());
+    std::filesystem::current_path(before, error);
+    ASSERT_FALSE(error) << error.message();
+
+    EXPECT_FALSE(own_set);
+    EXPECT_EQ(own_error, "live_lib: that is this port's own lib, not live's.");
+    EXPECT_FALSE(link_set) << "the same folder by another name";
+    EXPECT_TRUE(live_set) << live_error;
+}
+
+TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
+{
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    EXPECT_EQ(gameoptions_screen(),
+        "Setting                  Now  Default  Range     What it does\n"
+        "-----------------------------------------------------------------------------\n"
+        "bank_slots                10       10  1-100     Item slots in each vault\n"
+        "bank_coin_limit_gold    1000     1000  0-100000  Most gold a vault holds\n"
+        "daily_reboot_hour_utc     10       10  0-23      Reboot/fee hour (at reboot)\n"
+        "shape_copy                 0        0  0-1       1 = shape copy/reset allowed\n"
+        "perf_timer                 1        1  0-1       1 = time pulses (see perf)\n"
+        "\n"
+        "live_lib: (empty)\n"
+        "  Live's lib directory, for object versions in shape copy and reset\n");
+}
+
+TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
+{
+    using rots::boot_options::OptionId;
+    using rots::boot_options::TextOptionId;
+    const TempLib live;
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::string error;
+    ASSERT_TRUE(game_boot_options.set(OptionId::DAILY_REBOOT_HOUR_UTC, 11, &error, path.c_str())) << error;
+    ASSERT_TRUE(game_boot_options.set(OptionId::BANK_SLOTS, 12, &error, path.c_str())) << error;
+    ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, live.path(), &error, path.c_str())) << error;
+    const std::string screen = gameoptions_screen();
+
+    EXPECT_NE(screen.find("Reboot/fee hour (at reboot)\n  After reboot: 11\nshape_copy "), std::string::npos) << screen;
+    EXPECT_EQ(screen.find("After reboot"), screen.rfind("After reboot")) << screen;
+    EXPECT_NE(screen.find("\nbank_slots                12       10  1-100 "), std::string::npos) << screen;
+    EXPECT_NE(screen.find("\nlive_lib: " + live.path() + "\n"), std::string::npos) << screen;
+}
+
+TEST_F(BootOptions, ListFitsTheScreenWithTheWidestValues)
+{
+    using rots::boot_options::OptionId;
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::string error;
+    for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
+        const auto option = static_cast<OptionId>(index);
+        ASSERT_TRUE(game_boot_options.set(option, spec_for(option).max_value, &error, path.c_str())) << error;
+    }
+    std::istringstream lines(gameoptions_screen());
+    std::string line;
+    while (std::getline(lines, line)) {
+        EXPECT_LE(line.size(), 78u) << line;
+    }
 }
 
 TEST_F(BootOptions, SetRefusesOutOfRangeAndLeavesTheFileAlone)
@@ -435,17 +584,22 @@ TEST_F(BootOptions, StaffCommandListsSettingsAndSaysWhenAChangeTakesEffect)
     EXPECT_EQ("daily_reboot_hour_utc set to 7. It takes effect at the next reboot.\n\r",
         command("daily_reboot_hour_utc 7"));
     EXPECT_EQ("Usage: gameoptions <name> <text>, or 'none' to empty it\n\r", command("live_lib"));
-    EXPECT_NE(std::string::npos, command("").find("live_lib (text, default empty)"));
-    EXPECT_NE(std::string::npos, command("").find("  Now: (empty)\n\r"));
-    EXPECT_EQ("live_lib set to /live lib.\n\rIt takes effect now.\n\r", command("live_lib /live lib  "));
-    EXPECT_NE(std::string::npos, command("").find("  Now: /live lib\n\r"));
+    EXPECT_NE(std::string::npos, command("").find("\n\rlive_lib: (empty)\n\r"));
+    EXPECT_EQ("live_lib: no object files can be read in\n\r  /live lib/world/obj\n\r", command("live_lib /live lib  "));
+    EXPECT_NE(std::string::npos, command("").find("\n\rlive_lib: (empty)\n\r")) << "a refused value changes nothing";
+    const TempLib live;
+    std::filesystem::rename(live.path(), live.path() + " copy", error);
+    ASSERT_FALSE(error) << error.message();
+    const std::string spaced_path = live.path() + " copy";
+    EXPECT_EQ("live_lib set to " + spaced_path + ".\n\rIt takes effect now.\n\r", command("live_lib " + spaced_path + "  "));
+    EXPECT_NE(std::string::npos, command("").find("\n\rlive_lib: " + spaced_path + "\n\r"));
     EXPECT_EQ("live_lib set to empty.\n\rIt takes effect now.\n\r", command("live_lib none"));
     const auto listing = command("");
-    EXPECT_EQ(0u, listing.find("Setting                   Now  After reboot  Default  Range\n\r"));
-    EXPECT_NE(std::string::npos, listing.find("bank_slots                 42                     10  1-100\n\r")) << listing;
-    EXPECT_NE(std::string::npos, listing.find("daily_reboot_hour_utc      10             7       10  0-23\n\r")) << listing;
-    EXPECT_NE(std::string::npos, listing.find("fee day (at reboot)\n\r")) << listing;
-    EXPECT_NE(std::string::npos, listing.find("  item slots in each bank vault\n\r"));
+    EXPECT_EQ(0u, listing.find("Setting                  Now  Default  Range     What it does\n\r"));
+    EXPECT_NE(std::string::npos, listing.find("bank_slots                42       10  1-100     Item slots in each vault\n\r")) << listing;
+    EXPECT_NE(std::string::npos,
+        listing.find("daily_reboot_hour_utc     10       10  0-23      Reboot/fee hour (at reboot)\n\r  After reboot: 7\n\r"))
+        << listing;
     game_boot_options.load();
     EXPECT_EQ(42, game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS));
 

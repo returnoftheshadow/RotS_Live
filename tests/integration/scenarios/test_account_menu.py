@@ -6,6 +6,7 @@ failed-login notice, new character names, and the roster's selection, sort and f
 
 from __future__ import annotations
 
+import json
 import re
 import time
 
@@ -45,8 +46,9 @@ from rots_harness.accounts import (
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character, ProfessionPoints
 from rots_harness.game_log import log_lines_holding, read_game_log
 from rots_harness.game_text import QUIT_DROP_REPLY
+from rots_harness.immortal_commands import give_new_object, goto, wizset
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE
-from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FILE, stored_account
+from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FILE, account_file, stored_account
 from rots_harness.session import (
     ACCOUNT_MENU_PLAY,
     ACCOUNT_MENU_PROMPT,
@@ -76,6 +78,13 @@ NEW_PASSWORD = "Newpass77x"
 SHORT_PASSWORD = "Short1"
 # A valid password that differs from NEW_PASSWORD, for the retype prompt.
 MISMATCHED_PASSWORD = "Newpass88x"
+# What a character whose saved objects are missing reads as it enters the game (Crash_load,
+# objsave.cpp).
+EQUIPMENT_LOST = "Your equipment was lost!"
+# The gold, in copper, LEAVER is given while another login of it waits.
+CHANGED_COPPER = 7000
+# The experience LEAVER is given with it.
+CHANGED_EXPERIENCE = 650000
 # Seconds start_password_reset waits before it sends another code
 # (CODE_RESEND_COOLDOWN_SECONDS, account_domain/mailed_code.h).
 RESET_RESEND_COOLDOWN_SECONDS = 60
@@ -296,6 +305,15 @@ def start_new_character(connection: GameSession) -> None:
     connection.expect([NEW_CHARACTER_NAME_PROMPT])
 
 
+def select_leaver(connection: GameSession) -> None:
+    """Sign in and select LEAVER, up to its character menu."""
+    sign_in(connection)
+    connection.send_line(ACCOUNT_MENU_PLAY)
+    connection.expect([CHARACTER_CHOICE_PROMPT])
+    connection.send_line(LEAVER.name)
+    connection.expect([CHARACTER_MENU_PROMPT])
+
+
 def exhaust_passwords(connection: GameSession) -> list[str]:
     """Enter the harness email, then wrong passwords until none are left; return each reply."""
     enter_email(connection)
@@ -325,6 +343,69 @@ def test_logging_out_of_the_account_menu_says_goodbye_and_closes_the_connection(
         assert closes_within(connection, CLOSE_TIMEOUT_SECONDS), (
             f"the connection stayed open after {GOODBYE_REPLY!r}"
         )
+
+
+@pytest.mark.account_menu_sessions
+@pytest.mark.characters(LEAVER, IMPLEMENTOR)
+def test_a_character_keeps_its_gear_when_its_other_login_ends_at_the_menu(server) -> None:
+    """Pins that two logins of one character do not cost it its gear.
+
+    Both wait at the character menu; one goes back to the account menu, then the other enters the
+    game.
+    """
+    leaver = server.login(LEAVER.name)
+    implementor = server.login(IMPLEMENTOR.name)
+    goto(implementor, world.ROOM_ARENA_CENTRE)
+    give_new_object(
+        implementor,
+        world.OBJECT_LEATHER_CAP,
+        "cap",
+        LEAVER.name.lower(),
+        short_description=world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION,
+    )
+    leaver.expect([world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION])
+    # The stop saves the character with the cap; quitting would drop it.
+    server.restart()
+
+    with account_connection(server.handle, server.run_dir, "waiting") as waiting:
+        select_leaver(waiting)
+        with account_connection(server.handle, server.run_dir, "leaving") as leaving:
+            select_leaver(leaving)
+            leaving.send_line(CHARACTER_MENU_BACK)
+            leaving.expect([ACCOUNT_MENU_PROMPT])
+        waiting.send_line(CHARACTER_MENU_ENTER)
+        entered = waiting.expect([ENTER_GAME_REPLY, EQUIPMENT_LOST])
+        assert EQUIPMENT_LOST not in entered, entered
+        carried = waiting.command("inventory")
+        assert carried.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), carried.text
+
+
+@pytest.mark.account_menu_sessions
+@pytest.mark.characters(LEAVER, IMPLEMENTOR)
+def test_a_character_enters_the_game_as_it_was_last_saved(server) -> None:
+    """Pins that a login waiting at the character menu enters with the latest saved values.
+
+    The character plays on another connection meanwhile, where its gold and experience change, and
+    quits.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    target = f"player {LEAVER.name.lower()}"
+    with account_connection(server.handle, server.run_dir, "waiting") as waiting:
+        select_leaver(waiting)
+        with playing_connection(server.handle, server.run_dir, LEAVER) as playing:
+            wizset(implementor, target, "gold", CHANGED_COPPER)
+            wizset(implementor, target, "exp", CHANGED_EXPERIENCE)
+            playing.send_line("quit")
+            playing.expect([CHARACTER_MENU_PROMPT])
+        waiting.send_line(CHARACTER_MENU_ENTER)
+        waiting.expect([ENTER_GAME_REPLY])
+        # The save rewrites the character's file with the values it is playing with.
+        waiting.command("save")
+        saved_path = account_file(server.lib_dir, LEAVER.name, "character")
+        saved_text = saved_path.read_text(encoding="utf-8")
+        points = json.loads(saved_text)["points"]
+        assert points["gold"] == CHANGED_COPPER, points
+        assert points["experience"] == CHANGED_EXPERIENCE, points
 
 
 @pytest.mark.account_menu_sessions

@@ -5,7 +5,7 @@
     trim_perf_logs.py <port folder> --apply             remove it
     trim_perf_logs.py <port folder> --days 180 --apply  keep another number of days (90 unless given)
 
-Only lib/perf_history and log/perf are touched. Run it as root or as the account that owns them, and
+Only lib/perf_history and lib/perf_log are touched. Run it as root or as the account that owns them, and
 not within two minutes of the top of the hour, when the game adds its hourly row.
 See docs/systems/performance-timer.md.
 """
@@ -13,12 +13,11 @@ See docs/systems/performance-timer.md.
 import argparse
 import datetime
 import os
-import re
 import stat
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence
+from typing import List, Optional, Sequence
 
 
 DEFAULT_DAYS = 90
@@ -26,62 +25,26 @@ DEFAULT_DAYS = 90
 LEAST_DAYS = 31
 # Minutes on each side of the hour in which nothing is removed.
 HOUR_MARGIN_MINUTES = 2
-# Log lines name no year. A weekday and date fall together again after 5 years at the soonest.
-YEARS_TO_TRY = 5
-MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-LOG_DATE = re.compile(rb"^(?:\d+, )?([A-Z][a-z]{2}) ([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) ::")
+# Both files start a line with a date and time; the seconds, which only one has, are not needed.
+DATE_LENGTH = len("2026-12-22 05:00")
 
 
 class TrimError(Exception):
     """A file was left as it was; the text says why."""
 
 
-def history_date(line: bytes, now: datetime.datetime) -> Optional[datetime.datetime]:
-    """The hour a history row covers, or None for the header or a damaged row."""
+def line_date(line: bytes) -> Optional[datetime.datetime]:
+    """When a line was written, or None for the header or a damaged line."""
     try:
-        return datetime.datetime.strptime(line.split(b"\t")[0].decode("ascii"), "%Y-%m-%d %H:%M")
+        return datetime.datetime.strptime(line[:DATE_LENGTH].decode("ascii"), "%Y-%m-%d %H:%M")
     except ValueError:
         return None
 
 
-def log_date(line: bytes, now: datetime.datetime) -> Optional[datetime.datetime]:
-    """When a log line was written: the latest year up to `now` in which its date has its weekday."""
-    match = LOG_DATE.match(line)
-    if match is None:
-        return None
-    weekday, month = match.group(1).decode(), match.group(2).decode()
-    if weekday not in WEEKDAYS or month not in MONTHS:
-        return None
-    day, hour, minute, second = (int(match.group(index)) for index in range(3, 7))
-    for year in range(now.year, now.year - YEARS_TO_TRY, -1):
-        try:
-            when = datetime.datetime(year, MONTHS.index(month) + 1, day, hour, minute, second)
-        except ValueError:
-            continue
-        # A day of grace, in case the clock was set back.
-        if WEEKDAYS[when.weekday()] == weekday and when <= now + datetime.timedelta(days=1):
-            return when
-    return None
-
-
-def kept_history(lines: Sequence[bytes], oldest: datetime.datetime, now: datetime.datetime) -> List[bytes]:
-    """The rows from `oldest` on, with the header and any row whose date cannot be read."""
-    dates = [history_date(line, now) for line in lines]
+def kept_lines(lines: Sequence[bytes], oldest: datetime.datetime) -> List[bytes]:
+    """The lines from `oldest` on, with the header and any line whose date cannot be read."""
+    dates = [line_date(line) for line in lines]
     return [line for line, when in zip(lines, dates) if when is None or when >= oldest]
-
-
-def kept_log(lines: Sequence[bytes], oldest: datetime.datetime, now: datetime.datetime) -> List[bytes]:
-    """The lines from `oldest` on. A hang line has a time but no date, so a line without one goes with
-    the next dated line; with none after it, it is kept."""
-    kept = []
-    following = None
-    for line in reversed(lines):
-        following = log_date(line, now) or following
-        if following is None or following >= oldest:
-            kept.append(line)
-    kept.reverse()
-    return kept
 
 
 def replace_file(path: Path, content: bytes, before: os.stat_result) -> None:
@@ -104,14 +67,13 @@ def replace_file(path: Path, content: bytes, before: os.stat_result) -> None:
         raise
 
 
-def trim_file(path: Path, keep: Callable[..., List[bytes]], oldest: datetime.datetime, now: datetime.datetime,
-              apply: bool) -> str:
+def trim_file(path: Path, oldest: datetime.datetime, apply: bool) -> str:
     """Trim one file, or only count with `apply` False; returns what to tell the user."""
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode):
         raise TrimError("it is not a plain file")
     lines = path.read_bytes().splitlines(keepends=True)
-    kept = keep(lines, oldest, now)
+    kept = kept_lines(lines, oldest)
     removed = len(lines) - len(kept)
     if apply and removed:
         replace_file(path, b"".join(kept), before)
@@ -141,12 +103,11 @@ def main(arguments: Sequence[str], now: Optional[datetime.datetime] = None) -> i
     except OverflowError:
         print("That is more days than the calendar has; nothing was changed.", file=sys.stderr)
         return 1
-    files = ((options.port_folder / "lib" / "perf_history", kept_history),
-             (options.port_folder / "log" / "perf", kept_log))
     found = failed = 0
-    for path, keep in files:
+    for name in ("perf_history", "perf_log"):
+        path = options.port_folder / "lib" / name
         try:
-            print(f"{path}: {trim_file(path, keep, oldest, now, options.apply)}")
+            print(f"{path}: {trim_file(path, oldest, options.apply)}")
             found += 1
         except FileNotFoundError:
             print(f"{path}: not there")

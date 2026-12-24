@@ -359,20 +359,23 @@ Usage:
 Shows how the server has been running since the last reboot: how long a
 pulse (a quarter of a second) takes, how many were slow, and which steps
 of the game loop took the time, the worst first. A step's average counts
-only the pulses in which it ran.
+only the pulses in which it ran. Steps that never took 1ms are only named.
 
  - A slow pulse took 100ms or more. Each one is logged with the step that
    was slow, at most one line every 10 seconds.
  - Over 250ms means the game fell behind its own clock.
  - A hang took 5 seconds or more. Hangs are counted on their own and left
    out of the averages. The log says where the game was stuck.
- - Network now is the round trip to the players' connections, read once a
+ - Network is the round trip to the players' connections, read once a
    minute. A clean pulse count with a high network time points to the
    network, not the game.
 
-Every hour one line of numbers is added to lib/perf_history, which
-survives reboots. Implementors can switch the timer off and on at once
+Every hour one line of numbers is added to lib/perf_history, and each
+slow pulse, hang or slow network to lib/perf_log with its date. Both
+survive reboots. Implementors can switch the timer off and on at once
 with 'gameoptions perf_timer 0' and 'gameoptions perf_timer 1'.
+
+Needs level 93, the same as shaping scripts.
 #
 GAMEOPTIONS
 
@@ -410,8 +413,9 @@ Settings:
                         ones (see perf); 0 switches the timer off.
   live_lib              text: live's lib directory as this port sees
                         it. Shape copy and shape reset read object
-                        versions from live's files there. Empty: live
-                        is not checked.
+                        versions from live's files there. Refused if no
+                        object files can be read there, or if it is this
+                        port's own lib. Empty: live is not checked.
 
 Examples:
 > gameoptions bank_slots 12

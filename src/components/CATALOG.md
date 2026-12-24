@@ -84,6 +84,9 @@ dependencies.
   and the names of existing characters. A new character's name must also pass `valid_name` in
   `ban.cpp`, which sets shorter limits and refuses banned names. `storage_keys/identity.h`
   makes and checks stored keys, and gives no reasons.
+- **Player IDs:** the game gives out one above the highest in the player index or in
+  `misc/highest_player_id` (`player_id_record.h`). `allocate_player_id` numbers players in the
+  offline store, above the 32-bit range, and keeps its own counter.
 - **Flag tests:** `utils::is_set` is true only when every bit of the mask is set. The game's
   `IS_SET` is true when any bit is, so they are not interchangeable.
 - **Letter case and digits:** use `text_formatting/ascii.h`. `json` does not depend on

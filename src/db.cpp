@@ -56,6 +56,7 @@
 #include "mob_progs/ranger_prog.h"
 #include "mob_progs/shopkeeper.h"
 #include "player_file_finalize.h"
+#include "player_id_record.h"
 #include "roster_cache.h"
 #include "skill_timer.h"
 #include <algorithm>
@@ -71,6 +72,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -114,7 +116,7 @@ int num_of_programs;
 struct player_index_element* player_table = 0; /* index to player file	*/
 int top_of_p_table = 0; /* ref to top of table		*/
 int top_of_p_file = 0; /* ref of size of p file	*/
-long top_idnum = 0; /* highest idnum in use		*/
+long top_idnum = 0; /* highest idnum ever given out (player_id_record) */
 
 int no_mail = 0; /* mail disabled?		*/
 int mini_mud = 0; /* mini-mud mode?		*/
@@ -647,7 +649,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     return found;
 }
 
-// Adds an account-native character to player_table and updates top_idnum; exits on duplicate/error.
+// Adds an account-native character to player_table; exits on duplicate/error.
 void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path)
 {
     if (find_player_table_index_by_name(stored_character.name) >= 0)
@@ -661,8 +663,6 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
         log(buf);
         exit(1);
     }
-
-    top_idnum = MAX(top_idnum, indexed_character.specials2.idnum);
 }
 
 namespace {
@@ -775,6 +775,7 @@ namespace {
                 continue;
             }
 
+            use_listed_name(stored_character, character_name);
             populate_player_index_entry_from_store(stored_character, character_path);
         }
     }
@@ -1103,6 +1104,42 @@ static void release_player_table()
     top_of_p_table = -1;
 }
 
+// Logs each current character whose player ID an earlier one in the index already has, naming both.
+// Only one of them can be in the game at a time (admit_selected_character).
+static void log_shared_player_ids()
+{
+    std::unordered_map<int, const char*> first_names;
+    for (int index = 0; index <= top_of_p_table; ++index) {
+        const player_index_element& entry = player_table[index];
+        const bool current = entry.name != nullptr && entry.name[0] != '\0' && !IS_SET(entry.flags, PLR_DELETED);
+        if (!current) {
+            continue;
+        }
+
+        const auto [earlier, is_first] = first_names.try_emplace(entry.idnum, entry.name);
+        if (!is_first) {
+            vmudlog(BRF, "WARNING: %s and %s have the same player ID, %d.",
+                earlier->second, entry.name, entry.idnum);
+        }
+    }
+}
+
+// Raises top_idnum to the highest player ID on record, and brings the record up to date with it.
+static void restore_highest_player_id()
+{
+    const long recorded_id = player_id_record::recall(player_id_record::FILE_PATH);
+    std::error_code inspect_error;
+    if (recorded_id == 0 && std::filesystem::exists(player_id_record::FILE_PATH, inspect_error)) {
+        log("SYSERR: the record of the highest player ID is damaged and will be replaced.");
+    }
+
+    top_idnum = MAX(top_idnum, recorded_id);
+    if (!player_id_record::remember(player_id_record::FILE_PATH, top_idnum)) {
+        vmudlog(BRF, "SYSERR: could not record player ID %ld in %s; a later character could be given it again.",
+            top_idnum, player_id_record::FILE_PATH);
+    }
+}
+
 void build_player_index(void)
 {
     int nr, tt;
@@ -1140,6 +1177,9 @@ void build_player_index(void)
             vmudlog(BRF, "%s, len=%d", player_table[nr].name,
                 strlen(player_table[nr].name));
     }
+
+    log_shared_player_ids();
+    restore_highest_player_id();
 }
 
 /* function to count how many hash-mark delimited records exist in a file */
@@ -2914,6 +2954,27 @@ void store_to_char(const struct char_file_u* st, struct char_data* ch)
     }
 }
 
+void replace_saved_values(char_data& character, const char_file_u& stored_character)
+{
+    // store_to_char adds the saved affects to the old ones, and drops the old texts and aliases
+    // without freeing them.
+    while (character.affected != nullptr) {
+        affect_remove(&character, character.affected);
+    }
+    // Hiding, sneaking and an old race's senses are not affects, so nothing above ends them.
+    character.specials.affected_by = 0;
+    GET_HIDING(&character) = 0;
+    free_aliases(character);
+    stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
+        &character.player.long_descr, &character.player.description });
+    RELEASE(character.player.name);
+    RELEASE(character.player.title);
+    RELEASE(character.player.short_descr);
+    RELEASE(character.player.long_descr);
+    RELEASE(character.player.description);
+    store_to_char(&stored_character, &character);
+}
+
 /* copy vital data from a players char-structure to the file structure */
 void char_to_store(struct char_data* ch, struct char_file_u* st)
 {
@@ -3051,6 +3112,18 @@ int ensure_player_index_entry(const char* name)
     return create_entry(normalized_name);
 }
 
+// A rename made while the character could not be saved, such as a switched immortal's, leaves the old
+// name in its file.
+void use_listed_name(char_file_u& in_out_stored_character, const std::string& listed_name)
+{
+    if (listed_name.empty() || ascii::equals_ignoring_case(in_out_stored_character.name, listed_name)) {
+        return;
+    }
+
+    std::snprintf(in_out_stored_character.name, sizeof(in_out_stored_character.name), "%s", listed_name.c_str());
+    in_out_stored_character.name[0] = ascii::to_upper(in_out_stored_character.name[0]);
+}
+
 bool update_player_index_entry_from_store(
     struct char_file_u* stored_character, const char* character_path, std::string* error_message)
 {
@@ -3081,6 +3154,7 @@ bool update_player_index_entry_from_store(
         return false;
     }
 
+    top_idnum = MAX(top_idnum, stored_character->specials2.idnum);
     stored_character->player_index = player_index;
     player_table[player_index].level = stored_character->level;
     player_table[player_index].race = stored_character->race;
@@ -3516,6 +3590,7 @@ void free_char(struct char_data* ch)
 
     RELEASE(ch->specials.poofIn);
     RELEASE(ch->specials.poofOut);
+    free_aliases(*ch);
 
     while (ch->affected)
         affect_remove(ch, ch->affected);
