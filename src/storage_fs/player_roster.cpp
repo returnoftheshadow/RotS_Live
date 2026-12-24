@@ -75,7 +75,7 @@ namespace {
             RosterProblem subject;
             subject.area = area;
             subject.path = path;
-            const auto type = inspect(subject);
+            const std::optional<fs::file_type> type = inspect(subject);
             if (!type || *type == fs::file_type::not_found) {
                 return false;
             }
@@ -136,7 +136,7 @@ namespace {
         // Returns the contents of subject's file, or nullopt after reporting why not.
         std::optional<std::string> contents(const RosterProblem& subject)
         {
-            const auto bytes = read_player_file(lib / subject.path);
+            const outcome::Outcome<std::string, FileReadFailure> bytes = read_player_file(lib / subject.path);
             if (bytes) {
                 return *bytes.value();
             }
@@ -152,7 +152,7 @@ namespace {
         // Records the ID in a character's JSON text, or that it is damaged.
         void json_character(std::string_view text, const RosterProblem& subject)
         {
-            const auto decoded = persistence_codec::decode_character(text);
+            const persistence_codec::Result<persistence_dto::CharacterRecord> decoded = persistence_codec::decode_character(text);
             if (!decoded) {
                 report(Kind::DAMAGED_PLAYER, subject);
                 return;
@@ -171,7 +171,7 @@ namespace {
                 RosterProblem subject;
                 subject.area = RosterArea::ACCOUNTS;
                 subject.path = fs::path("accounts") / fs::u8path(bucket);
-                const auto type = inspect(subject);
+                const std::optional<fs::file_type> type = inspect(subject);
                 if (type == fs::file_type::symlink) {
                     report(Kind::LINK, std::move(subject));
                 } else if (type == fs::file_type::directory) {
@@ -190,7 +190,7 @@ namespace {
                 RosterProblem subject;
                 subject.area = RosterArea::ACCOUNTS;
                 subject.path = folder / fs::u8path(entry);
-                auto type = inspect(subject);
+                std::optional<fs::file_type> type = inspect(subject);
                 if (type == fs::file_type::symlink) {
                     report(Kind::LINK, std::move(subject));
                     continue;
@@ -219,12 +219,12 @@ namespace {
         // Reads one account record and the characters it lists.
         void account(const RosterProblem& subject, bool own_folder)
         {
-            const auto bytes = contents(subject);
+            const std::optional<std::string> bytes = contents(subject);
             if (!bytes) {
                 return;
             }
 
-            const auto decoded = persistence_codec::decode_account(*bytes);
+            const persistence_codec::Result<persistence_dto::AccountRecord> decoded = persistence_codec::decode_account(*bytes);
             if (!decoded) {
                 report(Kind::DAMAGED_ACCOUNT, subject);
                 return;
@@ -286,7 +286,7 @@ namespace {
             bool found = false;
             for (const fs::path& path : paths) {
                 subject.path = path;
-                const auto type = inspect_below(subject, folder);
+                const std::optional<fs::file_type> type = inspect_below(subject, folder);
                 if (type == fs::file_type::not_found) {
                     continue;
                 }
@@ -296,7 +296,7 @@ namespace {
                     continue;
                 }
 
-                if (const auto bytes = contents(subject)) {
+                if (const std::optional<std::string> bytes = contents(subject)) {
                     json_character(*bytes, subject);
                 }
             }
@@ -317,7 +317,7 @@ namespace {
             const fs::path below = subject.path.parent_path().lexically_relative(parent.path);
             for (const fs::path& part : below) {
                 parent.path /= part;
-                const auto type = inspect(parent);
+                const std::optional<fs::file_type> type = inspect(parent);
                 if (!type || *type == fs::file_type::not_found) {
                     return type;
                 }
@@ -359,14 +359,14 @@ namespace {
         // character takes when it is loaded.
         void player_entry(const fs::path& path, std::string_view entry)
         {
-            const auto file_name = keys::parse_player_file_name(entry);
+            const std::optional<keys::LegacyPlayerFileName> file_name = keys::parse_player_file_name(entry);
             RosterProblem subject;
             subject.path = path;
             subject.name = ascii::to_lower_copy(entry.substr(0, entry.find('.')));
             subject.irregular = file_name
                 && (file_name->fields == keys::PlayerFileFields::OTHER
                     || file_name->fields == keys::PlayerFileFields::NUMBERS_WITH_GAPS);
-            const auto type = inspect(subject);
+            const std::optional<fs::file_type> type = inspect(subject);
             if (type == fs::file_type::directory) {
                 subject.irregular = true;
             }
@@ -384,7 +384,7 @@ namespace {
                 return;
             }
 
-            const auto bytes = contents(subject);
+            const std::optional<std::string> bytes = contents(subject);
             if (!bytes || bytes->empty()) {
                 return;
             }
@@ -395,7 +395,7 @@ namespace {
                 return;
             }
 
-            const auto saved = persistence_codec::find_legacy_player_id(*bytes);
+            const persistence_codec::LegacyPlayerId saved = persistence_codec::find_legacy_player_id(*bytes);
             if (saved.status == persistence_codec::LegacyIdStatus::DAMAGED) {
                 report(Kind::DAMAGED_PLAYER, subject);
             } else if (saved.status == persistence_codec::LegacyIdStatus::MISSING) {
@@ -436,12 +436,12 @@ namespace {
             subject.path = path;
             subject.name = keys::normalize(name);
             roster.players.push_back({ subject.area, subject.name });
-            const auto type = inspect(subject);
+            const std::optional<fs::file_type> type = inspect(subject);
             if (!type || !is_file(*type, subject)) {
                 return;
             }
 
-            if (const auto bytes = contents(subject)) {
+            if (const std::optional<std::string> bytes = contents(subject)) {
                 json_character(*bytes, subject);
             }
         }

@@ -27,7 +27,7 @@ template <class Response>
 [[nodiscard]] Response report_failure(const Operation& operation, const char* action,
     storage_ports::StoreError reason, std::error_code error = { })
 {
-    const auto reported = operation.failure(action, reason, error);
+    const storage_ports::StoreError reported = operation.failure(action, reason, error);
     return Response::failure(reported);
 }
 

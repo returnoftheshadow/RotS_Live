@@ -29,7 +29,7 @@ std::string character_json(std::uint64_t id)
     dto::CharacterRecord record;
     record.name = "Bob";
     record.persistent_id = rots::domain_ids::PersistentId { id };
-    const auto encoded = codec::encode_character(record);
+    const codec::Result<std::string> encoded = codec::encode_character(record);
     EXPECT_TRUE(encoded);
     if (!encoded) {
         return { };
@@ -50,7 +50,7 @@ std::string account_json(const std::vector<std::pair<std::string, std::string>>&
         record.character_links.push_back(
             { name, path, name + ".objects.json", name + ".exploits.json" });
     }
-    const auto encoded = codec::encode_account(record);
+    const codec::Result<std::string> encoded = codec::encode_account(record);
     EXPECT_TRUE(encoded);
     if (!encoded) {
         return { };
@@ -318,10 +318,10 @@ TEST_F(PlayerRosterTest, ReadsNoFileOverTheLimit)
         EXPECT_EQ(only_problem(roster), problem);
     }
 
-    const auto refused = read_player_file(root / "players/A-E/bob");
+    const rots::outcome::Outcome<std::string, FileReadFailure> refused = read_player_file(root / "players/A-E/bob");
     ASSERT_FALSE(refused);
     EXPECT_TRUE(refused.error()->too_large);
-    const auto missing = read_player_file(root / "missing");
+    const rots::outcome::Outcome<std::string, FileReadFailure> missing = read_player_file(root / "missing");
     ASSERT_FALSE(missing);
     EXPECT_FALSE(missing.error()->too_large);
     EXPECT_TRUE(missing.error()->error);

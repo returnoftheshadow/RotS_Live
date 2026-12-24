@@ -32,8 +32,8 @@ inline constexpr WriteOptions PRIVATE_CREATE { FileAccess::PRIVATE, true, true }
 inline std::uint64_t largest_loader(const std::vector<persistence_dto::ObjectRecord>& objects)
 {
     std::uint64_t largest = 0;
-    for (const auto& object : objects) {
-        const auto loader = persistence_dto::referenced_id(object.loaded_by);
+    for (const persistence_dto::ObjectRecord& object : objects) {
+        const std::uint64_t loader = persistence_dto::referenced_id(object.loaded_by);
         largest = std::max(largest, loader);
     }
     return largest;
@@ -41,9 +41,9 @@ inline std::uint64_t largest_loader(const std::vector<persistence_dto::ObjectRec
 
 inline std::uint64_t largest_loader(const persistence_dto::InventoryBundleRecord& inventory)
 {
-    auto largest = largest_loader(inventory.objects);
-    for (const auto& follower : inventory.followers) {
-        const auto loader = largest_loader(follower.objects);
+    std::uint64_t largest = largest_loader(inventory.objects);
+    for (const persistence_dto::InventoryBundleRecord::Follower& follower : inventory.followers) {
+        const std::uint64_t loader = largest_loader(follower.objects);
         largest = std::max(largest, loader);
     }
     return largest;
@@ -52,8 +52,8 @@ inline std::uint64_t largest_loader(const persistence_dto::InventoryBundleRecord
 inline std::uint64_t largest_loader(const persistence_dto::BankVaultRecord& vault)
 {
     std::uint64_t largest = 0;
-    for (const auto& slot : vault.slots) {
-        const auto loader = largest_loader(slot.objects);
+    for (const persistence_dto::BankVaultRecord::Slot& slot : vault.slots) {
+        const std::uint64_t loader = largest_loader(slot.objects);
         largest = std::max(largest, loader);
     }
     return largest;
@@ -70,7 +70,7 @@ inline std::filesystem::path account_directory(std::string_view email)
 // Path of one file of a character. extension includes its leading dot.
 inline std::filesystem::path asset(storage_ports::CharacterKey key, std::string_view extension)
 {
-    const auto name = storage_keys::normalize(key.name);
+    const std::string name = storage_keys::normalize(key.name);
     return account_directory(key.owner_email)
         / (std::string(KEY_PREFIX) + name + std::string(extension));
 }

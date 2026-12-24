@@ -43,7 +43,7 @@ namespace {
     // True when key is either of the two places the server stores this account.
     bool account_key(std::string_view key, const AccountRecord& account)
     {
-        const auto& name = account.account_name;
+        const std::string& name = account.account_name;
         return key == game_account_folder(account.normalized_email) + "account.json"
             || key == filed_path("accounts", name, ".json");
     }
@@ -52,11 +52,11 @@ namespace {
     bool safe_object_key(std::string_view path, std::string_view basename)
     {
         while (true) {
-            const auto slash = path.find('/');
+            const std::size_t slash = path.find('/');
             if (slash == path.npos) {
                 return path == basename;
             }
-            const auto segment = path.substr(0, slash);
+            const std::string_view segment = path.substr(0, slash);
             if (segment.empty() || segment == "." || segment == ".."
                 || segment.find_first_of("\\:") != segment.npos) {
                 return false;
@@ -104,16 +104,16 @@ namespace {
                 }
                 return fail(issue.position, Reason::MISSING_CHARACTER);
             }
-            const auto input = found->second;
-            auto parse = convert;
+            const Input input = found->second;
+            Result<Record> (*parse)(std::string_view) = convert;
             if (current) {
                 parse = decode;
             }
-            const auto parsed = parse(input.bytes);
+            const Result<Record> parsed = parse(input.bytes);
             if (!parsed) {
                 return fail(input.position, Reason::INVALID_RECORD);
             }
-            const auto& record = *parsed.value();
+            const Record& record = *parsed.value();
             if (!observe(key, record)) {
                 return fail(input.position, Reason::IDENTITY_CONFLICT);
             }
@@ -123,12 +123,12 @@ namespace {
                     return fail(input.position, Reason::IDENTITY_CONFLICT);
                 }
             }
-            const auto encoded = encode(record);
+            const Result<std::string> encoded = encode(record);
             if (!encoded || (current && *encoded.value() != input.bytes)) {
                 return fail(input.position, Reason::INVALID_RECORD);
             }
             sources.erase(found);
-            const auto path = asset(key, extension);
+            const disk::path path = asset(key, extension);
             const bool added = outputs.emplace(path, *encoded.value()).second;
             if (!added) {
                 return fail(input.position, Reason::IDENTITY_CONFLICT);
@@ -140,16 +140,16 @@ namespace {
         // and have an unused, nonzero ID.
         bool observe(CharacterKey key, const CharacterRecord& record)
         {
-            const auto number = record.persistent_id.value();
-            const auto owner = referenced_id(record.owner);
+            const std::uint64_t number = record.persistent_id.value();
+            const std::uint64_t owner = referenced_id(record.owner);
             highest = std::max({ highest, number, owner });
             return number && normalize(record.name) == key.name && ids.insert(number).second;
         }
 
         bool observe(CharacterKey, const ExploitHistory& history)
         {
-            for (const auto& entry : history.entries) {
-                const auto victim = referenced_id(entry.victim);
+            for (const ExploitEntry& entry : history.entries) {
+                const std::uint64_t victim = referenced_id(entry.victim);
                 highest = std::max(highest, victim);
             }
             return true;
@@ -157,7 +157,7 @@ namespace {
 
         bool observe(CharacterKey, const InventoryBundleRecord& inventory)
         {
-            const auto loader = largest_loader(inventory);
+            const std::uint64_t loader = largest_loader(inventory);
             highest = std::max(highest, loader);
             return true;
         }
@@ -170,19 +170,19 @@ namespace {
             // The server's player index reads only this many bytes of a filename. Never
             // attribute a longer, partially indexed name to an ID.
             constexpr std::size_t indexed_name_length = 79;
-            const auto prefix = flat + ".";
+            const std::string prefix = flat + ".";
             const auto first = sources.lower_bound(prefix);
             if (first == sources.end() || first->first.find(prefix) != 0) {
                 return true;
             }
-            const auto basename = first->first.rfind('/') + 1;
+            const std::size_t basename = first->first.rfind('/') + 1;
             if (first->first.size() - basename > indexed_name_length) {
                 return fail(first->second.position, Reason::INVALID_RECORD);
             }
             // The legacy player table takes its identity from the filename.
             // Reading from the player's own name on refuses a file inside a folder named like one.
-            const auto file_start = flat.rfind('/') + 1;
-            const auto name = parse_player_file_name(first->first.substr(file_start));
+            const std::size_t file_start = flat.rfind('/') + 1;
+            const std::optional<LegacyPlayerFileName> name = parse_player_file_name(first->first.substr(file_start));
             if (!name || name->fields != PlayerFileFields::NUMBERS || name->indexed_id == 0
                 || name->indexed_id > LEGACY_LIMIT) {
                 return fail(first->second.position, Reason::INVALID_RECORD);
@@ -201,15 +201,15 @@ namespace {
         // Import one roster entry with its inventory, exploits and migration backup.
         bool character(const AccountRecord& owner, const AccountRecord::Link& link)
         {
-            const auto& name = link.character_name;
+            const std::string& name = link.character_name;
             if (link.character_path != name + CHARACTER_SUFFIX
                 || link.exploits_path != name + EXPLOITS_SUFFIX
                 || !safe_object_key(link.object_path, name + INVENTORY_SUFFIX)) {
                 return fail(issue.position, Reason::INVALID_LINK);
             }
             const CharacterKey key { owner.normalized_email, name };
-            const auto prefix = game_account_folder(owner.normalized_email);
-            const auto player_file = filed_path("players", name, "");
+            const std::string prefix = game_account_folder(owner.normalized_email);
+            const std::string player_file = filed_path("players", name, "");
             std::uint64_t indexed_id = 0;
             if (!resolve_version(player_file, indexed_id)) {
                 return false;
@@ -237,19 +237,19 @@ namespace {
                 constexpr std::int32_t crash_save_code = 1; // RENT_CRASH in structs.h.
                 InventoryBundleRecord empty;
                 empty.rent_code = crash_save_code;
-                const auto inventory = encode_inventory(empty);
-                const auto history = encode_exploits({ });
+                const Result<std::string> inventory = encode_inventory(empty);
+                const Result<std::string> history = encode_exploits({ });
                 if (!inventory || !history) {
                     return fail(issue.position, Reason::INVALID_RECORD);
                 }
-                const auto inventory_path = asset(key, INVENTORY_SUFFIX);
-                const auto history_path = asset(key, EXPLOITS_SUFFIX);
+                const disk::path inventory_path = asset(key, INVENTORY_SUFFIX);
+                const disk::path history_path = asset(key, EXPLOITS_SUFFIX);
                 outputs.try_emplace(inventory_path, *inventory.value());
                 outputs.try_emplace(history_path, *history.value());
             }
             const auto backup = sources.find(prefix + name + MIGRATION_SUFFIX);
             if (backup != sources.end()) {
-                const auto path = asset(key, MIGRATION_SUFFIX);
+                const disk::path path = asset(key, MIGRATION_SUFFIX);
                 outputs.emplace(path, backup->second.bytes);
                 sources.erase(backup);
             }
@@ -260,12 +260,12 @@ namespace {
         bool account(const SnapshotFile& file, std::size_t position)
         {
             issue.position = position;
-            const auto parsed = decode_account(file.bytes);
+            const Result<AccountRecord> parsed = decode_account(file.bytes);
             if (!parsed) {
                 return fail(position, Reason::INVALID_RECORD);
             }
-            const auto& owner = *parsed.value();
-            const auto encoded = encode_account(owner);
+            const AccountRecord& owner = *parsed.value();
+            const Result<std::string> encoded = encode_account(owner);
             if (!encoded || *encoded.value() != file.bytes) {
                 return fail(position, Reason::INVALID_RECORD);
             }
@@ -273,7 +273,7 @@ namespace {
             if (!valid_email(owner.normalized_email) || !account_key(file.key, owner)) {
                 return fail(position, Reason::INVALID_LINK);
             }
-            const auto path = account_directory(owner.normalized_email) / "account.json";
+            const disk::path path = account_directory(owner.normalized_email) / "account.json";
             if (!accounts.insert(owner.account_name).second
                 || !outputs.emplace(path, file.bytes).second) {
                 return fail(position, Reason::IDENTITY_CONFLICT);
@@ -284,27 +284,27 @@ namespace {
                 return fail(position, Reason::INVALID_LINK);
             }
             sources.erase(file.key);
-            for (const auto& link : owner.character_links) {
+            for (const AccountRecord::Link& link : owner.character_links) {
                 if (!character(owner, link)) {
                     return false;
                 }
             }
-            const auto prefix = game_account_folder(owner.normalized_email);
+            const std::string prefix = game_account_folder(owner.normalized_email);
             for (const std::string side :
                 { "vault_light.json", "vault_dark.json", "vault_third.json" }) {
                 const auto vault = sources.find(prefix + side);
                 if (vault != sources.end()) {
-                    const auto loaded = decode_vault(vault->second.bytes);
+                    const Result<BankVaultRecord> loaded = decode_vault(vault->second.bytes);
                     if (!loaded) {
                         return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
-                    const auto loader = largest_loader(*loaded.value());
+                    const std::uint64_t loader = largest_loader(*loaded.value());
                     highest = std::max(highest, loader);
-                    const auto saved = encode_vault(*loaded.value());
+                    const Result<std::string> saved = encode_vault(*loaded.value());
                     if (!saved || *saved.value() != vault->second.bytes) {
                         return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
-                    const auto destination = vault_path(owner.account_name, side);
+                    const disk::path destination = vault_path(owner.account_name, side);
                     outputs.emplace(destination, vault->second.bytes);
                     sources.erase(vault);
                 }
@@ -319,7 +319,7 @@ namespace {
     StoreStatus verify(const AtomicFileStore& scratch, const disk::path& directory,
         const Plan& plan, std::size_t& in_out_matched)
     {
-        const auto state = scratch.inspect_recovery(directory);
+        const StoreResult<std::vector<Reservation>> state = scratch.inspect_recovery(directory);
         if (!state) {
             return StoreStatus::failure(*state.error());
         }
@@ -327,32 +327,32 @@ namespace {
         if (!state.value()->empty()) {
             return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
         }
-        const auto entries = scratch.list(directory);
+        const StoreResult<std::vector<DirectoryEntry>> entries = scratch.list(directory);
         if (!entries) {
             return StoreStatus::failure(*entries.error());
         }
-        const auto& children = *entries.value();
+        const std::vector<DirectoryEntry>& children = *entries.value();
         if (!directory.empty() && children.empty()) {
             return StoreStatus::failure(StoreError::CONFLICT);
         }
 
-        for (const auto& child : children) {
+        for (const DirectoryEntry& child : children) {
             if (child.directory) {
                 const auto first = plan.lower_bound(child.key);
                 if (first == plan.end()) {
                     return StoreStatus::failure(StoreError::CONFLICT);
                 }
-                const auto parent = first->first.parent_path();
+                const disk::path parent = first->first.parent_path();
                 if (parent != child.key && parent.parent_path() != child.key) {
                     return StoreStatus::failure(StoreError::CONFLICT);
                 }
-                const auto result = verify(scratch, child.key, plan, in_out_matched);
+                const StoreStatus result = verify(scratch, child.key, plan, in_out_matched);
                 if (!result) {
                     return result;
                 }
             } else {
                 const auto found = plan.find(child.key);
-                const auto bytes = scratch.read(child.key);
+                const StoreResult<std::string> bytes = scratch.read(child.key);
                 if (found == plan.end() || !bytes || *bytes.value() != found->second) {
                     return StoreStatus::failure(StoreError::CONFLICT);
                 }
@@ -377,20 +377,20 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
     };
     Import importer;
     for (std::size_t index = 0; index < snapshot.size(); ++index) {
-        const auto& file = snapshot[index];
+        const SnapshotFile& file = snapshot[index];
         if (!importer.sources.emplace(file.key, Input { file.bytes, index + 1 }).second) {
             return refuse(StoreError::CONFLICT, { index + 1, Reason::DUPLICATE_KEY });
         }
     }
 
     for (std::size_t index = 0; index < snapshot.size(); ++index) {
-        const auto& file = snapshot[index];
+        const SnapshotFile& file = snapshot[index];
         if (file.key.find("accounts/") != 0) {
             continue;
         }
-        const auto separators = std::count(file.key.begin(), file.key.end(), '/');
-        const auto slash = file.key.rfind('/');
-        const auto basename = file.key.substr(slash + 1);
+        const std::ptrdiff_t separators = std::count(file.key.begin(), file.key.end(), '/');
+        const std::size_t slash = file.key.rfind('/');
+        const std::string basename = file.key.substr(slash + 1);
         // The flat layout, accounts/<bucket>/<name>.json, has two separators.
         const bool holds_account = separators == 2 || basename == "account.json";
         if (holds_account && !importer.account(file, index + 1)) {
@@ -399,18 +399,18 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
     }
 
     if (!importer.sources.empty()) {
-        const auto position = importer.sources.begin()->second.position;
+        const std::size_t position = importer.sources.begin()->second.position;
         return refuse(StoreError::CONFLICT, { position, Reason::UNCLAIMED });
     }
 
     if (importer.accounts.empty()) {
         return refuse(StoreError::CONFLICT, { 0, Reason::MISSING_ACCOUNT });
     }
-    auto& plan = importer.outputs;
-    const auto counter = checkpoint(importer.highest);
+    Plan& plan = importer.outputs;
+    const std::string counter = checkpoint(importer.highest);
     plan.emplace(COUNTER, counter);
     std::size_t matched = 0;
-    const auto checked = verify(scratch, { }, plan, matched);
+    const StoreStatus checked = verify(scratch, { }, plan, matched);
     if (!checked || matched == plan.size()) {
         return checked;
     }
@@ -418,13 +418,13 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
     if (matched) {
         return StoreStatus::failure(StoreError::CONFLICT);
     }
-    const auto guard = scratch.begin_write();
+    const StoreResult<std::unique_ptr<TransactionGuard>> guard = scratch.begin_write();
     if (!guard) {
         return StoreStatus::failure(*guard.error());
     }
-    auto& batch = **guard.value();
-    for (auto& item : plan) {
-        const auto staged = scratch.stage(
+    TransactionGuard& batch = **guard.value();
+    for (std::pair<const disk::path, std::string>& item : plan) {
+        const StoreStatus staged = scratch.stage(
             batch, item.first, std::move(item.second), PRIVATE_CREATE);
         if (!staged) {
             return staged;
@@ -436,7 +436,7 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
 StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
 {
     using Response = StoreResult<std::uint64_t>;
-    const auto state = files.inspect_recovery();
+    const StoreResult<std::vector<Reservation>> state = files.inspect_recovery();
     if (!state) {
         return Response::failure(*state.error());
     }
@@ -444,13 +444,13 @@ StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
     if (!state.value()->empty()) {
         return Response::failure(StoreError::RECOVERY_REQUIRED);
     }
-    const auto bytes = files.read(COUNTER);
+    const StoreResult<std::string> bytes = files.read(COUNTER);
     if (!bytes) {
         return Response::failure(*bytes.error());
     }
-    const auto& saved = *bytes.value();
+    const std::string& saved = *bytes.value();
     std::uint64_t highest = 0;
-    const auto parsed = std::from_chars(saved.data(), saved.data() + saved.size(), highest);
+    const std::from_chars_result parsed = std::from_chars(saved.data(), saved.data() + saved.size(), highest);
     if (parsed.ec != std::errc() || highest < LEGACY_LIMIT || saved != checkpoint(highest)) {
         return Response::failure(StoreError::CORRUPT_DATA);
     }
@@ -462,16 +462,16 @@ StoreResult<domain_ids::PersistentId> allocate_player_id(AtomicFileStore& scratc
     using Response = StoreResult<Identity>;
     static std::mutex allocation;
     const std::scoped_lock lock(allocation);
-    const auto saved = detail::high_water(scratch);
+    const StoreResult<std::uint64_t> saved = detail::high_water(scratch);
     if (!saved) {
         return Response::failure(*saved.error());
     }
-    const auto highest = *saved.value();
+    const std::uint64_t highest = *saved.value();
     if (highest == std::numeric_limits<std::uint64_t>::max()) {
         return Response::failure(StoreError::CONFLICT);
     }
-    const auto counter = checkpoint(highest + 1);
-    const auto advanced = scratch.replace(COUNTER, counter);
+    const std::string counter = checkpoint(highest + 1);
+    const StoreStatus advanced = scratch.replace(COUNTER, counter);
     if (!advanced) {
         return Response::failure(*advanced.error());
     }

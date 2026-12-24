@@ -33,14 +33,14 @@ bool valid_character_name(std::string_view name)
 
 bool valid_email(std::string_view email)
 {
-    const auto separator = email.find('@');
+    const std::size_t separator = email.find('@');
     if (email.size() > 100 || separator == email.npos || !separator
         || separator + 1 == email.size() || email.find("..") != email.npos) {
         return false;
     }
 
-    const auto local = email.substr(0, separator);
-    const auto domain = email.substr(separator + 1);
+    const std::string_view local = email.substr(0, separator);
+    const std::string_view domain = email.substr(separator + 1);
     return local.front() != '.' && local.back() != '.' && domain.front() != '.'
         && domain.back() != '.' && domain.find('.') != domain.npos
         && local.find_first_not_of(EMAIL_LOCAL_CHARACTERS) == local.npos

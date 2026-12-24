@@ -38,11 +38,11 @@ TEST(StoragePorts, DistinguishesMissingAccountFromAnEmptySuccessfulScan)
 {
     MissingAccount missing;
     const AccountStore& accounts = missing;
-    const auto loaded = accounts.load_by_email("nobody@example.invalid");
+    const StoreResult<AccountRecord> loaded = accounts.load_by_email("nobody@example.invalid");
     ASSERT_NE(loaded.error(), nullptr);
     EXPECT_EQ(*loaded.error(), StoreError::NOT_FOUND);
     EXPECT_EQ(loaded.value(), nullptr);
-    const auto scanned = accounts.list_all();
+    const StoreResult<std::vector<AccountRecord>> scanned = accounts.list_all();
     ASSERT_TRUE(scanned);
     EXPECT_TRUE(scanned.value()->empty());
 }
@@ -134,7 +134,7 @@ TEST(StoragePorts, SeparatesUnresolvedLegacyRecipientsAndKeepsOldestMailFirst)
     for (const std::string name : { "mira", "tala" }) {
         MailStore::Records letters;
         for (const int sent : { 10, 20 }) {
-            auto& letter = letters.entries.emplace_back();
+            MailMessage& letter = letters.entries.emplace_back();
             letter.recipient_name = name;
             letter.sent_at = sent;
         }
@@ -143,9 +143,9 @@ TEST(StoragePorts, SeparatesUnresolvedLegacyRecipientsAndKeepsOldestMailFirst)
     ASSERT_TRUE(batch.commit());
     EXPECT_FALSE(store.load_mailbox(rots::domain_ids::PersistentId { 0u }));
     for (const std::string_view name : { "mira", "tala" }) {
-        const auto saved = store.load_mailbox(name);
+        const StoreResult<MailStore::Records> saved = store.load_mailbox(name);
         ASSERT_TRUE(saved);
-        const auto& letters = saved.value()->entries;
+        const std::vector<MailMessage>& letters = saved.value()->entries;
         ASSERT_EQ(letters.size(), 2u);
         EXPECT_EQ(letters.front().recipient_name, name);
         EXPECT_EQ(letters.front().sent_at, 10);
@@ -158,11 +158,11 @@ TEST(StoragePorts, KeepsNamedMobileFilesInIndexOrderThroughLoadAndSave)
     MobileFiles files;
     RecordingGuard batch;
     WorldDefinitionStore& store = files;
-    const auto keys = store.index(WorldDefinitionStore::Format::MOBILES);
+    const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> keys = store.index(WorldDefinitionStore::Format::MOBILES);
     ASSERT_TRUE(keys);
-    const auto& entries = *keys.value();
-    for (const auto& key : entries) {
-        const auto loaded = store.load(key);
+    const std::vector<WorldDefinitionStore::DocumentKey>& entries = *keys.value();
+    for (const WorldDefinitionStore::DocumentKey& key : entries) {
+        const StoreResult<WorldDocument> loaded = store.load(key);
         ASSERT_TRUE(loaded);
         EXPECT_TRUE(store.save(batch, key, *loaded.value()));
     }
@@ -199,7 +199,7 @@ public:
     void commit(const StoreStatus& reported, IndexEffect effect)
     {
         result = reported;
-        const auto opened = begin_write();
+        const StoreResult<std::unique_ptr<TransactionGuard>> opened = begin_write();
         TransactionGuard& batch = **opened.value();
         const StoreStatus committed = effect == IndexEffect::CHANGES
             ? commit_character_change(batch)
@@ -230,7 +230,7 @@ private:
 std::optional<StoreError> refusal(
     const TransactionCoordinator& coordinator, std::optional<std::uint64_t> revision)
 {
-    const auto checked = coordinator.check_character_index(revision);
+    const StoreStatus checked = coordinator.check_character_index(revision);
     if (checked) {
         return std::nullopt;
     }
@@ -240,7 +240,7 @@ std::optional<StoreError> refusal(
 TEST(StoragePorts, ACharacterIndexExpiresWhenItsCharactersChange)
 {
     ScriptedCoordinator coordinator;
-    const auto indexed = coordinator.character_revision();
+    const std::uint64_t indexed = coordinator.character_revision();
     EXPECT_EQ(refusal(coordinator, std::nullopt), StoreError::INDEX_STALE);
     EXPECT_EQ(refusal(coordinator, indexed), std::nullopt);
     coordinator.commit(StoreStatus::success({ }), IndexEffect::NONE);
@@ -249,7 +249,7 @@ TEST(StoragePorts, ACharacterIndexExpiresWhenItsCharactersChange)
     EXPECT_EQ(refusal(coordinator, indexed), std::nullopt);
     coordinator.commit(StoreStatus::success({ }), IndexEffect::CHANGES);
     EXPECT_EQ(refusal(coordinator, indexed), StoreError::INDEX_STALE);
-    const auto rebuilt = coordinator.character_revision();
+    const std::uint64_t rebuilt = coordinator.character_revision();
     coordinator.commit(StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED), IndexEffect::CHANGES);
     EXPECT_EQ(refusal(coordinator, rebuilt), StoreError::INDEX_STALE);
 }
@@ -258,11 +258,11 @@ TEST(StoragePorts, ACommitThatStopsHalfwayAsksForRecoveryUntilTheIndexIsRebuilt)
 {
     for (const IndexEffect effect : { IndexEffect::NONE, IndexEffect::CHANGES }) {
         ScriptedCoordinator coordinator;
-        const auto indexed = coordinator.character_revision();
+        const std::uint64_t indexed = coordinator.character_revision();
         coordinator.commit(StoreStatus::failure(StoreError::RECOVERY_REQUIRED), effect);
         EXPECT_EQ(refusal(coordinator, indexed), StoreError::RECOVERY_REQUIRED);
         EXPECT_EQ(refusal(coordinator, std::nullopt), StoreError::RECOVERY_REQUIRED);
-        const auto rebuilt = coordinator.character_revision();
+        const std::uint64_t rebuilt = coordinator.character_revision();
         EXPECT_EQ(refusal(coordinator, rebuilt), std::nullopt);
 
         // A failed rebuild elsewhere makes a snapshot stale but does not hide the damage from

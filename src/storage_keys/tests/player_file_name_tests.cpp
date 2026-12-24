@@ -48,8 +48,8 @@ TEST(StorageKeysPlayerFileName, ReportsTheFactsOfEachForm)
         { "bob.1.2.9223372036854775808x.4.5", other, 0 },
         { "bob.1.2.99999999999999999999x.4.5", other, 0, true },
     };
-    for (const auto& name_case : cases) {
-        const auto parsed = parse_player_file_name(name_case.file);
+    for (const NameCase& name_case : cases) {
+        const std::optional<LegacyPlayerFileName> parsed = parse_player_file_name(name_case.file);
         ASSERT_TRUE(parsed) << name_case.file;
         EXPECT_EQ(parsed->name, "bob") << name_case.file;
         EXPECT_EQ(parsed->fields, name_case.fields) << name_case.file;
@@ -62,7 +62,7 @@ TEST(StorageKeysPlayerFileName, LeavesJudgingTheNameToTheCaller)
 {
     const std::string long_name(300, 'a');
     for (const std::string name : { std::string("Bob"), std::string("a b"), long_name }) {
-        const auto parsed = parse_player_file_name(name + ".1.2.3.4.5");
+        const std::optional<LegacyPlayerFileName> parsed = parse_player_file_name(name + ".1.2.3.4.5");
         ASSERT_TRUE(parsed) << name;
         EXPECT_EQ(parsed->name, name);
     }

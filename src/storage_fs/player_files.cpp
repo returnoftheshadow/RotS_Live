@@ -51,11 +51,11 @@ namespace {
     StoreResult<Record> load(const AtomicFileStore& files, const disk::path& key,
         Result<Record> (*decode)(std::string_view), const TransactionGuard* batch = nullptr)
     {
-        const auto bytes = read_bytes(files, key, batch);
+        const StoreResult<std::string> bytes = read_bytes(files, key, batch);
         if (!bytes) {
             return StoreResult<Record>::failure(*bytes.error());
         }
-        const auto record = decode(*bytes.value());
+        const Result<Record> record = decode(*bytes.value());
         if (!record) {
             return StoreResult<Record>::failure(StoreError::CORRUPT_DATA);
         }
@@ -76,8 +76,8 @@ namespace {
         if (!valid(key)) {
             return Response::failure(StoreError::INVALID_ARGUMENT);
         }
-        const auto path = asset(key, CHARACTER_SUFFIX);
-        auto loaded = load(files, path, decode_character, batch);
+        const disk::path path = asset(key, CHARACTER_SUFFIX);
+        Response loaded = load(files, path, decode_character, batch);
         if (loaded
             && (normalize(loaded.value()->name) != normalize(key.name)
                 || !loaded.value()->persistent_id.value())) {
@@ -115,7 +115,7 @@ namespace {
     StoreStatus issued(const AtomicFileStore& files, TransactionGuard& batch, std::uint64_t number)
     {
         if (number > detail::LEGACY_LIMIT) {
-            const auto limit = detail::high_water(files);
+            const StoreResult<std::uint64_t> limit = detail::high_water(files);
             if (!limit) {
                 return reject(batch, *limit.error());
             }
@@ -139,8 +139,8 @@ StoreResult<AccountRecord> PlayerFiles::load_by_email(std::string_view normalize
     if (!valid_email(normalized_email)) {
         return StoreResult<AccountRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = account_directory(normalized_email) / "account.json";
-    auto loaded = load(files, path, decode_account);
+    const disk::path path = account_directory(normalized_email) / "account.json";
+    StoreResult<AccountRecord> loaded = load(files, path, decode_account);
     if (loaded && loaded.value()->normalized_email != normalized_email) {
         return StoreResult<AccountRecord>::failure(StoreError::CORRUPT_DATA);
     }
@@ -152,7 +152,7 @@ StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& acco
     if (!valid_email(account.normalized_email) || !canonical_name(account.account_name)) {
         return reject(batch);
     }
-    const auto previous = load_by_email(account.normalized_email);
+    const StoreResult<AccountRecord> previous = load_by_email(account.normalized_email);
     if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
@@ -160,15 +160,15 @@ StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& acco
     if (previous && previous.value()->account_name != account.account_name) {
         return reject(batch, StoreError::CONFLICT);
     }
-    const auto path = account_directory(account.normalized_email) / "account.json";
-    const auto encoded = encode_account(account);
+    const disk::path path = account_directory(account.normalized_email) / "account.json";
+    const Result<std::string> encoded = encode_account(account);
     return stage(files, batch, path, encoded);
 }
 
 StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
 {
     using Response = StoreResult<std::vector<AccountRecord>>;
-    const auto entries = files.list("accounts");
+    const StoreResult<std::vector<DirectoryEntry>> entries = files.list("accounts");
     if (!entries) {
         if (*entries.error() == StoreError::NOT_FOUND && files.list()) {
             return Response::success({ });
@@ -177,17 +177,17 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
     }
     std::vector<AccountRecord> accounts;
     std::set<std::string> names;
-    const auto& directories = *entries.value();
-    for (const auto& entry : directories) {
-        const auto leaf = entry.key.filename().string();
+    const std::vector<DirectoryEntry>& directories = *entries.value();
+    for (const DirectoryEntry& entry : directories) {
+        const std::string leaf = entry.key.filename().string();
         if (!entry.directory || leaf.find(KEY_PREFIX) != 0) {
             return Response::failure(StoreError::CORRUPT_DATA);
         }
-        const auto email = leaf.substr(KEY_PREFIX.size());
+        const std::string email = leaf.substr(KEY_PREFIX.size());
         if (!valid_email(email)) {
             return Response::failure(StoreError::CORRUPT_DATA);
         }
-        const auto account = load_by_email(email);
+        const StoreResult<AccountRecord> account = load_by_email(email);
         if (!account) {
             if (*account.error() == StoreError::NOT_FOUND) {
                 return Response::failure(StoreError::CORRUPT_DATA);
@@ -213,7 +213,7 @@ StoreResult<InventoryBundleRecord> PlayerFiles::load_inventory(CharacterKey key)
     if (!valid(key)) {
         return StoreResult<InventoryBundleRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = asset(key, INVENTORY_SUFFIX);
+    const disk::path path = asset(key, INVENTORY_SUFFIX);
     return load(files, path, decode_inventory);
 }
 
@@ -224,7 +224,7 @@ StoreStatus PlayerFiles::save_character(
     if (!valid(key) || !character.persistent_id.value()) {
         return reject(batch);
     }
-    const auto previous = load_character(key);
+    const StoreResult<CharacterRecord> previous = load_character(key);
     if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
@@ -234,12 +234,12 @@ StoreStatus PlayerFiles::save_character(
     }
 
     if (!previous) {
-        for (const auto suffix : CHARACTER_ASSETS) {
+        for (const std::string_view suffix : CHARACTER_ASSETS) {
             if (suffix == CHARACTER_SUFFIX) {
                 continue;
             }
-            const auto orphan_path = asset(key, suffix);
-            const auto orphan = files.read_for_update(batch, orphan_path);
+            const disk::path orphan_path = asset(key, suffix);
+            const StoreResult<std::string> orphan = files.read_for_update(batch, orphan_path);
             if (orphan) {
                 return reject(batch, StoreError::CONFLICT);
             }
@@ -249,31 +249,31 @@ StoreStatus PlayerFiles::save_character(
             }
         }
     }
-    const auto owner = referenced_id(character.owner);
-    const auto largest = std::max(character.persistent_id.value(), owner);
-    const auto allowed = issued(files, batch, largest);
+    const std::uint64_t owner = referenced_id(character.owner);
+    const std::uint64_t largest = std::max(character.persistent_id.value(), owner);
+    const StoreStatus allowed = issued(files, batch, largest);
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, CHARACTER_SUFFIX);
-    const auto encoded = encode_character(character);
+    const disk::path path = asset(key, CHARACTER_SUFFIX);
+    const Result<std::string> encoded = encode_character(character);
     return stage(files, batch, path, encoded);
 }
 
 StoreStatus PlayerFiles::save_inventory(
     TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inventory)
 {
-    const auto character = character_at(files, key, &batch);
+    const StoreResult<CharacterRecord> character = character_at(files, key, &batch);
     if (!character) {
         return reject(batch, *character.error());
     }
-    const auto loader = detail::largest_loader(inventory);
-    const auto allowed = issued(files, batch, loader);
+    const std::uint64_t loader = detail::largest_loader(inventory);
+    const StoreStatus allowed = issued(files, batch, loader);
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, INVENTORY_SUFFIX);
-    const auto encoded = encode_inventory(inventory);
+    const disk::path path = asset(key, INVENTORY_SUFFIX);
+    const Result<std::string> encoded = encode_inventory(inventory);
     return stage(files, batch, path, encoded);
 }
 
@@ -282,16 +282,16 @@ StoreStatus PlayerFiles::reserve_unsaved(TransactionGuard& batch, CharacterKey k
     if (!valid(key)) {
         return reject(batch);
     }
-    for (const auto suffix : CHARACTER_ASSETS) {
-        const auto path = asset(key, suffix);
-        const auto existing = files.read(path);
+    for (const std::string_view suffix : CHARACTER_ASSETS) {
+        const disk::path path = asset(key, suffix);
+        const StoreResult<std::string> existing = files.read(path);
         if (existing) {
             return reject(batch, StoreError::CONFLICT);
         }
         if (*existing.error() != StoreError::NOT_FOUND) {
             return reject(batch, *existing.error());
         }
-        const auto reserved = files.reserve_absent(batch, path);
+        const StoreStatus reserved = files.reserve_absent(batch, path);
         if (!reserved) {
             return reserved;
         }
@@ -307,19 +307,19 @@ StoreStatus PlayerFiles::delete_character(
     }
     disk::path archive;
     if (removal == Removal::ARCHIVE) {
-        const auto character = load_character(key);
+        const StoreResult<CharacterRecord> character = load_character(key);
         if (!character) {
             return reject(batch, *character.error());
         }
         archive = disk::path("archive") / std::to_string(character.value()->persistent_id.value());
     }
 
-    for (const auto suffix : CHARACTER_ASSETS) {
-        const auto path = asset(key, suffix);
-        const auto existing = files.read(path);
+    for (const std::string_view suffix : CHARACTER_ASSETS) {
+        const disk::path path = asset(key, suffix);
+        const StoreResult<std::string> existing = files.read(path);
         if (!existing) {
             if (*existing.error() == StoreError::NOT_FOUND && suffix != CHARACTER_SUFFIX) {
-                const auto reserved = files.reserve_absent(batch, path);
+                const StoreStatus reserved = files.reserve_absent(batch, path);
                 if (!reserved) {
                     return reserved;
                 }
@@ -327,8 +327,8 @@ StoreStatus PlayerFiles::delete_character(
                 if (removal == Removal::ARCHIVE) {
                     // An asset this character lacks must be absent from the archive too,
                     // or a leftover would look like part of this archive.
-                    const auto destination = archive / path;
-                    const auto archived = files.read(destination);
+                    const disk::path destination = archive / path;
+                    const StoreResult<std::string> archived = files.read(destination);
                     if (archived) {
                         return reject(batch, StoreError::CONFLICT);
                     }
@@ -336,7 +336,7 @@ StoreStatus PlayerFiles::delete_character(
                     if (*archived.error() != StoreError::NOT_FOUND) {
                         return reject(batch, *archived.error());
                     }
-                    const auto claimed = files.reserve_absent(batch, destination);
+                    const StoreStatus claimed = files.reserve_absent(batch, destination);
                     if (!claimed) {
                         return claimed;
                     }
@@ -347,13 +347,13 @@ StoreStatus PlayerFiles::delete_character(
         }
 
         if (removal == Removal::ARCHIVE) {
-            const auto archived = files.stage(
+            const StoreStatus archived = files.stage(
                 batch, archive / path, *existing.value(), detail::PRIVATE_CREATE);
             if (!archived) {
                 return archived;
             }
         }
-        const auto erased = files.stage_erase(batch, path);
+        const StoreStatus erased = files.stage_erase(batch, path);
         if (!erased) {
             return erased;
         }
@@ -364,46 +364,46 @@ StoreStatus PlayerFiles::delete_character(
 StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() const
 {
     using Response = StoreResult<std::vector<Summary>>;
-    const auto accounts = list_all();
+    const StoreResult<std::vector<AccountRecord>> accounts = list_all();
     if (!accounts) {
         return Response::failure(*accounts.error());
     }
     std::set<std::string> names;
     std::set<std::uint64_t> identities;
     std::vector<Summary> result;
-    const auto& owners = *accounts.value();
-    for (const auto& account : owners) {
-        const auto& email = account.normalized_email;
-        const auto directory = account_directory(email);
-        const auto entries = files.list(directory);
+    const std::vector<AccountRecord>& owners = *accounts.value();
+    for (const AccountRecord& account : owners) {
+        const std::string& email = account.normalized_email;
+        const disk::path directory = account_directory(email);
+        const StoreResult<std::vector<DirectoryEntry>> entries = files.list(directory);
         if (!entries) {
             return Response::failure(*entries.error());
         }
-        const auto& assets = *entries.value();
-        for (const auto& entry : assets) {
-            const auto leaf = entry.key.filename().string();
+        const std::vector<DirectoryEntry>& assets = *entries.value();
+        for (const DirectoryEntry& entry : assets) {
+            const std::string leaf = entry.key.filename().string();
             constexpr std::string_view suffix = CHARACTER_SUFFIX;
             if (leaf.size() < suffix.size()) {
                 continue;
             }
-            const auto ending = leaf.substr(leaf.size() - suffix.size());
+            const std::string ending = leaf.substr(leaf.size() - suffix.size());
             if (normalize(ending) != suffix) {
                 continue;
             }
-            constexpr auto affixes = KEY_PREFIX.size() + suffix.size();
+            constexpr std::size_t affixes = KEY_PREFIX.size() + suffix.size();
             if (leaf.size() <= affixes || leaf.find(KEY_PREFIX) != 0) {
                 return Response::failure(StoreError::CORRUPT_DATA);
             }
-            const auto name = leaf.substr(KEY_PREFIX.size(), leaf.size() - affixes);
+            const std::string name = leaf.substr(KEY_PREFIX.size(), leaf.size() - affixes);
             const CharacterKey key { email, name };
             if (entry.directory || !valid(key) || asset(key, suffix) != entry.key) {
                 return Response::failure(StoreError::CORRUPT_DATA);
             }
-            const auto character = load_character(key);
+            const StoreResult<CharacterRecord> character = load_character(key);
             if (!character) {
                 return Response::failure(*character.error());
             }
-            const auto& record = *character.value();
+            const CharacterRecord& record = *character.value();
             if (!names.insert(name).second
                 || !identities.insert(record.persistent_id.value()).second) {
                 return Response::failure(StoreError::CONFLICT);
@@ -417,28 +417,28 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
 StoreResult<BankVaultRecord> PlayerFiles::load_vault(
     std::string_view normalized_account_name, Side side) const
 {
-    const auto leaf = partition(side);
+    const std::string_view leaf = partition(side);
     if (!canonical_name(normalized_account_name) || leaf.empty()) {
         return StoreResult<BankVaultRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = vault_path(normalized_account_name, leaf);
+    const disk::path path = vault_path(normalized_account_name, leaf);
     return load(files, path, decode_vault);
 }
 
 StoreStatus PlayerFiles::save_vault(TransactionGuard& batch,
     std::string_view normalized_account_name, Side side, const BankVaultRecord& vault)
 {
-    const auto leaf = partition(side);
+    const std::string_view leaf = partition(side);
     if (!canonical_name(normalized_account_name) || leaf.empty()) {
         return reject(batch);
     }
-    const auto loader = detail::largest_loader(vault);
-    const auto allowed = issued(files, batch, loader);
+    const std::uint64_t loader = detail::largest_loader(vault);
+    const StoreStatus allowed = issued(files, batch, loader);
     if (!allowed) {
         return allowed;
     }
-    const auto path = vault_path(normalized_account_name, leaf);
-    const auto encoded = encode_vault(vault);
+    const disk::path path = vault_path(normalized_account_name, leaf);
+    const Result<std::string> encoded = encode_vault(vault);
     return stage(files, batch, path, encoded);
 }
 
@@ -447,7 +447,7 @@ StoreResult<ExploitHistory> PlayerFiles::load_history(CharacterKey key) const
     if (!valid(key)) {
         return StoreResult<ExploitHistory>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = asset(key, EXPLOITS_SUFFIX);
+    const disk::path path = asset(key, EXPLOITS_SUFFIX);
     return load(files, path, decode_exploits);
 }
 
@@ -457,11 +457,11 @@ StoreStatus PlayerFiles::append(
     if (events.empty()) {
         return reject(batch);
     }
-    const auto character = character_at(files, key, &batch);
+    const StoreResult<CharacterRecord> character = character_at(files, key, &batch);
     if (!character) {
         return reject(batch, *character.error());
     }
-    const auto previous = load_history(key);
+    const StoreResult<ExploitHistory> previous = load_history(key);
     if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
@@ -471,16 +471,16 @@ StoreStatus PlayerFiles::append(
     }
     history.entries.insert(history.entries.begin(), events.begin(), events.end());
     std::uint64_t largest = 0;
-    for (const auto& event : history.entries) {
-        const auto victim = referenced_id(event.victim);
+    for (const ExploitEntry& event : history.entries) {
+        const std::uint64_t victim = referenced_id(event.victim);
         largest = std::max(largest, victim);
     }
-    const auto allowed = issued(files, batch, largest);
+    const StoreStatus allowed = issued(files, batch, largest);
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, EXPLOITS_SUFFIX);
-    const auto encoded = encode_exploits(history);
+    const disk::path path = asset(key, EXPLOITS_SUFFIX);
+    const Result<std::string> encoded = encode_exploits(history);
     return stage(files, batch, path, encoded);
 }
 } // namespace rots::storage_fs

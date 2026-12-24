@@ -71,7 +71,7 @@ std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file
 
 bool is_saved_version(std::string_view file_name, std::string_view name)
 {
-    const auto parsed = parse_player_file_name(file_name);
+    const std::optional<LegacyPlayerFileName> parsed = parse_player_file_name(file_name);
     if (!parsed || parsed->name != name) {
         return false;
     }

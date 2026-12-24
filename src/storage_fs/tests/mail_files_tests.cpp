@@ -11,6 +11,7 @@ using rots::domain_ids::PersistentId;
 using testing_support::NEW_WITH_PARENTS;
 using testing_support::WITH_PARENTS;
 using MailStorage = testing_support::ScratchTree;
+using GuardResult = StoreResult<std::unique_ptr<TransactionGuard>>;
 
 constexpr std::size_t BUDGET = 1024;
 constexpr std::string_view BOB = "bob";
@@ -44,12 +45,12 @@ TEST_F(MailStorage, OwnsTheStagedKeyAndLetterAndSeparatesBothNamespaces)
         AtomicFileStore storage(root, *this);
         MailFiles files(storage, BUDGET, NEW_WITH_PARENTS);
         MailStore& port = files;
-        const auto batch = storage.begin_write();
+        const GuardResult batch = storage.begin_write();
         ASSERT_TRUE(batch);
-        auto& guard = **batch.value();
+        TransactionGuard& guard = **batch.value();
         {
             std::string key(BOB);
-            auto records = letter();
+            MailStore::Records records = letter();
             ASSERT_TRUE(port.save_mailbox(guard, std::string_view(key), records));
             key.assign("eve");
             records.entries[0].recipient = PLAYER;
@@ -69,16 +70,16 @@ TEST_F(MailStorage, OwnsTheStagedKeyAndLetterAndSeparatesBothNamespaces)
     AtomicFileStore reopened(root, *this);
     MailFiles files(reopened, BUDGET, WITH_PARENTS);
     MailStore& port = files;
-    const auto loaded = port.load_mailbox(PLAYER);
+    const StoreResult<MailStore::Records> loaded = port.load_mailbox(PLAYER);
     ASSERT_TRUE(loaded);
     ASSERT_EQ(loaded.value()->entries.size(), 1u);
     EXPECT_EQ(loaded.value()->entries.front().recipient, PLAYER);
-    const auto batch = reopened.begin_write();
+    const GuardResult batch = reopened.begin_write();
     ASSERT_TRUE(batch);
     ASSERT_TRUE(port.save_mailbox(**batch.value(), BOB, { }));
     EXPECT_EQ(bytes(BOB_FILE), LETTER);
     ASSERT_TRUE((*batch.value())->commit());
-    const auto empty = port.load_mailbox(BOB);
+    const StoreResult<MailStore::Records> empty = port.load_mailbox(BOB);
     ASSERT_TRUE(empty);
     EXPECT_TRUE(empty.value()->entries.empty());
     EXPECT_EQ(bytes(BOB_FILE), EMPTY);
@@ -92,10 +93,10 @@ TEST_F(MailStorage, RequiresCanonicalKeysEvenWhenTheMailboxIsEmpty)
     MailFiles files(storage, BUDGET, WITH_PARENTS);
     MailStore& port = files;
     const MailStore::Recipient invalid[] = { PersistentId { 0u }, std::string_view { }, std::string_view("Bob"), std::string_view("1234567890abcdef"), std::string_view("a\0b", 3), std::string_view("\xff") };
-    for (const auto& key : invalid) {
+    for (const MailStore::Recipient& key : invalid) {
         EXPECT_TRUE(mailbox_key(key).empty());
         expect_error(port.load_mailbox(key), StoreError::INVALID_ARGUMENT);
-        const auto batch = storage.begin_write();
+        const GuardResult batch = storage.begin_write();
         ASSERT_TRUE(batch);
         expect_error(port.save_mailbox(**batch.value(), key, { }), StoreError::INVALID_ARGUMENT);
         expect_error((*batch.value())->commit(), StoreError::ABORTED);
@@ -120,14 +121,14 @@ TEST_F(MailStorage, ChecksEveryRecipientOnReadAndSaveWithoutFallingBack)
     expect_error(port.load_mailbox(PersistentId { 1u }), StoreError::CORRUPT_DATA);
 
     const auto reject = [&](MailStore::Recipient key, const MailStore::Records& records) -> void {
-        const auto batch = storage.begin_write();
+        const GuardResult batch = storage.begin_write();
         ASSERT_TRUE(batch);
         ASSERT_TRUE(storage.stage(**batch.value(), "other", "pending"));
         expect_error(port.save_mailbox(**batch.value(), key, records), StoreError::INVALID_ARGUMENT);
         expect_error((*batch.value())->commit(), StoreError::ABORTED);
         EXPECT_FALSE(present("other"));
     };
-    auto records = letter();
+    MailStore::Records records = letter();
     reject(PLAYER, records);
     reject(EVE, records);
     records.entries[0].recipient = PLAYER;
@@ -143,17 +144,17 @@ TEST_F(MailStorage, HonorsReadWriteBudgetsAndExistingFilePolicy)
 {
     AtomicFileStore storage(root, *this);
     ASSERT_TRUE(storage.replace(BOB_FILE, std::string(LETTER), WITH_PARENTS));
-    const auto records = letter();
+    const MailStore::Records records = letter();
     MailFiles small(storage, LETTER.size() - 1, WITH_PARENTS);
     expect_error(small.load_mailbox(BOB), StoreError::CORRUPT_DATA);
-    const auto batch = storage.begin_write();
+    const GuardResult batch = storage.begin_write();
     ASSERT_TRUE(batch);
     expect_error(small.save_mailbox(**batch.value(), BOB, records), StoreError::INVALID_ARGUMENT);
     expect_error((*batch.value())->commit(), StoreError::ABORTED);
 
     MailFiles create(storage, LETTER.size(), NEW_WITH_PARENTS);
     ASSERT_TRUE(create.load_mailbox(BOB));
-    const auto collision = storage.begin_write();
+    const GuardResult collision = storage.begin_write();
     ASSERT_TRUE(collision);
     ASSERT_TRUE(create.save_mailbox(**collision.value(), BOB, { }));
     expect_error((*collision.value())->commit(), StoreError::ALREADY_EXISTS);
@@ -167,17 +168,17 @@ TEST_F(MailStorage, LeavesTheTreeUnchangedForAbandonedForeignAndDuplicateBatches
     AtomicFileStore storage(root, *this);
     MailFiles files(storage, BUDGET, WITH_PARENTS);
     {
-        const auto abandoned = storage.begin_write();
+        const GuardResult abandoned = storage.begin_write();
         ASSERT_TRUE(abandoned);
         ASSERT_TRUE(files.save_mailbox(**abandoned.value(), BOB, { }));
     }
     EXPECT_FALSE(present("mail"));
     AtomicFileStore other(root, *this);
-    const auto foreign = other.begin_write();
+    const GuardResult foreign = other.begin_write();
     ASSERT_TRUE(foreign);
     expect_error(files.save_mailbox(**foreign.value(), BOB, { }), StoreError::INVALID_ARGUMENT);
     expect_error((*foreign.value())->commit(), StoreError::ABORTED);
-    const auto batch = storage.begin_write();
+    const GuardResult batch = storage.begin_write();
     ASSERT_TRUE(batch);
     ASSERT_TRUE(files.save_mailbox(**batch.value(), BOB, { }));
     expect_error(files.save_mailbox(**batch.value(), BOB, { }), StoreError::CONFLICT);

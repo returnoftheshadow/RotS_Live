@@ -20,13 +20,13 @@ protected:
     void SetUp() override
     {
         std::error_code error;
-        const auto system_temp = disk::temp_directory_path(error);
+        const disk::path system_temp = disk::temp_directory_path(error);
         ASSERT_FALSE(error) << error.message();
-        const auto temporary = disk::canonical(system_temp, error);
+        const disk::path temporary = disk::canonical(system_temp, error);
         ASSERT_FALSE(error) << error.message();
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         for (int attempt = 0; attempt < 100; ++attempt) {
-            const auto candidate = temporary
+            const disk::path candidate = temporary
                 / ("rots-store-" + std::to_string(stamp) + "-" + std::to_string(attempt));
             if (disk::create_directory(candidate, error)) {
                 root = candidate;

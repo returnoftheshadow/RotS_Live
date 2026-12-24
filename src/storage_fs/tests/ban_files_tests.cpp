@@ -5,6 +5,7 @@ namespace {
 using namespace rots::storage_fs;
 using namespace rots::storage_ports;
 using BanFilesTest = testing_support::ScratchTree;
+using GuardResult = StoreResult<std::unique_ptr<TransactionGuard>>;
 
 constexpr std::size_t MAX_BYTES = 1024;
 
@@ -20,7 +21,7 @@ TEST_F(BanFilesTest, SavesOwnedRestrictionsAndAbortsTheEntireBatchOnAnInvalidRep
         AtomicFileStore files(root, *this);
         BanFiles adapter(files, MAX_BYTES, { });
         BanStore& port = adapter;
-        const auto started = files.begin_write();
+        const GuardResult started = files.begin_write();
         ASSERT_TRUE(started);
         BanStore::Records restrictions;
         restrictions.entries = { { "A", "X", 2, 11 }, { "z", "Y", 3, 7 }, { "B", "Z", 1, 7 } };
@@ -37,30 +38,30 @@ TEST_F(BanFilesTest, SavesOwnedRestrictionsAndAbortsTheEntireBatchOnAnInvalidRep
     AtomicFileStore reopened(root, *this);
     BanFiles adapter(reopened, MAX_BYTES, { });
     BanStore& port = adapter;
-    const auto saved = port.load_bans();
+    const StoreResult<BanStore::Records> saved = port.load_bans();
     ASSERT_TRUE(saved);
     ASSERT_EQ(saved.value()->entries.size(), 3u);
     EXPECT_EQ(saved.value()->entries[0].site, "z");
     EXPECT_EQ(saved.value()->entries[1].site, "B");
     EXPECT_EQ(saved.value()->entries[2].site, "A");
     ASSERT_TRUE(reopened.replace("other", "unchanged"));
-    const auto attempt = reopened.begin_write();
+    const GuardResult attempt = reopened.begin_write();
     ASSERT_TRUE(attempt);
-    auto& batch = **attempt.value();
+    TransactionGuard& batch = **attempt.value();
     ASSERT_TRUE(reopened.stage(batch, "other", "replacement"));
-    auto weaker = *saved.value();
+    BanStore::Records weaker = *saved.value();
     weaker.entries[0].level = 1;
     weaker.entries.back().actor.clear();
-    const auto failed = port.save_bans(batch, weaker);
+    const StoreStatus failed = port.save_bans(batch, weaker);
     ASSERT_FALSE(failed);
     EXPECT_EQ(*failed.error(), StoreError::INVALID_ARGUMENT);
-    const auto result = batch.commit();
+    const StoreStatus result = batch.commit();
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::ABORTED);
     EXPECT_EQ(bytes("other"), "unchanged");
     EXPECT_EQ(bytes("badsites.json"), EXPECTED);
 
-    const auto clear = reopened.begin_write();
+    const GuardResult clear = reopened.begin_write();
     ASSERT_TRUE(clear);
     ASSERT_TRUE(port.save_bans(**clear.value(), { }));
     EXPECT_EQ(bytes("badsites.json"), EXPECTED);

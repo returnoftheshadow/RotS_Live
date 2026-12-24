@@ -52,7 +52,7 @@ public:
     // changes its ID or level. All existing snapshots expire once it is published, even in part.
     [[nodiscard]] StoreStatus commit_character_change(TransactionGuard& batch)
     {
-        const auto result = commit_unindexed_change(batch);
+        const StoreStatus result = commit_unindexed_change(batch);
         if (published(result)) {
             invalidate_character_indexes();
         }
@@ -63,7 +63,7 @@ public:
     // every listed name, owner, ID and level alone. Snapshots expire only if it stops halfway.
     [[nodiscard]] StoreStatus commit_unindexed_change(TransactionGuard& batch)
     {
-        const auto result = batch.commit();
+        const StoreStatus result = batch.commit();
         if (!result && *result.error() == StoreError::RECOVERY_REQUIRED) {
             invalidate_character_indexes();
             halted_revision = revision;
