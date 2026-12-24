@@ -6,6 +6,7 @@ failed-login notice, new character names, and the roster's selection, sort and f
 
 from __future__ import annotations
 
+import json
 import re
 import time
 
