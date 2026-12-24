@@ -1,10 +1,12 @@
 """Compare the expanded deploy Makefile with the CMake server inventory."""
 
 import argparse
+import json
 import re
 import shlex
 import subprocess
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -24,8 +26,44 @@ def inventory(text: str) -> dict[str, Counter[str]]:
     return result
 
 
+def optimization_level(words: Iterable[str]) -> str:
+    """Return the optimization option among a compile command's words: the last one, or -O0."""
+    level = "-O0"
+    for word in words:
+        if word.startswith("-O"):
+            level = word
+    return level
+
+
+def optimization_levels(commands: Iterable[str], sources: Iterable[str]) -> dict[str, str]:
+    """Return the optimization option that commands compile each of sources with.
+
+    Raise ValueError when no command compiles a source.
+    """
+    levels = {}
+    remaining = set(sources)
+    for command in commands:
+        words = shlex.split(command)
+        if "-c" not in words:
+            continue
+
+        level = optimization_level(words)
+        for source in list(remaining):
+            if any(word == source or word.endswith(f"/src/{source}") for word in words):
+                levels[source] = level
+                remaining.remove(source)
+
+    if remaining:
+        raise ValueError(f"No command compiles {sorted(remaining)}")
+
+    return levels
+
+
 def main() -> None:
-    """Fail if either build drops or adds sources, include paths or compile flags."""
+    """Fail if either build drops or adds sources, include paths or compile flags.
+
+    Optimization is compared for each source, because only the component libraries have it.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     arguments = parser.parse_args()
@@ -41,6 +79,16 @@ def main() -> None:
             missing = values - actual[name]
             extra = actual[name] - values
             differences.append(f"{name}: missing {missing}, extra {extra}")
+
+    if expected["SOURCES"] == actual["SOURCES"]:
+        cmake_entries = json.loads((arguments.build / "compile_commands.json").read_text(encoding="utf-8"))
+        cmake_commands = [entry["command"] for entry in cmake_entries]
+        make_output = subprocess.check_output(["make", "-C", source, "-Bn", "all"], text=True)
+        cmake_levels = optimization_levels(cmake_commands, expected["SOURCES"])
+        make_levels = optimization_levels(make_output.splitlines(), expected["SOURCES"])
+        for name, cmake_level in sorted(cmake_levels.items()):
+            if make_levels[name] != cmake_level:
+                differences.append(f"{name}: CMake uses {cmake_level}, Make uses {make_levels[name]}")
 
     if differences:
         raise SystemExit("\n".join(differences))

@@ -309,10 +309,14 @@ recorded copy may move, or all copies may change alike, but not both in one pull
 **Conflicting inline functions.** `scripts/inline_functions.py` fails when two object files define
 one inline function with different bodies. An ordinary function with the inline one's name counts
 too. The linker keeps one of them without a warning, so behaviour would depend on what is linked
-and in which order. Run it on a finished build in the 32-bit environment:
+and in which order. Run it in the 32-bit environment, on a build whose libraries are not optimized,
+because optimizing changes the code it compares. Only the libraries compile again:
 
 ```sh
+cmake -S src -B build -DROTS_LIBRARY_OPTIMIZATION=-O0
+cmake --build build
 python3 scripts/inline_functions.py build
+cmake -S src -B build -DROTS_LIBRARY_OPTIMIZATION=-O2
 ```
 
 It compares the compiled code of every production object. Where the code differs, it reports a
@@ -323,6 +327,19 @@ differs only because two files give one class name to different types. The fix i
 one header, or an anonymous namespace for a helper private to one file.
 `KNOWN_DIFFERENCES` in the script names temporary exceptions, and the check fails once an entry is
 no longer needed.
+
+## Optimization
+
+The server build compiles the component libraries with `-O2` and the older server code without
+optimization. The older code still has places that can write past a buffer, and with optimization
+Ubuntu's compiler makes such a write stop the server. Those places need checking first.
+
+- CMake sets this in `ROTS_LIBRARY_OPTIMIZATION`, and `src/Makefile` in `ROTS_LIBRARY_CXXFLAGS`.
+  `makefile_parity.py` compares the option used for every source file, so change both together.
+- To step through a library in a debugger, configure with `-DROTS_LIBRARY_OPTIMIZATION=-O0`, or run
+  `make -C src clean all CXXFLAGS="-g -O0"`.
+- Code in a library's headers is compiled into the files that include it, with their setting.
+- A new library needs nothing extra: `rots_leaf` and its `component.mk` include it.
 
 ## Verification and maintenance
 
@@ -339,8 +356,9 @@ python3 scripts/component_graph.py build
 python3 scripts/copied_functions_tests.py
 python3 scripts/copied_functions.py
 python3 scripts/inline_functions_tests.py
-python3 scripts/inline_functions.py build
 ```
+
+Then check the inline functions as described above.
 
 Run the separate deployment build on a disposable source copy with
 `make -C src clean`, `make -C src all -j2` and `make -C src clean`.
@@ -481,8 +499,8 @@ and the portable writer rejects a nonzero slot 126 instead of moving it.
 
 **Direct codec.** Character and inventory files have a second, hand-written codec,
 `character_direct.cpp` and `inventory_direct.cpp`, beside the DOM `schema()` path. It exists
-because production runs `-O0 -m32`, where saving 40 characters through today's DOM path takes
-about fifteen times as long as through the direct codec. On 2026-12-20,
+because without optimization saving 40 characters through the DOM path took about fifteen times
+as long as through the direct codec. On 2026-12-20,
 `persistence_perf_benchmark`'s `repo.save (40 clean)` row took 3.25 s through the DOM path and
 0.22 s through the direct codec, in the Ubuntu 22.04 Docker image on an otherwise idle Apple
 Silicon Mac. The DOM figure came from a local, uncommitted change that skipped
@@ -493,7 +511,7 @@ The direct codec must produce the same records and the same canonical bytes for 
 unchanged sources, and in-place integer edits; canonical sources edited with new keys are
 rewritten in full canonical order. Any file it can't handle falls back to the DOM path. The parity
 tests in `player_codec_tests.cpp` check both requirements: the two decoders give the same record,
-and the two encoders give the same bytes. **Exit condition:** when the server builds optimized,
+and the two encoders give the same bytes. **Exit condition:** the libraries now build optimized, so
 re-measure both paths, and retire the direct codec if the DOM path's save is within an agreed
 margin of the direct codec's.
 

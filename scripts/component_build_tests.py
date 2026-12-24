@@ -479,6 +479,26 @@ class ComponentBuildTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parity.inventory("SOURCES = $(NOT_EXPANDED)")
 
+    def test_optimization_levels_name_every_source_that_the_builds_treat_differently(self) -> None:
+        cmake_commands = [
+            "g++ -O2 -g -o json.o -c /work/src/json/json_reader.cpp",
+            "g++ -g -o banker.o -c /work/src/mob_progs/banker.cpp",
+        ]
+        make_commands = [
+            "g++ -g -c json/json_reader.cpp -o json/json_reader.o",
+            "g++ -O0 -O2 -g -c mob_progs/banker.cpp -o mob_progs/banker.o",
+        ]
+        sources = ["json/json_reader.cpp", "mob_progs/banker.cpp"]
+        cmake_levels = parity.optimization_levels(cmake_commands, sources)
+        make_levels = parity.optimization_levels(make_commands, sources)
+        self.assertEqual({"json/json_reader.cpp": "-O2", "mob_progs/banker.cpp": "-O0"}, cmake_levels)
+        # The last option wins, as it does in the compiler.
+        self.assertEqual({"json/json_reader.cpp": "-O0", "mob_progs/banker.cpp": "-O2"}, make_levels)
+
+    def test_optimization_levels_reject_a_source_that_no_command_compiles(self) -> None:
+        with self.assertRaisesRegex(ValueError, "zone.cpp"):
+            parity.optimization_levels(["g++ -c otherzone.cpp -o otherzone.o"], ["zone.cpp"])
+
     def _run_main(self, argv: Sequence[str]) -> tuple[str, str]:
         """Run component_graph.main at this test's root; return captured stdout and stderr."""
         stdout = io.StringIO()

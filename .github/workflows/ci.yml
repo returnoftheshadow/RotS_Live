@@ -142,11 +142,16 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci python3 scripts/component_graph.py build --annotate
 
+      # Last, because it rebuilds the component libraries without optimization: an optimized copy
+      # of a function cannot be compared with one that is not.
       - name: Check inline functions that share a name
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci bash -c
-          'python3 scripts/inline_functions_tests.py && python3 scripts/inline_functions.py build'
+          'python3 scripts/inline_functions_tests.py &&
+          cmake -S src -B build -DROTS_LIBRARY_OPTIMIZATION=-O0 &&
+          cmake --build build --parallel 4 &&
+          python3 scripts/inline_functions.py build'
 
   native-components:
     name: Standalone C++ libraries on ${{ matrix.os }}
