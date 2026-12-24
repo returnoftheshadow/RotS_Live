@@ -647,7 +647,7 @@ protected:
         banker_config_rebuild(0, nullptr); /* erases the registry entry */
         bank_set_clock(nullptr);
         bank_set_character_saver(nullptr);
-        const auto defaults = rots::boot_options::defaults();
+        const rots::boot_options::Values defaults = rots::boot_options::defaults();
         for (std::size_t index = 0; index < defaults.entries.size(); ++index) {
             const auto option = static_cast<rots::boot_options::OptionId>(index);
             game_boot_options.set_running_for_tests(option, defaults[option]);

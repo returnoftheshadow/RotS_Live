@@ -24,7 +24,7 @@ namespace {
 void clear_test_bans()
 {
     while (ban_list) {
-        auto* entry = ban_list;
+        ban_list_element* entry = ban_list;
         ban_list = entry->next;
         free_function(entry);
     }
@@ -59,19 +59,19 @@ protected:
     // Verify every column, the reverse list order and the absence of any extra rows.
     void check_loaded_rows()
     {
-        const auto* newest = ban_list;
+        const ban_list_element* newest = ban_list;
         ASSERT_NE(newest, nullptr);
         EXPECT_EQ(newest->type, 3);
         EXPECT_STREQ(newest->site, "edge.example");
         EXPECT_EQ(newest->date, 333);
         EXPECT_STREQ(newest->name, "Arin");
-        const auto* middle = newest->next;
+        const ban_list_element* middle = newest->next;
         ASSERT_NE(middle, nullptr);
         EXPECT_EQ(middle->type, 2);
         EXPECT_STREQ(middle->site, "example");
         EXPECT_EQ(middle->date, 222);
         EXPECT_STREQ(middle->name, "Bele");
-        const auto* oldest = middle->next;
+        const ban_list_element* oldest = middle->next;
         ASSERT_NE(oldest, nullptr);
         EXPECT_EQ(oldest->type, 1);
         EXPECT_STREQ(oldest->site, ".net");
@@ -90,7 +90,7 @@ TEST_F(LegacyBan, MissingFileReportsAnOpenErrorWithoutCreatingIt)
 {
     testing::internal::CaptureStderr();
     load_banned();
-    const auto diagnostic = testing::internal::GetCapturedStderr();
+    const std::string diagnostic = testing::internal::GetCapturedStderr();
     EXPECT_NE(diagnostic.find("Unable to open banfile"), std::string::npos);
     EXPECT_EQ(ban_list, nullptr);
     std::error_code error;
@@ -144,7 +144,7 @@ TEST_F(LegacyBan, FailedSaveReportsTheErrorAndLeavesRestrictionsInMemory)
     ASSERT_TRUE(blocker.good());
     testing::internal::CaptureStderr();
     write_ban_list();
-    const auto diagnostic = testing::internal::GetCapturedStderr();
+    const std::string diagnostic = testing::internal::GetCapturedStderr();
     EXPECT_NE(diagnostic.find("write_ban_list"), std::string::npos);
     check_loaded_rows();
 }

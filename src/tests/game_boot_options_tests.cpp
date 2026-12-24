@@ -127,7 +127,7 @@ using BootOptions = BootOptionsPortableTest;
 
 TEST_F(BootOptions, MissingFileLoadsDefaults)
 {
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS), 10);
     EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BANK_SLOTS), 10);
@@ -136,7 +136,7 @@ TEST_F(BootOptions, MissingFileLoadsDefaults)
 TEST_F(BootOptions, ARebootSettingWritesTheFileButNotTheRunningValue)
 {
     using rots::boot_options::OptionId;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(OptionId::DAILY_REBOOT_HOUR_UTC, 7, &error, path.c_str())) << error;
@@ -159,7 +159,7 @@ TEST_F(BootOptions, EveryOtherSettingTakesEffectWhenSetAndIsInTheFile)
         { OptionId::PERF_TIMER, 0 },
     };
     ASSERT_EQ(std::size(changes) + 1, static_cast<std::size_t>(OptionId::COUNT)) << "a new setting is not covered";
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     for (const auto& change : changes) {
@@ -178,7 +178,7 @@ TEST_F(BootOptions, ATextSettingTakesEffectWhenSetAndKeepsTheNumbers)
     using rots::boot_options::OptionId;
     using rots::boot_options::TextOptionId;
     const TempLib live;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(OptionId::BANK_SLOTS, 30, &error, path.c_str())) << error;
@@ -199,7 +199,7 @@ TEST_F(BootOptions, ATextSettingRefusesBadValuesAndAnUnreadableFile)
     using rots::boot_options::MAX_TEXT_VALUE_LENGTH;
     using rots::boot_options::TextOptionId;
     const TempLib live;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     EXPECT_FALSE(game_boot_options.set(TextOptionId::LIVE_LIB, "a\tb", &error, path.c_str()));
@@ -222,7 +222,7 @@ TEST_F(BootOptions, LiveLibRefusesAFolderWithoutObjectFiles)
 {
     using rots::boot_options::TextOptionId;
     const TempLib live;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(TextOptionId::LIVE_LIB, live.path(), &error, path.c_str())) << error;
@@ -249,7 +249,7 @@ TEST_F(BootOptions, LiveLibRefusesThisPortsOwnLib)
     using rots::boot_options::TextOptionId;
     const TempLib own;
     const TempLib live;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::error_code error;
     const std::filesystem::path before = std::filesystem::current_path(error);
@@ -276,7 +276,7 @@ TEST_F(BootOptions, LiveLibRefusesThisPortsOwnLib)
 
 TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
 {
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     EXPECT_EQ(gameoptions_screen(),
         "Setting                  Now  Default  Range     What it does\n"
@@ -296,7 +296,7 @@ TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
     using rots::boot_options::OptionId;
     using rots::boot_options::TextOptionId;
     const TempLib live;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(OptionId::DAILY_REBOOT_HOUR_UTC, 11, &error, path.c_str())) << error;
@@ -313,7 +313,7 @@ TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
 TEST_F(BootOptions, ListFitsTheScreenWithTheWidestValues)
 {
     using rots::boot_options::OptionId;
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
@@ -329,7 +329,7 @@ TEST_F(BootOptions, ListFitsTheScreenWithTheWidestValues)
 
 TEST_F(BootOptions, SetRefusesOutOfRangeAndLeavesTheFileAlone)
 {
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
     EXPECT_FALSE(game_boot_options.set(rots::boot_options::OptionId::BANK_SLOTS, 101, &error, path.c_str()));
@@ -340,7 +340,7 @@ TEST_F(BootOptions, SetRefusesOutOfRangeAndLeavesTheFileAlone)
 
 TEST_F(BootOptions, SetIsRefusedWhileTheFileOnDiskWasUnreadableAtBoot)
 {
-    const auto path = m_temp_dir.file_path("options.json").string();
+    const std::string path = m_temp_dir.file_path("options.json").string();
     {
         std::ofstream out(path);
         out << "{ \"bank_slots\": 20, \"daily_reboot_hour_utc\": \"5\" }";
@@ -375,9 +375,9 @@ TEST_F(BootOptionsPortableTest, Int32OverflowIsNoLongerUnreadableOn32Bit)
     };
 
     for (size_t i = 0; i < 2; ++i) {
-        const auto decoded = parse(inputs[i]);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const rots::boot_options::ParseResult decoded = parse(inputs[i]);
+        const rots::boot_options::Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[rots::boot_options::OptionId::BANK_SLOTS], 10) << inputs[i];
         EXPECT_EQ(parsed[rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC], 7)
             << "valid sibling key must no longer be discarded: " << inputs[i];
@@ -450,9 +450,9 @@ TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
     };
 
     for (size_t i = 0; i < 2; ++i) {
-        const auto decoded = parse(inputs[i]);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const rots::boot_options::ParseResult decoded = parse(inputs[i]);
+        const rots::boot_options::Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[rots::boot_options::OptionId::BANK_SLOTS], 10) << inputs[i];
         EXPECT_EQ(parsed[rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC], 10) << inputs[i];
         ASSERT_EQ(warnings.size(), 1u) << inputs[i];
@@ -489,11 +489,11 @@ TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
 
 TEST_F(BootOptionsPortableTest, FailedOpenAndRenameKeepPriorPendingEdits)
 {
-    const auto file = m_temp_dir.file_path("options");
-    const auto blocked = m_temp_dir.file_path("blocked");
-    const auto temporary = m_temp_dir.file_path("blocked.tmp");
-    const auto filename = file.string();
-    const auto destination = blocked.string();
+    const std::filesystem::path file = m_temp_dir.file_path("options");
+    const std::filesystem::path blocked = m_temp_dir.file_path("blocked");
+    const std::filesystem::path temporary = m_temp_dir.file_path("blocked.tmp");
+    const std::string filename = file.string();
+    const std::string destination = blocked.string();
     game_boot_options.load(filename.c_str());
     std::string error;
     ASSERT_TRUE(game_boot_options.set(rots::boot_options::OptionId::BANK_SLOTS, 19, &error, filename.c_str()));
@@ -530,7 +530,7 @@ TEST_F(BootOptionsPortableTest, DeliversOrderedWarningsAndRollsThemBackOnMalform
     };
     Recorder recorder;
     BootOptionsHostAdapter adapter(recorder);
-    const auto path = m_temp_dir.file_path("options").string();
+    const std::string path = m_temp_dir.file_path("options").string();
     std::ofstream(path) << R"({"unknown":true,"bank_slots":101,"daily_reboot_hour_utc":8})";
     adapter.load(path.c_str());
     EXPECT_FALSE(adapter.file_unreadable());
@@ -594,7 +594,7 @@ TEST_F(BootOptions, StaffCommandListsSettingsAndSaysWhenAChangeTakesEffect)
     EXPECT_EQ("live_lib set to " + spaced_path + ".\n\rIt takes effect now.\n\r", command("live_lib " + spaced_path + "  "));
     EXPECT_NE(std::string::npos, command("").find("\n\rlive_lib: " + spaced_path + "\n\r"));
     EXPECT_EQ("live_lib set to empty.\n\rIt takes effect now.\n\r", command("live_lib none"));
-    const auto listing = command("");
+    const std::string listing = command("");
     EXPECT_EQ(0u, listing.find("Setting                  Now  Default  Range     What it does\n\r"));
     EXPECT_NE(std::string::npos, listing.find("bank_slots                42       10  1-100     Item slots in each vault\n\r")) << listing;
     EXPECT_NE(std::string::npos,
@@ -614,9 +614,9 @@ TEST_F(BootOptions, StaffCommandListsSettingsAndSaysWhenAChangeTakesEffect)
 TEST_F(BootOptions, DistinguishesAnEmptyFileFromAnOpenedPathThatCannotBeRead)
 {
     using rots::boot_options::OptionId;
-    const auto empty = m_temp_dir.file_path("empty").string();
-    const auto folder = m_temp_dir.file_path("folder");
-    const auto unreadable = folder.string();
+    const std::string empty = m_temp_dir.file_path("empty").string();
+    const std::filesystem::path folder = m_temp_dir.file_path("folder");
+    const std::string unreadable = folder.string();
     std::error_code status;
     ASSERT_TRUE(std::filesystem::create_directory(folder, status)) << status.message();
     ASSERT_TRUE(std::ofstream(empty).good());
@@ -640,7 +640,7 @@ TEST_F(BootOptions, DistinguishesAnEmptyFileFromAnOpenedPathThatCannotBeRead)
 TEST_F(BootOptions, BlocksReplacementWhenFileStatusFailsAndRecoversAfterRemoval)
 {
     using rots::boot_options::OptionId;
-    const auto path = m_temp_dir.file_path("options");
+    const std::filesystem::path path = m_temp_dir.file_path("options");
     // A loop makes the status query fail even when the test runs as root.
     std::error_code status;
     std::filesystem::create_symlink(path.filename(), path, status);

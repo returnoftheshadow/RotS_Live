@@ -195,7 +195,7 @@ int expected_ability(const char_data* character, int second_draw)
     for (const int profession : PROFESSIONS) {
         highest = std::max(highest, GET_PROF_COOF(profession, character));
     }
-    const auto strongest_count = std::count_if(PROFESSIONS.begin(), PROFESSIONS.end(),
+    const std::ptrdiff_t strongest_count = std::count_if(PROFESSIONS.begin(), PROFESSIONS.end(),
         [&](int profession) -> bool { return GET_PROF_COOF(profession, character) == highest; });
 
     int chances = 0;

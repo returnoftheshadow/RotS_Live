@@ -65,14 +65,14 @@ public:
         std::error_code error;
         original = filesystem::current_path(error);
         ASSERT_FALSE(error);
-        const auto temporary = filesystem::temp_directory_path(error);
+        const filesystem::path temporary = filesystem::temp_directory_path(error);
         ASSERT_FALSE(error);
         std::random_device random;
-        const auto suffix = random();
-        const auto candidate = temporary / ("rots-boot-" + std::to_string(suffix));
+        const std::random_device::result_type suffix = random();
+        const filesystem::path candidate = temporary / ("rots-boot-" + std::to_string(suffix));
         ASSERT_TRUE(filesystem::create_directory(candidate, error));
         root = candidate;
-        const auto fixture = rots_tests::world_fixture("");
+        const filesystem::path fixture = rots_tests::world_fixture("");
         filesystem::copy(fixture, root / "world", filesystem::copy_options::recursive, error);
         ASSERT_FALSE(error) << error.message();
         filesystem::current_path(root, error);
@@ -137,15 +137,15 @@ void add_references()
         "2 3 4 1100 -7\nE\nfirst~\none~\nE\nlast~\ntwo~\nA 4 -2\n"
         "#1107\nskin~\na skin~\nskin~\n~\n0 0 0\n0 0 0 0 0\n0 55 0\n0 0 0 0 0 1106 1\n"
         "#1108\nbad~\na bad skin~\nbad~\n~\n0 0 0\n0 0 0 0 0\n0 0 0\n0 0 0 0 0 1107 2\n#99999\n");
-    auto zone = read_bytes("world/zon/11.zon");
-    const auto stop = zone.find("\nS\n");
+    std::string zone = read_bytes("world/zon/11.zon");
+    const std::size_t stop = zone.find("\nS\n");
     ASSERT_NE(std::string::npos, stop);
     zone.insert(stop,
         "\nP 0 1999 1107 0 0 0 0\nM 1 1998 1999 0 0 0 1 1\nL 0 4 0 -1 0 0\n"
         "K 0 0 1107 1997 0 0 0 0\nA 0 5 0 1105 0 0\nO 0 1106 -1 0 0 0\nD 0 1102 1 2 0 0");
     write_bytes("world/zon/11.zon", zone);
-    auto shop = read_bytes("world/shp/11.shp");
-    const auto product = shop.find("-1");
+    std::string shop = read_bytes("world/shp/11.shp");
+    const std::size_t product = shop.find("-1");
     ASSERT_NE(std::string::npos, product);
     shop.replace(product, 2, "1107");
     write_bytes("world/shp/11.shp", shop);
@@ -168,7 +168,7 @@ bool same_text(std::string_view actual, const char* expected)
 
 void compare_extras(const std::vector<WorldExtra>& extras, const extra_descr_data* expected)
 {
-    for (const auto& extra : extras) {
+    for (const WorldExtra& extra : extras) {
         ASSERT_NE(nullptr, expected);
         EXPECT_TRUE(same_text(extra.keyword, expected->keyword));
         EXPECT_TRUE(same_text(extra.description, expected->description));
@@ -179,7 +179,7 @@ void compare_extras(const std::vector<WorldExtra>& extras, const extra_descr_dat
 
 void compare_room(const WorldCatalog::Room& compiled, const room_data& expected)
 {
-    const auto& room = compiled.definition;
+    const WorldRoomDef& room = compiled.definition;
     EXPECT_TRUE(room.number.value() == expected.number);
     EXPECT_TRUE(same_text(room.name, expected.name));
     EXPECT_TRUE(same_text(room.description, expected.description));
@@ -188,8 +188,8 @@ void compare_room(const WorldCatalog::Room& compiled, const room_data& expected)
     EXPECT_TRUE(room.sector == expected.sector_type);
     EXPECT_TRUE(room.level == expected.level);
     compare_extras(room.extras, expected.ex_description);
-    const auto* affect = expected.affected;
-    for (const auto& effect : room.effects) {
+    const affected_type* affect = expected.affected;
+    for (const WorldRoomDef::Effect& effect : room.effects) {
         ASSERT_NE(nullptr, affect);
         EXPECT_TRUE(effect.type == affect->type);
         EXPECT_TRUE(effect.location == affect->location);
@@ -202,11 +202,11 @@ void compare_room(const WorldCatalog::Room& compiled, const room_data& expected)
     ASSERT_EQ(room.exits.size(), compiled.destinations.size());
     std::array<bool, NUM_OF_DIRS> present { };
     for (std::size_t index = 0; index < room.exits.size(); ++index) {
-        const auto& exit = room.exits[index];
+        const WorldRoomDef::Exit& exit = room.exits[index];
         ASSERT_TRUE(exit.direction >= 0 && exit.direction < NUM_OF_DIRS);
         EXPECT_FALSE(present[exit.direction]);
         present[exit.direction] = true;
-        const auto* direction = expected.dir_option[exit.direction];
+        const room_direction_data* direction = expected.dir_option[exit.direction];
         ASSERT_NE(nullptr, direction);
         EXPECT_TRUE(same_text(exit.description, direction->general_description));
         EXPECT_TRUE(same_text(exit.keyword, direction->keyword));
@@ -281,7 +281,7 @@ void compare_object(const WorldObjDef& item, const obj_data& expected)
     EXPECT_TRUE(same_text(item.description, expected.description));
     EXPECT_TRUE(same_text(item.action, expected.action_description));
     compare_extras(item.extras, expected.ex_description);
-    const auto& stats = expected.obj_flags;
+    const obj_flag_data& stats = expected.obj_flags;
     EXPECT_TRUE(item.type == stats.type_flag);
     EXPECT_TRUE(item.flags == stats.extra_flags);
     EXPECT_TRUE(item.wear == stats.wear_flags);
@@ -307,7 +307,7 @@ void compare_object(const WorldObjDef& item, const obj_data& expected)
 
 void compare_zone(const WorldCatalog::Zone& compiled, const zone_data& expected)
 {
-    const auto& zone = compiled.definition;
+    const WorldZoneDef& zone = compiled.definition;
     EXPECT_TRUE(zone.number.value() == expected.number);
     EXPECT_TRUE(same_text(zone.name, expected.name));
     EXPECT_TRUE(same_text(zone.description, expected.description));
@@ -319,8 +319,8 @@ void compare_zone(const WorldCatalog::Zone& compiled, const zone_data& expected)
     EXPECT_TRUE(zone.top == expected.top);
     EXPECT_TRUE(zone.lifespan == expected.lifespan);
     EXPECT_TRUE(zone.mode == expected.reset_mode);
-    const auto* owner = expected.owners;
-    for (const auto number : zone.owners) {
+    const owner_list* owner = expected.owners;
+    for (const int number : zone.owners) {
         ASSERT_NE(nullptr, owner);
         EXPECT_TRUE(number == owner->owner);
         owner = owner->next;
@@ -331,8 +331,8 @@ void compare_zone(const WorldCatalog::Zone& compiled, const zone_data& expected)
     ASSERT_EQ(zone.commands.size(), static_cast<std::size_t>(expected.cmdno));
     ASSERT_EQ(zone.commands.size(), compiled.bad_arguments.size());
     for (std::size_t index = 0; index < zone.commands.size(); ++index) {
-        const auto& command = zone.commands[index];
-        const auto& row = expected.cmd[index];
+        const WorldZoneDef::Command& command = zone.commands[index];
+        const reset_com& row = expected.cmd[index];
         EXPECT_TRUE(command.opcode == row.command);
         EXPECT_TRUE(command.condition == row.if_flag);
         EXPECT_TRUE(compiled.bad_arguments[index] == row.bad_arg);
@@ -348,8 +348,8 @@ void compare_script(const WorldScriptDef& script, const script_head& expected)
     EXPECT_TRUE(same_text(script.name, expected.name));
     EXPECT_TRUE(same_text(script.source, expected.description));
     const script_data* previous = nullptr;
-    const auto* row = expected.script;
-    for (const auto& command : script.commands) {
+    const script_data* row = expected.script;
+    for (const WorldScriptDef::Instruction& command : script.commands) {
         ASSERT_NE(nullptr, row);
         EXPECT_TRUE(previous == row->prev);
         EXPECT_TRUE(command.opcode == row->command_type);
@@ -366,7 +366,7 @@ void compare_script(const WorldScriptDef& script, const script_head& expected)
 
 void compare_shop(const WorldCatalog::Shop& compiled, const shop_data& expected)
 {
-    const auto& shop = compiled.definition;
+    const WorldShopDef& shop = compiled.definition;
     EXPECT_TRUE(compiled.keeper == expected.keeper);
     EXPECT_TRUE(shop.stock == expected.stock_room);
     EXPECT_TRUE(compiled.stock.value() == real_room(expected.stock_room));
@@ -411,14 +411,14 @@ public:
 void compare_catalog(BootDiagnostics& diagnostics)
 {
     std::error_code error;
-    const auto root = filesystem::current_path(error);
+    const filesystem::path root = filesystem::current_path(error);
     ASSERT_FALSE(error);
     rots::storage_fs::AtomicFileStore storage(root, diagnostics);
     rots::storage_fs::WorldFiles files(storage, diagnostics);
-    const auto result = rots::world_catalog::WorldCompiler::compile(files, diagnostics);
+    const rots::storage_ports::StoreResult<WorldCatalog> result = rots::world_catalog::WorldCompiler::compile(files, diagnostics);
     ASSERT_TRUE(result);
-    const auto& catalog = *result.value();
-    const auto& tables = catalog.tables();
+    const WorldCatalog& catalog = *result.value();
+    const WorldCatalog::Tables& tables = catalog.tables();
     ASSERT_EQ(top_of_world, static_cast<int>(tables.rooms.size()));
     ASSERT_EQ(top_of_zone_table + 1, static_cast<int>(tables.zones.size()));
     ASSERT_EQ(top_of_mobt + 1, static_cast<int>(tables.mobiles.size()));
@@ -427,21 +427,21 @@ void compare_catalog(BootDiagnostics& diagnostics)
     ASSERT_EQ(num_of_programs, static_cast<int>(tables.programs.size()));
     ASSERT_EQ(number_of_shops, static_cast<int>(tables.shops.size()));
     for (int index = 0; index < top_of_world; ++index) {
-        const auto& room = tables.rooms[index];
-        const auto resolved = catalog.resolve_load_room(room.definition.number);
+        const WorldCatalog::Room& room = tables.rooms[index];
+        const rots::domain_ids::RoomRnum resolved = catalog.resolve_load_room(room.definition.number);
         EXPECT_TRUE(resolved.value() == real_room(world[index].number));
         compare_room(room, world[index]);
     }
 
     for (int index = 0; index <= top_of_mobt; ++index) {
-        const auto& mobile = tables.mobiles[index];
+        const WorldMobDef& mobile = tables.mobiles[index];
         EXPECT_TRUE(mobile.number.value() == mob_index[index].virt);
         EXPECT_TRUE(catalog.mobile_index(mobile.number) == real_mobile(mob_index[index].virt));
         compare_mobile(mobile, mob_proto[index]);
     }
 
     for (int index = 0; index <= top_of_objt; ++index) {
-        const auto& item = tables.objects[index];
+        const WorldObjDef& item = tables.objects[index];
         EXPECT_TRUE(item.number.value() == obj_index[index].virt);
         EXPECT_TRUE(catalog.object_index(item.number) == real_object(obj_index[index].virt));
         compare_object(item, obj_proto[index]);
@@ -497,13 +497,13 @@ template <class Definition, class Edit>
 void stage_edit(rots::storage_fs::WorldFiles& files,
     rots::storage_ports::TransactionGuard& transaction, WorldFormat family, Edit edit)
 {
-    const auto keys = files.index(family);
+    const rots::storage_ports::StoreResult<std::vector<rots::storage_ports::WorldDefinitionStore::DocumentKey>> keys = files.index(family);
     ASSERT_TRUE(keys);
     ASSERT_EQ(1u, keys.value()->size());
-    const auto& key = keys.value()->front();
-    const auto loaded = files.load(key);
+    const rots::storage_ports::WorldDefinitionStore::DocumentKey& key = keys.value()->front();
+    const rots::storage_ports::StoreResult<WorldDocument> loaded = files.load(key);
     ASSERT_TRUE(loaded);
-    auto document = *loaded.value();
+    WorldDocument document = *loaded.value();
     auto* file = std::get_if<WorldFileDocument<Definition>>(&document);
     ASSERT_NE(nullptr, file);
     ASSERT_FALSE(file->records.empty());
@@ -518,14 +518,14 @@ void check_edited_world()
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
     std::error_code error;
-    const auto root = filesystem::current_path(error);
+    const filesystem::path root = filesystem::current_path(error);
     ASSERT_FALSE(error);
     BootDiagnostics diagnostics;
     rots::storage_fs::AtomicFileStore storage(root, diagnostics);
     rots::storage_fs::WorldFiles files(storage, diagnostics);
-    const auto batch = storage.begin_write();
+    const rots::storage_ports::StoreResult<std::unique_ptr<rots::storage_ports::TransactionGuard>> batch = storage.begin_write();
     ASSERT_TRUE(batch);
-    auto& transaction = **batch.value();
+    rots::storage_ports::TransactionGuard& transaction = **batch.value();
     ASSERT_NO_FATAL_FAILURE(stage_edit<WorldRoomDef>(files, transaction, WorldFormat::ROOMS,
         [](auto& room) -> void { room.name = "Dock"; }));
     ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMobDef>(files, transaction, WorldFormat::MOBILES,
@@ -602,7 +602,7 @@ void check_references()
     BootDiagnostics compiled;
     testing::internal::CaptureStderr();
     load_definitions(&compiled);
-    const auto log = testing::internal::GetCapturedStderr();
+    const std::string log = testing::internal::GetCapturedStderr();
     EXPECT_NE(std::string::npos, log.find("Room 1999 does not exist"));
     EXPECT_NE(std::string::npos, log.find("object #1108: base obj 1107 is a skin"));
     const char* diagnostics[] = {
@@ -618,11 +618,11 @@ void check_references()
         "Room 1999 does not exist in database");
     ASSERT_NE(compiled.messages.end(), diagnostic);
     std::size_t cursor = 0;
-    for (const auto* message : diagnostics) {
+    for (const char* message : diagnostics) {
         diagnostic = std::find(diagnostic, compiled.messages.end(), message);
         ASSERT_NE(compiled.messages.end(), diagnostic) << message;
         ++diagnostic;
-        const auto found = log.find(message, cursor);
+        const std::size_t found = log.find(message, cursor);
         ASSERT_NE(std::string::npos, found) << message;
         cursor = found + std::strlen(message);
         EXPECT_EQ('\n', log[cursor]);
@@ -649,7 +649,7 @@ void check_references()
     EXPECT_EQ(4 | PERMAFFECT, world[0].affected->next->bitvector);
     ASSERT_EQ(1, top_of_mobt);
     EXPECT_EQ(1107, mob_index[1].virt);
-    const auto& vendor = mob_proto[1];
+    const char_data& vendor = mob_proto[1];
     EXPECT_STREQ("the vendor", vendor.player.short_descr);
     EXPECT_STREQ("echo", vendor.player.death_cry2);
     EXPECT_EQ(88, vendor.player.corpse_num);
@@ -677,7 +677,7 @@ void check_references()
     EXPECT_EQ(-2, obj_proto[1].affected[0].modifier);
     EXPECT_EQ(0, obj_proto[2].obj_flags.skin_base);
     EXPECT_EQ(0, obj_proto[2].obj_flags.skin_own);
-    const auto& zone = zone_table[0];
+    const zone_data& zone = zone_table[0];
     ASSERT_EQ(10, zone.cmdno);
     EXPECT_EQ(2, zone.cmds_disabled);
     EXPECT_EQ('P', zone.cmd[3].command);
@@ -692,7 +692,7 @@ void check_references()
     EXPECT_EQ(1105, zone.cmd[7].arg3);
     EXPECT_EQ('*', zone.cmd[8].command);
     EXPECT_EQ(1, zone.cmd[9].arg1);
-    const auto* first = script_table[0].script;
+    const script_data* first = script_table[0].script;
     ASSERT_NE(nullptr, first);
     ASSERT_NE(nullptr, first->next);
     EXPECT_EQ(first, first->next->prev);
@@ -726,7 +726,7 @@ void check_record_boundaries()
         "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nS\n");
     index_boot(DB_BOOT_ZON);
     ASSERT_EQ(0, top_of_zone_table);
-    const auto& zone = zone_table[0];
+    const zone_data& zone = zone_table[0];
     ASSERT_EQ(5, zone.cmdno);
     EXPECT_EQ('M', zone.cmd[0].command);
     EXPECT_EQ('M', zone.cmd[1].command);
@@ -801,7 +801,7 @@ TEST_F(WorldBootDeathTest, MissingAlternateIndexReportsItsPathAndExitsWithFailur
     const char* const message = "Error opening index file 'world/wld/index.new'";
     EXPECT_EXIT({
         std::error_code error;
-        const auto fixture_root = rots_tests::world_fixture("..");
+        const filesystem::path fixture_root = rots_tests::world_fixture("..");
         filesystem::current_path(fixture_root, error);
         if (error) {
             std::_Exit(2);
@@ -818,7 +818,7 @@ TEST_F(WorldBootDeathTest, OutOfZoneRoomReportsItsNumberDespiteSuccessExit)
         zone.top = 1199;
         zone_table = &zone;
         top_of_zone_table = 0;
-        auto* file = std::tmpfile();
+        std::FILE* file = std::tmpfile();
         if (!file) {
             std::_Exit(2);
         }
@@ -954,8 +954,8 @@ void check_short_hours()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    auto shop = read_bytes("world/shp/11.shp");
-    const auto last = shop.find("13 18");
+    std::string shop = read_bytes("world/shp/11.shp");
+    const std::size_t last = shop.find("13 18");
     ASSERT_NE(shop.npos, last);
     shop.erase(last + 2, 3);
     write_bytes("world/shp/11.shp", shop);
@@ -975,11 +975,11 @@ void check_special()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    auto mobile = read_bytes("world/mob/11.mob");
-    const auto flags = mobile.find("2\n0 0 M");
+    std::string mobile = read_bytes("world/mob/11.mob");
+    const std::size_t flags = mobile.find("2\n0 0 M");
     ASSERT_NE(std::string::npos, flags);
     mobile.replace(flags, 1, "1");
-    const auto program = mobile.find("150 70 0");
+    const std::size_t program = mobile.find("150 70 0");
     ASSERT_NE(std::string::npos, program);
     mobile.replace(program, 8, "150 70 1101");
     write_bytes("world/mob/11.mob", mobile);
@@ -997,7 +997,7 @@ TEST_F(WorldBootDeathTest, SpecialProceduresKeepTheirProgramNumber)
 // Loads an object whose last line is not a section or an end marker.
 void load_broken_object()
 {
-    auto* file = std::tmpfile();
+    std::FILE* file = std::tmpfile();
     ASSERT_NE(nullptr, file);
     std::fputs(
         "#1106\nkey~\na key~\nKey~\n~\n18 8 1\n1 2 3 4 5\n1 2 3\n1 2 3 4\nbroken\n", file);
@@ -1215,7 +1215,7 @@ TEST_F(WorldBootDeathTest, ReturningToAPreviousZoneReportsBothNumbers)
         zones[1].top = 1299;
         zone_table = zones;
         top_of_zone_table = 1;
-        auto* file = std::tmpfile();
+        std::FILE* file = std::tmpfile();
         if (!file) {
             std::_Exit(2);
         }

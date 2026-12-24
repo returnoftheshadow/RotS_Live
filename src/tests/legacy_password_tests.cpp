@@ -139,7 +139,7 @@ TEST_F(LegacyPassword, OfflineRecoveryReturnsWhatTheServerLoads)
         const std::size_t length = 1 + round % MAX_PWD_LENGTH;
         const std::string password = random_password(random_source, length);
         const std::string text = player_text(saved_password(password));
-        const auto recovered = rots::persistence_codec::recover_legacy_password(text);
+        const std::optional<std::string> recovered = rots::persistence_codec::recover_legacy_password(text);
         ASSERT_TRUE(recovered) << "round " << round;
         ASSERT_EQ(*recovered, loaded_password(text)) << "round " << round;
     }
@@ -152,16 +152,16 @@ TEST_F(LegacyPassword, TheNewHashAcceptsExactlyWhatTheMenuAccepts)
     for (std::size_t length = 1; length <= MAX_PWD_LENGTH; ++length) {
         const std::string password = random_password(random_source, length);
         const std::string text = player_text(saved_password(password));
-        const auto recovered = rots::persistence_codec::recover_legacy_password(text);
+        const std::optional<std::string> recovered = rots::persistence_codec::recover_legacy_password(text);
         ASSERT_TRUE(recovered);
-        const auto secret = hasher.hash(*recovered);
+        const std::optional<rots::account_domain::HashedSecret> secret = hasher.hash(*recovered);
         ASSERT_TRUE(secret);
         const std::string shorter = password.substr(0, length - 1);
         for (const std::string& typed : { password, password + "x", "x" + password, shorter }) {
             if (typed.empty()) {
                 continue; // The menu treats an empty line as cancelling.
             }
-            const auto compared = rots::persistence_codec::significant_legacy_password(typed);
+            const std::string_view compared = rots::persistence_codec::significant_legacy_password(typed);
             EXPECT_EQ(hasher.matches(compared, secret->hash), menu_accepts(text, typed))
                 << "length " << length << ", typed " << typed.size() << " bytes";
         }

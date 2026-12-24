@@ -73,8 +73,8 @@ std::string record(int slot, int number, int level, int timestamp, const char* h
         body_bytes.push_back('\0');
     }
 
-    const auto title_length = title_bytes.size();
-    const auto body_length = body_bytes.size();
+    const std::size_t title_length = title_bytes.size();
+    const std::size_t body_length = body_bytes.size();
     std::string bytes = word(slot);
     bytes += word(number);
     bytes += word(opaque);
@@ -125,10 +125,10 @@ std::string read_file(const char* path)
 void expect_saved(int counter, std::initializer_list<std::string> posts)
 {
     std::string actual = read_file(BINARY);
-    const auto count = posts.size();
+    const std::size_t count = posts.size();
     std::string expected = word(count);
     expected += word(counter);
-    for (const auto& post : posts) {
+    for (const std::string& post : posts) {
         ASSERT_GE(actual.size(), expected.size() + post.size());
         actual.replace(expected.size() + 8, 4, 4, '\0');
         expected += post;
@@ -147,8 +147,8 @@ void expect_files(std::initializer_list<std::string> names)
     filesystem::directory_iterator entry("boards", error);
     const filesystem::directory_iterator end;
     while (!error && entry != end) {
-        const auto& path = entry->path();
-        const auto name = path.generic_string();
+        const filesystem::path& path = entry->path();
+        const std::string name = path.generic_string();
         files.insert(name);
         entry.increment(error);
     }
@@ -208,7 +208,7 @@ void check_catalog()
     for (std::size_t index = 0; index < std::size(CATALOG); ++index) {
         SCOPED_TRACE(index);
         ASSERT_NE(board_info[index], nullptr);
-        const auto& board = *board_info[index];
+        const board_info_type& board = *board_info[index];
         EXPECT_EQ(board.lnum, index);
         EXPECT_EQ(board.vnum, CATALOG[index].vnum);
         EXPECT_STREQ(board.short_name, CATALOG[index].name);
@@ -330,7 +330,7 @@ TEST_F(LegacyBoard, RefusesAnotherPostAtEachCapacityWithoutStartingAnEditor)
         ASSERT_NO_FATAL_FAILURE(write_file(BINARY, bytes));
         load(capacity);
         ASSERT_EQ(board->num_of_msgs, capacity);
-        const auto start = std::string_view(descriptor.output).size();
+        const std::size_t start = std::string_view(descriptor.output).size();
         EXPECT_EQ(dispatch(CMD_WRITE, "No room"), 1);
         EXPECT_EQ(std::string_view(descriptor.output).substr(start), "The board is full.\n\r");
         EXPECT_EQ(board->is_changed, 1);
@@ -346,7 +346,7 @@ TEST_F(LegacyBoard, RefusesAnotherPostAtEachCapacityWithoutStartingAnEditor)
 TEST_F(LegacyBoard, ReassignsSlotsAndPreservesGapsAndAnEmptyStringBody)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     ASSERT_EQ(board->num_of_msgs, 2);
@@ -360,34 +360,34 @@ TEST_F(LegacyBoard, ReassignsSlotsAndPreservesGapsAndAnEmptyStringBody)
     EXPECT_STREQ(msg_storage[0], FIRST_BODY);
     EXPECT_STREQ(msg_storage[1], "");
     board->save_board();
-    const auto first = first_post();
-    const auto second = second_post();
+    const std::string first = first_post();
+    const std::string second = second_post();
     expect_saved(8, { first, second });
 }
 
 TEST_F(LegacyBoard, KeepsTheCounterAfterRemovingTheNewestPostAndReloading)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     ASSERT_EQ(dispatch(CMD_REMOVE, "5"), 1);
-    const auto retained = first_post();
+    const std::string retained = first_post();
     // Never pass an unverified save to the legacy loader.
     ASSERT_NO_FATAL_FAILURE(expect_saved(8, { retained }));
-    const auto prior_index = read_file(INDEX);
-    const auto prior_html = read_file(HTML);
+    const std::string prior_index = read_file(INDEX);
+    const std::string prior_html = read_file(HTML);
     EXPECT_EQ(msg_storage_taken[1], 0);
     load();
     ASSERT_EQ(board->num_of_msgs, 1);
     EXPECT_EQ(board->last_message, 8);
     ASSERT_STREQ(msg_storage[0], FIRST_BODY);
-    const auto before = std::time(nullptr);
+    const std::time_t before = std::time(nullptr);
     ASSERT_EQ(dispatch(CMD_WRITE, "Next"), 1);
-    const auto after = std::time(nullptr);
+    const std::time_t after = std::time(nullptr);
     ASSERT_EQ(board->num_of_msgs, 2);
     EXPECT_EQ(board->last_message, 9);
-    const auto& post = board->msg_index[1];
+    const board_msginfo& post = board->msg_index[1];
     EXPECT_EQ(post.msg_num, 9);
     EXPECT_EQ(post.level, LEVEL_IMPL);
     EXPECT_GE(post.post_time, before);
@@ -414,7 +414,7 @@ TEST_F(LegacyBoard, KeepsTheCounterAfterRemovingTheNewestPostAndReloading)
     EXPECT_EQ(read_file(HTML), prior_html);
     ASSERT_EQ(dispatch(CMD_LOOK, "board"), 1);
     EXPECT_EQ(board->is_changed, 0);
-    const auto published = record(1, 9, LEVEL_IMPL, post.post_time, post.heading, "\n\rBody\n\r");
+    const std::string published = record(1, 9, LEVEL_IMPL, post.post_time, post.heading, "\n\rBody\n\r");
     expect_saved(9, { retained, published });
     EXPECT_NE(read_file(INDEX).find("test.html#Message9"), std::string::npos);
     EXPECT_NE(read_file(HTML).find("<br>Body<br>"), std::string::npos);
@@ -423,21 +423,21 @@ TEST_F(LegacyBoard, KeepsTheCounterAfterRemovingTheNewestPostAndReloading)
 TEST_F(LegacyBoard, RemovingTheFirstPostCurrentlyLeavesItsTimestampOnTheSurvivor)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     ASSERT_EQ(dispatch(CMD_REMOVE, "2"), 1);
     ASSERT_EQ(board->num_of_msgs, 1);
     EXPECT_EQ(msg_storage_taken[0], 0);
     EXPECT_EQ(msg_storage_taken[1], 1);
-    const auto survivor = record(1, 5, 31, 123456789, SECOND_HEADING, "");
+    const std::string survivor = record(1, 5, 31, 123456789, SECOND_HEADING, "");
     expect_saved(8, { survivor });
 }
 
 TEST_F(LegacyBoard, ExportsRawHeadingsAndAnchorsWithTheOriginalLineEndings)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     expect_files({ BINARY });
@@ -457,7 +457,7 @@ TEST_F(LegacyBoard, BodyExportSkipsEmbeddedNulsAndContinuesToTheSpecifiedLength)
 {
     ASSERT_TRUE(sandbox.enter());
     constexpr char BODY[] = "one\0two\r\n\xFF";
-    auto* stream = std::fopen(HTML, "wb");
+    std::FILE* stream = std::fopen(HTML, "wb");
     ASSERT_NE(stream, nullptr);
     write_board_message_html(stream, BODY, sizeof(BODY));
     ASSERT_EQ(std::fclose(stream), 0);
@@ -476,7 +476,7 @@ TEST_F(LegacyBoard, UsesNoTitleInBothProjectionsWhenTheHeadingIsMissing)
     char* heading = std::exchange(board->msg_index[0].heading, nullptr);
     board->save_board();
     board->msg_index[0].heading = heading;
-    const auto untitled = record(0, 5, 31, 987654321, nullptr, "");
+    const std::string untitled = record(0, 5, 31, 987654321, nullptr, "");
     expect_saved(8, { untitled });
     EXPECT_EQ(read_file(INDEX), "<HTML>\n\r<BODY>\n\r<head>\n\r<title>Test Board</title></head><br>\n\r"
                                 "<A HREF=\"test.html#Message5\">Message   5, No title</a><br>\n\r");
@@ -494,8 +494,8 @@ TEST_F(LegacyBoard, RemovingTheLastPostUnlinksOnlyTheBinaryAndAnEmptyListingKeep
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     board->save_board();
-    const auto index = read_file(INDEX);
-    const auto html = read_file(HTML);
+    const std::string index = read_file(INDEX);
+    const std::string html = read_file(HTML);
     board->is_changed = 1;
     ASSERT_EQ(dispatch(CMD_REMOVE, "2"), 1);
     ASSERT_EQ(board->num_of_msgs, 0);
@@ -511,7 +511,7 @@ TEST_F(LegacyBoard, RemovingTheLastPostUnlinksOnlyTheBinaryAndAnEmptyListingKeep
 TEST_F(LegacyBoard, OnlyAVisibleListingUpdatesDirtyFromTheActiveEditors)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     char argument[] = "board";
@@ -532,7 +532,7 @@ TEST_F(LegacyBoard, OnlyAVisibleListingUpdatesDirtyFromTheActiveEditors)
 TEST_F(LegacyBoard, DirtyExamineSavesAnAbandonedDraftWithZeroBodyLength)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     // Keep the slot reserved. Do not reload or flush this null body. The synthetic character
@@ -542,8 +542,8 @@ TEST_F(LegacyBoard, DirtyExamineSavesAnAbandonedDraftWithZeroBodyLength)
     ASSERT_EQ(dispatch(CMD_EXAMINE, "board"), 1);
     ASSERT_EQ(board->num_of_msgs, 2);
     EXPECT_EQ(board->is_changed, 0);
-    const auto first = first_post();
-    const auto draft = record(1, 5, 31, 987654321, SECOND_HEADING, nullptr);
+    const std::string first = first_post();
+    const std::string draft = record(1, 5, 31, 987654321, SECOND_HEADING, nullptr);
     expect_saved(8, { first, draft });
     EXPECT_EQ(msg_storage_taken[1], 1);
 }
@@ -551,7 +551,7 @@ TEST_F(LegacyBoard, DirtyExamineSavesAnAbandonedDraftWithZeroBodyLength)
 TEST_F(LegacyBoard, DirtyLookKeepsACompletedEmptyBodyAndPublishesItsTerminator)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     ASSERT_EQ(board->num_of_msgs, 2);
@@ -562,8 +562,8 @@ TEST_F(LegacyBoard, DirtyLookKeepsACompletedEmptyBodyAndPublishesItsTerminator)
     EXPECT_EQ(board->num_of_msgs, 2);
     EXPECT_EQ(board->is_changed, 0);
     EXPECT_EQ(msg_storage_taken[1], 1);
-    const auto first = first_post();
-    const auto second = second_post();
+    const std::string first = first_post();
+    const std::string second = second_post();
     expect_saved(8, { first, second });
     expect_files({ BINARY, INDEX, HTML });
 }
@@ -571,7 +571,7 @@ TEST_F(LegacyBoard, DirtyLookKeepsACompletedEmptyBodyAndPublishesItsTerminator)
 TEST_F(LegacyBoard, RefusingRemovalStillPublishesTheBoardWithoutClearingDirty)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     writer.player.level = 1;
@@ -580,8 +580,8 @@ TEST_F(LegacyBoard, RefusingRemovalStillPublishesTheBoardWithoutClearingDirty)
     EXPECT_NE(std::string(descriptor.output).find("You cannot remove that message."), std::string::npos);
     EXPECT_EQ(board->num_of_msgs, 2);
     EXPECT_EQ(board->is_changed, 1);
-    const auto first = first_post();
-    const auto second = second_post();
+    const std::string first = first_post();
+    const std::string second = second_post();
     expect_saved(8, { first, second });
     EXPECT_FALSE(read_file(INDEX).empty());
     EXPECT_FALSE(read_file(HTML).empty());
@@ -594,14 +594,14 @@ TEST_F(LegacyBoard, MissingInputAndFailedBinaryOpenLeaveBothCompanionsAlone)
     ASSERT_NO_FATAL_FAILURE(write_file(HTML, "prior html"));
     testing::internal::CaptureStderr();
     load();
-    const auto missing = testing::internal::GetCapturedStderr();
+    const std::string missing = testing::internal::GetCapturedStderr();
     EXPECT_NE(missing.find("Error reading board"), std::string::npos);
     EXPECT_EQ(board->num_of_msgs, 0);
     expect_files({ INDEX, HTML });
     EXPECT_EQ(read_file(INDEX), "prior index");
     EXPECT_EQ(read_file(HTML), "prior html");
 
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     load();
     std::error_code error;
@@ -609,7 +609,7 @@ TEST_F(LegacyBoard, MissingInputAndFailedBinaryOpenLeaveBothCompanionsAlone)
     ASSERT_TRUE(filesystem::create_directory(BINARY, error)) << error.message();
     testing::internal::CaptureStderr();
     board->save_board();
-    const auto failed = testing::internal::GetCapturedStderr();
+    const std::string failed = testing::internal::GetCapturedStderr();
     EXPECT_NE(failed.find("Error writing board"), std::string::npos);
     EXPECT_TRUE(filesystem::is_directory(BINARY, error));
     EXPECT_EQ(read_file(INDEX), "prior index");
@@ -619,7 +619,7 @@ TEST_F(LegacyBoard, MissingInputAndFailedBinaryOpenLeaveBothCompanionsAlone)
 TEST_F(LegacyBoard, FailedHtmlOpenLeavesATruncatedIndexAndTheNewBinary)
 {
     ASSERT_TRUE(sandbox.enter());
-    const auto initial = two_posts();
+    const std::string initial = two_posts();
     ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
     ASSERT_NO_FATAL_FAILURE(write_file(INDEX, "prior index"));
     load();
@@ -628,8 +628,8 @@ TEST_F(LegacyBoard, FailedHtmlOpenLeavesATruncatedIndexAndTheNewBinary)
     board->save_board();
     EXPECT_TRUE(filesystem::is_directory(HTML, error));
     EXPECT_EQ(read_file(INDEX), "");
-    const auto first = first_post();
-    const auto second = second_post();
+    const std::string first = first_post();
+    const std::string second = second_post();
     expect_saved(8, { first, second });
 }
 

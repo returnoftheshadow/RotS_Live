@@ -40,11 +40,11 @@ using Snapshot = std::vector<SnapshotFile>;
 // Returns the record of an account listing characters, given as a JSON array's contents.
 std::string account_json(const std::string& characters)
 {
-    const auto parsed = rots::persistence_codec::decode_account(
+    const rots::persistence_codec::Result<rots::persistence_dto::AccountRecord> parsed = rots::persistence_codec::decode_account(
         R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[)"
         + characters + "]}");
     EXPECT_TRUE(parsed);
-    const auto encoded = rots::persistence_codec::encode_account(*parsed.value());
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_account(*parsed.value());
     EXPECT_TRUE(encoded);
     return *encoded.value();
 }
@@ -70,13 +70,13 @@ std::string canonical(const std::string& bytes,
     rots::persistence_codec::Result<Record> (*decode)(std::string_view),
     rots::persistence_codec::Result<std::string> (*encode)(const Record&))
 {
-    const auto decoded = decode(bytes);
+    const rots::persistence_codec::Result<Record> decoded = decode(bytes);
     if (!decoded) {
         return { };
     }
-    auto record = *decoded.value();
+    Record record = *decoded.value();
     record.source_json.clear();
-    const auto encoded = encode(record);
+    const rots::persistence_codec::Result<std::string> encoded = encode(record);
     if (!encoded) {
         return { };
     }
@@ -118,13 +118,13 @@ std::string compare(const std::string& name, const Snapshot& files)
             disk::create_directories(disk::path(folder) / bucket, error);
         }
     }
-    const auto folder = game_account_folder(EMAIL);
+    const std::string folder = game_account_folder(EMAIL);
     write(folder + "account.json", account_json(""));
-    for (const auto& file : files) {
+    for (const SnapshotFile& file : files) {
         write(file.key, file.bytes);
     }
 
-    const auto unowned = plan_player_import(files, fixed_hash);
+    const rots::outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> unowned = plan_player_import(files, fixed_hash);
     if (!rots::storage_keys::valid_name(name)) {
         // No account can list it, so the game cannot convert it.
         if (unowned && !unowned.value()->held.empty()) {
@@ -132,9 +132,9 @@ std::string compare(const std::string& name, const Snapshot& files)
         }
         return "converted an impossible name";
     }
-    auto linked = files;
+    Snapshot linked = files;
     linked.push_back({ folder + "account.json", account_json("\"" + name + "\"") });
-    const auto owned = plan_player_import(linked, fixed_hash);
+    const rots::outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> owned = plan_player_import(linked, fixed_hash);
     if (!unowned || !owned) {
         return "refused";
     }
@@ -157,7 +157,7 @@ std::string compare(const std::string& name, const Snapshot& files)
         }
 
         for (const std::string extension : { ".character.json", ".objects.json", ".exploits.json" }) {
-            const auto& linked_copy = owned.value()->outputs.at(folder + name + extension);
+            const std::string& linked_copy = owned.value()->outputs.at(folder + name + extension);
             if (unowned.value()->outputs.at(unclaimed_file(name, extension)) != linked_copy) {
                 return "rescued differently" + extension;
             }
@@ -170,7 +170,7 @@ std::string compare(const std::string& name, const Snapshot& files)
     }
 
     for (const std::string extension : { ".character.json", ".objects.json", ".exploits.json" }) {
-        const auto expected = canonical(extension, read(folder + name + extension));
+        const std::string expected = canonical(extension, read(folder + name + extension));
         if (expected.empty()) {
             return "game wrote no readable " + extension;
         }
@@ -228,12 +228,12 @@ TEST(PlayerImportParity, WritesTheSameContentAsTheGameForACharacterWithBelonging
     objects_json::ObjectSaveData objects;
     objects.rent.time = 18722;
     objects.rent.spare3 = 81;
-    auto& item = objects.objects.emplace_back();
+    objects_json::ObjectRecord& item = objects.objects.emplace_back();
     item.version = 7;
     item.item_number = 99876;
     item.enchants.push_back({ 1, 2, -3 });
     item.values[3] = -100;
-    auto& follower = objects.followers.emplace_back();
+    objects_json::FollowerData& follower = objects.followers.emplace_back();
     follower.fol_vnum = 45;
     follower.objects.push_back(item);
     objects.aliases.push_back({ "abc", "say test" });
@@ -272,7 +272,7 @@ class PlayerImportSnapshotParity : public testing::TestWithParam<char> { };
 
 TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
 {
-    const auto* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
+    const char* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
     if (!directory) {
         GTEST_SKIP() << "Set ROTS_PLAYER_SNAPSHOT to an offline copy of lib";
     }
@@ -284,17 +284,17 @@ TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
     std::error_code error;
     disk::directory_iterator entry(root / "players" / bucket, error);
     for (; !error && entry != disk::directory_iterator(); entry.increment(error)) {
-        const auto file = entry->path().filename().string();
+        const std::string file = entry->path().filename().string();
         if (file.compare(0, 1, first) != 0) {
             continue;
         }
 
-        const auto name_end = file.find('.');
-        const auto name = file.substr(0, name_end);
+        const std::size_t name_end = file.find('.');
+        const std::string name = file.substr(0, name_end);
         Snapshot files { { "players/" + bucket + "/" + file, read(entry->path()) } };
         const std::string inventory = "plrobjs/" + bucket + "/" + name + ".obj";
         const std::string history = "exploits/" + bucket + "/" + name + ".exploits";
-        for (const auto& key : { inventory, history }) {
+        for (const std::string& key : { inventory, history }) {
             std::error_code missing;
             if (disk::exists(root / key, missing)) {
                 files.push_back({ key, read(root / key) });
@@ -311,7 +311,7 @@ TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
         results.erase(outcome);
     }
 
-    for (const auto& difference : results) {
+    for (const std::pair<const std::string, int>& difference : results) {
         ADD_FAILURE() << difference.first << ": " << difference.second;
     }
     std::cout << "characters in agreement: " << agreed << '\n';

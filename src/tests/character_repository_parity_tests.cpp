@@ -357,7 +357,7 @@ protected:
     // Returns what the server stores for a character, as the repository's records.
     dto::CharacterRecord server_character(const std::string& email, const std::string& name)
     {
-        const auto record = codec::decode_character(server_file(email, name + ".character.json"));
+        const codec::Result<dto::CharacterRecord> record = codec::decode_character(server_file(email, name + ".character.json"));
         if (!record) {
             ADD_FAILURE() << "The codec refused the server's file of " << name;
             return { };
@@ -366,7 +366,7 @@ protected:
     }
     dto::InventoryBundleRecord server_inventory(const std::string& email, const std::string& name)
     {
-        const auto record = codec::decode_inventory(server_file(email, name + ".objects.json"));
+        const codec::Result<dto::InventoryBundleRecord> record = codec::decode_inventory(server_file(email, name + ".objects.json"));
         if (!record) {
             ADD_FAILURE() << "The codec refused the server's file of " << name;
             return { };
@@ -375,7 +375,7 @@ protected:
     }
     dto::ExploitHistory server_history(const std::string& email, const std::string& name)
     {
-        const auto record = codec::decode_exploits(server_file(email, name + ".exploits.json"));
+        const codec::Result<dto::ExploitHistory> record = codec::decode_exploits(server_file(email, name + ".exploits.json"));
         if (!record) {
             ADD_FAILURE() << "The codec refused the server's file of " << name;
             return { };
@@ -387,7 +387,7 @@ protected:
     // repository finds in the files.
     void expect_same_records()
     {
-        const auto expected = server_records();
+        const std::map<std::string, std::string> expected = server_records();
         ASSERT_EQ(expected.count("one@example.com/account.json"), 1u);
         EXPECT_EQ(repository_records(), expected);
         repo::CharacterRepository reopened({ files, files, files, files, store }, prototypes, log);
@@ -395,8 +395,8 @@ protected:
         for (const std::string name :
             { "aragorn", "legolas", "gimli", "strider", "greenleaf", "boromir" }) {
             SCOPED_TRACE(name);
-            const auto* const kept = repository.find_player(name);
-            const auto* const stored = reopened.find_player(name);
+            const repo::PlayerDirectory::Entry* const kept = repository.find_player(name);
+            const repo::PlayerDirectory::Entry* const stored = reopened.find_player(name);
             ASSERT_EQ(kept == nullptr, stored == nullptr);
             if (kept != nullptr) {
                 EXPECT_EQ(kept->name, stored->name);
@@ -409,7 +409,7 @@ protected:
 
     std::string last_played() const
     {
-        const auto loaded = files.load_by_email(FIRST_EMAIL);
+        const StoreResult<dto::AccountRecord> loaded = files.load_by_email(FIRST_EMAIL);
         if (!loaded) {
             ADD_FAILURE() << "The first account cannot be read.";
             return "";
@@ -435,7 +435,7 @@ TEST_F(CharacterRepositoryParity, ANewCharacterIsStoredAsTheServerStoresIt)
     write_server_objects("two", "Boromir", make_object_save(0, 1001));
     write_server_exploits("two", "Boromir", { "birth" });
 
-    const auto created = repository.create_character(SECOND_EMAIL,
+    const rots::storage_ports::StoreStatus created = repository.create_character(SECOND_EMAIL,
         { server_character(SECOND_EMAIL, "boromir"), server_inventory(SECOND_EMAIL, "boromir"),
             server_history(SECOND_EMAIL, "boromir") },
         NOW);
@@ -484,7 +484,7 @@ TEST_F(CharacterRepositoryParity, ABankDepositStoresTheSameVaultAndCharacter)
     emptied.objects.clear();
     write_server_objects("one", "Aragorn", emptied);
 
-    const auto deposited
+    const codec::Result<dto::BankVaultRecord> deposited
         = codec::decode_vault(server_file(FIRST_EMAIL, bank_side_file_name(BANK_SIDE_LIGHT)));
     ASSERT_TRUE(deposited);
     const dto::InventoryBundleRecord inventory = server_inventory(FIRST_EMAIL, "aragorn");
@@ -512,7 +512,7 @@ TEST_F(CharacterRepositoryParity, ARenameMovesAndRelinksTheSameRecords)
     rename_both(LEGOLAS, "Greenleaf", 2, 20);
     EXPECT_EQ(last_played(), "strider");
 
-    const auto history = files.load_history({ FIRST_EMAIL, "strider" });
+    const StoreResult<dto::ExploitHistory> history = files.load_history({ FIRST_EMAIL, "strider" });
     ASSERT_TRUE(history);
     ASSERT_EQ(history.value()->entries.size(), 2u);
     EXPECT_EQ(history.value()->entries.front().victim_name, "late");
@@ -521,7 +521,7 @@ TEST_F(CharacterRepositoryParity, ARenameMovesAndRelinksTheSameRecords)
 TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
 {
     import();
-    const auto before = repository_records();
+    const std::map<std::string, std::string> before = repository_records();
     const auto expect_both_refuse = [this](CharacterKey key, const std::string& new_name,
                                         const std::string& text, StoreError reason) -> void {
         EXPECT_FALSE(account::admin_rename_linked_character(
@@ -544,7 +544,7 @@ TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
 TEST_F(CharacterRepositoryParity, ARenameOntoAnotherAccountsNameIsRefusedOnlyByTheRepository)
 {
     import();
-    const auto before = repository_records();
+    const std::map<std::string, std::string> before = repository_records();
     EXPECT_TRUE(account::admin_rename_linked_character(
         SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error));
     EXPECT_EQ(
@@ -560,9 +560,9 @@ TEST_F(CharacterRepositoryParity, ImportInvalidatesAnIndexBuiltOverTheEmptyStore
     ASSERT_TRUE(earlier.index_current());
     import();
     EXPECT_FALSE(earlier.index_current());
-    auto duplicate = server_character(FIRST_EMAIL, "aragorn");
+    dto::CharacterRecord duplicate = server_character(FIRST_EMAIL, "aragorn");
     duplicate.persistent_id = PersistentId { 9u };
-    const auto before = read_tree(SCRATCH_ROOT);
+    const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
     EXPECT_EQ(error_of(earlier.create_character(SECOND_EMAIL, { duplicate, { }, { } }, NOW)),
         StoreError::INDEX_STALE);
     EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
@@ -574,9 +574,9 @@ TEST_F(CharacterRepositoryParity, AnotherAdapterCannotRestoreADeletedCharacterWi
     storage::PlayerFiles other(store);
     repo::CharacterRepository second({ other, other, other, other, store }, prototypes, log);
     ASSERT_TRUE(second.rebuild_index());
-    const auto original = server_character(FIRST_EMAIL, "aragorn");
+    const dto::CharacterRecord original = server_character(FIRST_EMAIL, "aragorn");
     ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
-    const auto after_delete = read_tree(SCRATCH_ROOT);
+    const std::map<std::string, std::string> after_delete = read_tree(SCRATCH_ROOT);
     EXPECT_EQ(error_of(second.save(ARAGORN, original, nullptr)), StoreError::INDEX_STALE);
     EXPECT_EQ(read_tree(SCRATCH_ROOT), after_delete);
     ASSERT_TRUE(second.rebuild_index());
@@ -592,8 +592,8 @@ TEST_F(CharacterRepositoryParity, ABackupAlonePreventsRemovalFromTheRoster)
     std::ofstream(prefix + ".migration.json") << "opaque backup";
     ASSERT_EQ(read_file(prefix + ".migration.json"), "opaque backup");
     ASSERT_TRUE(repository.rebuild_index());
-    const auto before = read_tree(SCRATCH_ROOT);
-    for (const auto removal : { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+    const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
+    for (const CharacterStore::Removal removal : { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
         EXPECT_FALSE(repository.delete_character(LEGOLAS, removal, NOW));
         EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
         EXPECT_NE(repository.find_player("legolas"), nullptr);
@@ -613,7 +613,7 @@ TEST_F(CharacterRepositoryParity, ACharacterWhoseFileDisappearedOrBrokeCanStillB
     // A damaged character has no ID to archive it under, but it can be erased.
     ASSERT_TRUE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
     write_file(folder + "/u-aragorn.character.json", "{");
-    const auto before = read_tree(SCRATCH_ROOT);
+    const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
     EXPECT_EQ(error_of(repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
         StoreError::CORRUPT_DATA);
     EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
@@ -661,7 +661,7 @@ TEST_F(CharacterRepositoryParity, ADeletionRemovesTheSameRecords)
 TEST_F(CharacterRepositoryParity, AChangeTheFilesRefuseLeavesEveryFileAlone)
 {
     import();
-    const auto before = read_tree(SCRATCH_ROOT);
+    const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
     for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
         make_directory(SCRATCH_ROOT + "/accounts/u-" + email + "/.rots-txn-account.json");
     }
@@ -726,7 +726,7 @@ TEST_F(CharacterRepositoryParity, RandomRostersAreOrderedAlike)
                 expected.push_back(account.characters[position]);
             }
 
-            const auto roster = repository.roster(SECOND_EMAIL,
+            const StoreResult<std::vector<repo::RosterEntry>> roster = repository.roster(SECOND_EMAIL,
                 static_cast<roster_order::RosterSort>(sort),
                 static_cast<roster_order::RosterFilter>(filter));
             ASSERT_TRUE(roster);
@@ -801,11 +801,11 @@ TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
     objects_json::ObjectSaveData server_save;
     ASSERT_TRUE(objects_json::object_save_data_from_binary(server_bytes, &server_save));
 
-    const auto player = repository.load_for_login(ARAGORN);
+    const StoreResult<repo::PlayerAggregate> player = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(player);
     EXPECT_TRUE(player.value()->inventory_upgraded);
     ASSERT_TRUE(player.value()->inventory);
-    const auto encoded = codec::encode_inventory(*player.value()->inventory);
+    const codec::Result<std::string> encoded = codec::encode_inventory(*player.value()->inventory);
     ASSERT_TRUE(encoded);
     objects_json::ObjectSaveData repository_save;
     ASSERT_TRUE(objects_json::deserialize_objects_from_json(*encoded.value(), &repository_save));
@@ -820,10 +820,10 @@ TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
 
     // Once saved, the next login finds nothing to record.
     ASSERT_TRUE(repository.save(ARAGORN, player.value()->character, &*player.value()->inventory));
-    const auto again = repository.load_for_login(ARAGORN);
+    const StoreResult<repo::PlayerAggregate> again = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(again);
     EXPECT_FALSE(again.value()->inventory_upgraded);
-    const auto encoded_again = codec::encode_inventory(*again.value()->inventory);
+    const codec::Result<std::string> encoded_again = codec::encode_inventory(*again.value()->inventory);
     ASSERT_TRUE(encoded_again);
     objects_json::ObjectSaveData second_save;
     ASSERT_TRUE(objects_json::deserialize_objects_from_json(*encoded_again.value(), &second_save));
@@ -860,7 +860,7 @@ TEST_F(CharacterRepositoryParity, AnEnchantedObjectWithoutAPrototypeIsNamedByALa
         objects_json::serialize_objects_to_json(save));
     import();
 
-    const auto player = repository.load_for_login(ARAGORN);
+    const StoreResult<repo::PlayerAggregate> player = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(player);
     EXPECT_FALSE(player.value()->inventory_upgraded);
     ASSERT_TRUE(player.value()->inventory);
@@ -871,7 +871,7 @@ TEST_F(CharacterRepositoryParity, AnEnchantedObjectWithoutAPrototypeIsNamedByALa
 
     // The same world with every prototype.
     top_of_objt = 1;
-    const auto again = repository.load_for_login(ARAGORN);
+    const StoreResult<repo::PlayerAggregate> again = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(again);
     EXPECT_TRUE(again.value()->inventory_upgraded);
     const dto::InventoryBundleRecord& inventory = *again.value()->inventory;

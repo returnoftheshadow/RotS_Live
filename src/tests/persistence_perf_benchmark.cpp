@@ -116,7 +116,7 @@ TimingStats median_stats(const std::vector<TimingStats>& rounds)
     totals.reserve(rounds.size());
     averages.reserve(rounds.size());
     maxes.reserve(rounds.size());
-    for (const auto& round : rounds) {
+    for (const TimingStats& round : rounds) {
         totals.push_back(round.total_ms);
         averages.push_back(round.average_ms);
         maxes.push_back(round.max_ms);
@@ -331,7 +331,7 @@ InventoryBundleRecord make_inventory(std::size_t index)
     bundle.followers.resize(2);
     for (std::size_t follower_index = 0; follower_index < bundle.followers.size();
         ++follower_index) {
-        auto& follower = bundle.followers[follower_index];
+        InventoryBundleRecord::Follower& follower = bundle.followers[follower_index];
         follower.prototype
             = rots::domain_ids::MobVnum { 4000 + static_cast<std::int32_t>(follower_index) };
         follower.mount = rots::domain_ids::MobVnum { 0 };
@@ -364,7 +364,7 @@ InventoryBundleRecord make_inventory(std::size_t index)
 std::string inject_unknown_extension(
     std::string json, std::string_view marker_key, std::string_view extension_fragment)
 {
-    const auto pos = json.find(marker_key);
+    const std::size_t pos = json.find(marker_key);
     if (pos == std::string::npos) {
         std::fprintf(stderr, "inject_unknown_extension: missing marker '%.*s'\n",
             static_cast<int>(marker_key.size()), marker_key.data());
@@ -410,9 +410,9 @@ public:
     // Commits the wrapped transaction and records elapsed milliseconds.
     StoreStatus commit() override
     {
-        const auto start = Clock::now();
-        auto status = underlying().commit();
-        const auto elapsed = Clock::now() - start;
+        const Clock::time_point start = Clock::now();
+        StoreStatus status = underlying().commit();
+        const Clock::duration elapsed = Clock::now() - start;
         commit_ms = to_ms(elapsed);
         return status;
     }
@@ -440,7 +440,7 @@ public:
     // Begins a write transaction wrapped in TimingTransactionGuard.
     StoreResult<std::unique_ptr<TransactionGuard>> begin_write() override
     {
-        auto result = m_inner.begin_write();
+        StoreResult<std::unique_ptr<TransactionGuard>> result = m_inner.begin_write();
         if (!result) {
             return result;
         }
@@ -472,9 +472,9 @@ public:
     // Loads one character and records elapsed milliseconds.
     StoreResult<CharacterRecord> load_character(CharacterKey key) const override
     {
-        const auto start = Clock::now();
-        auto result = m_inner.load_character(key);
-        const auto elapsed = Clock::now() - start;
+        const Clock::time_point start = Clock::now();
+        StoreResult<CharacterRecord> result = m_inner.load_character(key);
+        const Clock::duration elapsed = Clock::now() - start;
         m_last_load_ms = to_ms(elapsed);
         return result;
     }
@@ -490,9 +490,9 @@ public:
         const CharacterRecord& character) override
     {
         auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
-        const auto start = Clock::now();
-        auto status = m_inner.save_character(wrapped.underlying(), owner_email, character);
-        const auto elapsed = Clock::now() - start;
+        const Clock::time_point start = Clock::now();
+        StoreStatus status = m_inner.save_character(wrapped.underlying(), owner_email, character);
+        const Clock::duration elapsed = Clock::now() - start;
         m_last_save_character_ms = to_ms(elapsed);
         return status;
     }
@@ -502,9 +502,9 @@ public:
         TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inventory) override
     {
         auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
-        const auto start = Clock::now();
-        auto status = m_inner.save_inventory(wrapped.underlying(), key, inventory);
-        const auto elapsed = Clock::now() - start;
+        const Clock::time_point start = Clock::now();
+        StoreStatus status = m_inner.save_inventory(wrapped.underlying(), key, inventory);
+        const Clock::duration elapsed = Clock::now() - start;
         m_last_save_inventory_ms = to_ms(elapsed);
         return status;
     }
@@ -610,16 +610,16 @@ Dataset build_dataset()
     std::size_t total_character_bytes = 0;
     std::size_t total_inventory_bytes = 0;
     for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
-        auto character = make_character(index);
-        auto empty_colors_character = character;
+        CharacterRecord character = make_character(index);
+        CharacterRecord empty_colors_character = character;
         empty_colors_character.colors.clear();
-        auto inventory = make_inventory(index);
+        InventoryBundleRecord inventory = make_inventory(index);
         const std::size_t account_index = index / CHARACTERS_PER_ACCOUNT;
         add_character_link(data.accounts[account_index], lowercase(character.name));
 
-        auto encoded_character = encode_character(character);
-        auto encoded_empty_character = encode_character(empty_colors_character);
-        auto encoded_inventory = encode_inventory(inventory);
+        Result<std::string> encoded_character = encode_character(character);
+        Result<std::string> encoded_empty_character = encode_character(empty_colors_character);
+        Result<std::string> encoded_inventory = encode_inventory(inventory);
         if (!encoded_character || !encoded_empty_character || !encoded_inventory) {
             std::cerr << "Failed to build initial encoded fixture at index " << index << "\n";
             std::exit(1);
@@ -628,7 +628,7 @@ Dataset build_dataset()
         // Guarantee base-layout empty colors object is present (default new character).
         std::string empty_character_json = *encoded_empty_character.value();
         if (empty_character_json.find(R"("colors":{})") == std::string::npos) {
-            const auto conditions_pos = empty_character_json.find(R"(,"conditions":)");
+            const std::size_t conditions_pos = empty_character_json.find(R"(,"conditions":)");
             if (conditions_pos == std::string::npos) {
                 std::cerr << "Failed to find conditions marker for base empty-colors fixture\n";
                 std::exit(1);
@@ -640,20 +640,20 @@ Dataset build_dataset()
         total_character_bytes += encoded_character.value()->size();
         total_inventory_bytes += encoded_inventory.value()->size();
 
-        auto unknown_character_json = inject_unknown_extension(
+        std::string unknown_character_json = inject_unknown_extension(
             *encoded_character.value(), R"("title":)", R"("future_char_ext":{"k":[1,2,3]},)");
         unknown_character_json = inject_unknown_extension(
             std::move(unknown_character_json), R"("modifier":)", R"("future_aff_ext":42,)");
-        auto unknown_inventory_json = inject_unknown_extension(
+        std::string unknown_inventory_json = inject_unknown_extension(
             *encoded_inventory.value(), R"("rent":)", R"("future_inv_ext":{"note":"keep"},)");
         unknown_inventory_json = inject_unknown_extension(
             std::move(unknown_inventory_json), R"("timer":)", R"("future_obj_ext":"v1",)");
 
-        auto decoded_clean_character = decode_character(*encoded_character.value());
-        auto decoded_empty_character = decode_character(empty_character_json);
-        auto decoded_clean_inventory = decode_inventory(*encoded_inventory.value());
-        auto decoded_unknown_character = decode_character(unknown_character_json);
-        auto decoded_unknown_inventory = decode_inventory(unknown_inventory_json);
+        Result<CharacterRecord> decoded_clean_character = decode_character(*encoded_character.value());
+        Result<CharacterRecord> decoded_empty_character = decode_character(empty_character_json);
+        Result<InventoryBundleRecord> decoded_clean_inventory = decode_inventory(*encoded_inventory.value());
+        Result<CharacterRecord> decoded_unknown_character = decode_character(unknown_character_json);
+        Result<InventoryBundleRecord> decoded_unknown_inventory = decode_inventory(unknown_inventory_json);
         if (!decoded_clean_character || !decoded_empty_character || !decoded_clean_inventory
             || !decoded_unknown_character || !decoded_unknown_inventory) {
             std::cerr << "Failed to decode fixture at index " << index << "\n";
@@ -686,9 +686,9 @@ TimingStats measure_round(MeasureFn&& measure)
     std::vector<double> per_character;
     per_character.reserve(CHARACTER_COUNT);
     for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
-        const auto start = Clock::now();
+        const Clock::time_point start = Clock::now();
         measure(index);
-        const auto elapsed = Clock::now() - start;
+        const Clock::duration elapsed = Clock::now() - start;
         per_character.push_back(to_ms(elapsed));
     }
 
@@ -727,16 +727,16 @@ bool measure_repo_saves(std::string_view label, const std::vector<std::string>& 
         for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
             in_out_characters[index].points.gold += 1;
             in_out_inventories[index].gold += 1;
-            const auto& email = emails[index / CHARACTERS_PER_ACCOUNT];
+            const std::string& email = emails[index / CHARACTERS_PER_ACCOUNT];
             const CharacterKey key { email, in_out_characters[index].name };
 
             timed_characters.reset_timings();
             coordinator.reset_timings();
 
-            const auto start = Clock::now();
-            const auto status
+            const Clock::time_point start = Clock::now();
+            const StoreStatus status
                 = repo.save(key, in_out_characters[index], &in_out_inventories[index]);
-            const auto elapsed_duration = Clock::now() - start;
+            const Clock::duration elapsed_duration = Clock::now() - start;
             const double elapsed = to_ms(elapsed_duration);
             if (!status) {
                 std::cerr << label << " failed at index=" << index << "\n";
@@ -787,7 +787,7 @@ int main()
 
     std::cout << "--- Codec Decode ---\n";
     const TimingStats decode_character_clean = measure_median([&](std::size_t index) -> void {
-        const auto result = decode_character(data.clean_character_json[index]);
+        const Result<CharacterRecord> result = decode_character(data.clean_character_json[index]);
         if (!result) {
             std::cerr << "decode_character (clean) failed at index=" << index << "\n";
             std::exit(2);
@@ -797,7 +797,7 @@ int main()
     });
     print_row("decode_character (clean)", decode_character_clean);
     const TimingStats decode_character_empty = measure_median([&](std::size_t index) -> void {
-        const auto result = decode_character(data.empty_colors_character_json[index]);
+        const Result<CharacterRecord> result = decode_character(data.empty_colors_character_json[index]);
         if (!result) {
             std::cerr << "decode_character (empty colors) failed at index=" << index << "\n";
             std::exit(2);
@@ -807,7 +807,7 @@ int main()
     });
     print_row("decode_character (empty colors)", decode_character_empty);
     const TimingStats decode_character_unknown = measure_median([&](std::size_t index) -> void {
-        const auto result = decode_character(data.unknown_character_json[index]);
+        const Result<CharacterRecord> result = decode_character(data.unknown_character_json[index]);
         if (!result) {
             std::cerr << "decode_character (unknown ext) failed at index=" << index << "\n";
             std::exit(2);
@@ -817,7 +817,7 @@ int main()
     });
     print_row("decode_character (unknown ext)", decode_character_unknown);
     const TimingStats decode_inventory_clean = measure_median([&](std::size_t index) -> void {
-        const auto result = decode_inventory(data.clean_inventory_json[index]);
+        const Result<InventoryBundleRecord> result = decode_inventory(data.clean_inventory_json[index]);
         if (!result) {
             std::cerr << "decode_inventory (clean) failed at index=" << index << "\n";
             std::exit(2);
@@ -827,7 +827,7 @@ int main()
     });
     print_row("decode_inventory (clean)", decode_inventory_clean);
     const TimingStats decode_inventory_unknown = measure_median([&](std::size_t index) -> void {
-        const auto result = decode_inventory(data.unknown_inventory_json[index]);
+        const Result<InventoryBundleRecord> result = decode_inventory(data.unknown_inventory_json[index]);
         if (!result) {
             std::cerr << "decode_inventory (unknown ext) failed at index=" << index << "\n";
             std::exit(2);
@@ -839,7 +839,7 @@ int main()
 
     std::cout << "\n--- Codec Encode ---\n";
     const TimingStats encode_character_empty = measure_median([&](std::size_t index) -> void {
-        const auto result = encode_character(data.fresh_characters[index]);
+        const Result<std::string> result = encode_character(data.fresh_characters[index]);
         if (!result) {
             std::cerr << "encode_character (empty source) failed at index=" << index << "\n";
             std::exit(3);
@@ -849,7 +849,7 @@ int main()
     });
     print_row("encode_character (empty source)", encode_character_empty);
     const TimingStats encode_character_unchanged = measure_median([&](std::size_t index) -> void {
-        const auto result = encode_character(data.clean_decoded_characters[index]);
+        const Result<std::string> result = encode_character(data.clean_decoded_characters[index]);
         if (!result) {
             std::cerr << "encode_character (clean, unchanged) failed at index=" << index << "\n";
             std::exit(3);
@@ -859,9 +859,9 @@ int main()
     });
     print_row("encode_character (clean, unchanged)", encode_character_unchanged);
     const TimingStats encode_character_edit = measure_median([&](std::size_t index) -> void {
-        auto copy = data.clean_decoded_characters[index];
+        CharacterRecord copy = data.clean_decoded_characters[index];
         copy.points.gold += 1;
-        const auto result = encode_character(copy);
+        const Result<std::string> result = encode_character(copy);
         if (!result) {
             std::cerr << "encode_character (clean, 1-field edit) failed at index=" << index << "\n";
             std::exit(3);
@@ -872,9 +872,9 @@ int main()
     print_row("encode_character (clean, 1-field edit)", encode_character_edit);
     const TimingStats encode_character_empty_colors_edit
         = measure_median([&](std::size_t index) -> void {
-              auto copy = data.empty_colors_decoded_characters[index];
+              CharacterRecord copy = data.empty_colors_decoded_characters[index];
               copy.points.gold += 1;
-              const auto result = encode_character(copy);
+              const Result<std::string> result = encode_character(copy);
               if (!result) {
                   std::cerr << "encode_character (empty colors, 1-edit) failed at index=" << index
                             << "\n";
@@ -886,9 +886,9 @@ int main()
     print_row("encode_character (empty colors, 1-edit)", encode_character_empty_colors_edit);
     const TimingStats encode_character_unknown_edit
         = measure_median([&](std::size_t index) -> void {
-              auto copy = data.unknown_decoded_characters[index];
+              CharacterRecord copy = data.unknown_decoded_characters[index];
               copy.points.gold += 1;
-              const auto result = encode_character(copy);
+              const Result<std::string> result = encode_character(copy);
               if (!result) {
                   std::cerr << "encode_character (unknown, 1-field edit) failed at index=" << index
                             << "\n";
@@ -900,7 +900,7 @@ int main()
     print_row("encode_character (unknown, 1-field edit)", encode_character_unknown_edit);
 
     const TimingStats encode_inventory_empty = measure_median([&](std::size_t index) -> void {
-        const auto result = encode_inventory(data.fresh_inventories[index]);
+        const Result<std::string> result = encode_inventory(data.fresh_inventories[index]);
         if (!result) {
             std::cerr << "encode_inventory (empty source) failed at index=" << index << "\n";
             std::exit(3);
@@ -910,7 +910,7 @@ int main()
     });
     print_row("encode_inventory (empty source)", encode_inventory_empty);
     const TimingStats encode_inventory_unchanged = measure_median([&](std::size_t index) -> void {
-        const auto result = encode_inventory(data.clean_decoded_inventories[index]);
+        const Result<std::string> result = encode_inventory(data.clean_decoded_inventories[index]);
         if (!result) {
             std::cerr << "encode_inventory (clean, unchanged) failed at index=" << index << "\n";
             std::exit(3);
@@ -920,9 +920,9 @@ int main()
     });
     print_row("encode_inventory (clean, unchanged)", encode_inventory_unchanged);
     const TimingStats encode_inventory_edit = measure_median([&](std::size_t index) -> void {
-        auto copy = data.clean_decoded_inventories[index];
+        InventoryBundleRecord copy = data.clean_decoded_inventories[index];
         copy.gold += 1;
-        const auto result = encode_inventory(copy);
+        const Result<std::string> result = encode_inventory(copy);
         if (!result) {
             std::cerr << "encode_inventory (clean, 1-field edit) failed at index=" << index << "\n";
             std::exit(3);
@@ -933,9 +933,9 @@ int main()
     print_row("encode_inventory (clean, 1-field edit)", encode_inventory_edit);
     const TimingStats encode_inventory_unknown_edit
         = measure_median([&](std::size_t index) -> void {
-              auto copy = data.unknown_decoded_inventories[index];
+              InventoryBundleRecord copy = data.unknown_decoded_inventories[index];
               copy.gold += 1;
-              const auto result = encode_inventory(copy);
+              const Result<std::string> result = encode_inventory(copy);
               if (!result) {
                   std::cerr << "encode_inventory (unknown, 1-field edit) failed at index=" << index
                             << "\n";
@@ -947,7 +947,7 @@ int main()
     print_row("encode_inventory (unknown, 1-field edit)", encode_inventory_unknown_edit);
 
     std::error_code error;
-    const auto timestamp_ticks = Clock::now().time_since_epoch().count();
+    const Clock::rep timestamp_ticks = Clock::now().time_since_epoch().count();
     const disk::path temp_root
         = disk::temp_directory_path(error) / ("rots-perf-bench-" + std::to_string(timestamp_ticks));
     if (error || !disk::create_directories(temp_root, error)) {
@@ -968,13 +968,13 @@ int main()
         logger);
 
     {
-        auto guard = files.begin_write();
+        StoreResult<std::unique_ptr<TransactionGuard>> guard = files.begin_write();
         if (!guard) {
             std::cerr << "Initial seed begin_write failed\n";
             return 5;
         }
 
-        for (const auto& account : data.accounts) {
+        for (const AccountRecord& account : data.accounts) {
             if (!player_files.save(**guard.value(), account)) {
                 std::cerr << "Initial seed save_account failed\n";
                 return 5;
@@ -982,7 +982,7 @@ int main()
         }
 
         for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
-            const auto& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
+            const std::string& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
             const CharacterRecord* character_ptr = &data.clean_decoded_characters[index];
             const InventoryBundleRecord* inventory_ptr = &data.clean_decoded_inventories[index];
             if (index >= MIXED_CLEAN_COUNT) {
@@ -1014,9 +1014,9 @@ int main()
     const std::string login_label
         = "load_for_login (" + std::to_string(CHARACTER_COUNT) + " chars)";
     const TimingStats login_stats = measure_median([&](std::size_t index) -> void {
-        const auto& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
-        const auto& name = data.clean_decoded_characters[index].name;
-        const auto result = repo.load_for_login({ email, name });
+        const std::string& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
+        const std::string& name = data.clean_decoded_characters[index].name;
+        const StoreResult<PlayerAggregate> result = repo.load_for_login({ email, name });
         if (!result) {
             std::cerr << "load_for_login failed at index=" << index << "\n";
             std::exit(7);
@@ -1026,8 +1026,8 @@ int main()
     });
     print_row(login_label, login_stats);
 
-    auto mixed_characters = data.clean_decoded_characters;
-    auto mixed_inventories = data.clean_decoded_inventories;
+    std::vector<CharacterRecord> mixed_characters = data.clean_decoded_characters;
+    std::vector<InventoryBundleRecord> mixed_inventories = data.clean_decoded_inventories;
     for (std::size_t index = MIXED_CLEAN_COUNT; index < CHARACTER_COUNT; ++index) {
         mixed_characters[index] = data.unknown_decoded_characters[index];
         mixed_inventories[index] = data.unknown_decoded_inventories[index];
@@ -1040,11 +1040,11 @@ int main()
         return 8;
     }
 
-    auto clean_characters = data.clean_decoded_characters;
-    auto clean_inventories = data.clean_decoded_inventories;
+    std::vector<CharacterRecord> clean_characters = data.clean_decoded_characters;
+    std::vector<InventoryBundleRecord> clean_inventories = data.clean_decoded_inventories;
     for (std::size_t index = MIXED_CLEAN_COUNT; index < CHARACTER_COUNT; ++index) {
-        const auto& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
-        auto guard = files.begin_write();
+        const std::string& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
+        StoreResult<std::unique_ptr<TransactionGuard>> guard = files.begin_write();
         if (!guard || !player_files.save_character(**guard.value(), email, clean_characters[index])
             || !player_files.save_inventory(
                 **guard.value(), { email, clean_characters[index].name }, clean_inventories[index])
@@ -1061,11 +1061,11 @@ int main()
         return 10;
     }
 
-    auto empty_colors_characters = data.empty_colors_decoded_characters;
-    auto empty_colors_inventories = data.clean_decoded_inventories;
+    std::vector<CharacterRecord> empty_colors_characters = data.empty_colors_decoded_characters;
+    std::vector<InventoryBundleRecord> empty_colors_inventories = data.clean_decoded_inventories;
     for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
-        const auto& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
-        auto guard = files.begin_write();
+        const std::string& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
+        StoreResult<std::unique_ptr<TransactionGuard>> guard = files.begin_write();
         if (!guard
             || !player_files.save_character(**guard.value(), email, empty_colors_characters[index])
             || !player_files.save_inventory(**guard.value(),

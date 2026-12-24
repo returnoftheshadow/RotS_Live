@@ -53,19 +53,19 @@ void put_word(std::string& out_bytes, std::size_t offset, std::int32_t value)
     bytes.replace(8, 10, "Glorfindel");
     bytes.replace(24, 3, "sam");
     put_word(bytes, TIMESTAMP_OFFSET, timestamp);
-    const auto first = body.substr(0, HEADER_PAYLOAD);
-    const auto first_length = first.size();
+    const std::string_view first = body.substr(0, HEADER_PAYLOAD);
+    const std::size_t first_length = first.size();
     bytes.replace(44, first_length, first);
     body.remove_prefix(first_length);
 
     std::size_t previous_link = 4;
     while (!body.empty()) {
-        const auto offset = bytes.size();
+        const std::size_t offset = bytes.size();
         put_word(bytes, previous_link, static_cast<std::int32_t>(offset));
         bytes.resize(offset + BLOCK_BYTES, '\0');
         put_word(bytes, offset, -2);
-        const auto chunk = body.substr(0, CONTINUATION_PAYLOAD);
-        const auto chunk_length = chunk.size();
+        const std::string_view chunk = body.substr(0, CONTINUATION_PAYLOAD);
+        const std::size_t chunk_length = chunk.size();
         bytes.replace(offset + 4, chunk_length, chunk);
         body.remove_prefix(chunk_length);
         previous_link = offset;
@@ -94,7 +94,7 @@ void write_mail_file(std::string_view bytes)
 void release_offsets(position_list_type*& in_out_list)
 {
     while (in_out_list) {
-        auto* current = in_out_list;
+        position_list_type_d* current = in_out_list;
         in_out_list = current->next;
         std::free(current);
     }
@@ -104,7 +104,7 @@ void release_offsets(position_list_type*& in_out_list)
 void forget_mail_state()
 {
     while (mail_index) {
-        auto* current = mail_index;
+        mail_index_type_d* current = mail_index;
         mail_index = current->next;
         release_offsets(current->list_start);
         std::free(current);
@@ -150,19 +150,19 @@ private:
 {
     testing::internal::CaptureStderr();
     const int result = scan_file();
-    const auto messages = testing::internal::GetCapturedStderr();
+    const std::string messages = testing::internal::GetCapturedStderr();
     EXPECT_EQ(result, expected_result) << messages;
     return messages;
 }
 
 TEST_F(LegacyMail, CreatesMissingFileThenReportsAnEmptyMailboxOnRestart)
 {
-    const auto created = scan_log(1);
+    const std::string created = scan_log(1);
     EXPECT_NE(created.find("Mail file non-existant... creating new file."), std::string::npos);
-    const auto created_file = mail_bytes();
+    const std::string created_file = mail_bytes();
     EXPECT_TRUE(created_file.empty());
     forget_mail_state();
-    const auto scanned = scan_log(1);
+    const std::string scanned = scan_log(1);
     EXPECT_NE(scanned.find("0 bytes read."), std::string::npos);
     EXPECT_NE(scanned.find("Mail file read -- 0 messages."), std::string::npos);
     EXPECT_EQ(mail_index, nullptr);
@@ -173,12 +173,12 @@ TEST_F(LegacyMail, CreatesMissingFileThenReportsAnEmptyMailboxOnRestart)
 
 TEST_F(LegacyMail, RejectsPartialTailAfterIndexingWholeBlocksAndLeavesDisablingToBoot)
 {
-    auto bytes = expected_letter("active", 123456);
+    std::string bytes = expected_letter("active", 123456);
     bytes.resize(2 * BLOCK_BYTES, '\0');
     put_word(bytes, BLOCK_BYTES, -3);
     bytes += "tail";
     ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
-    const auto messages = scan_log(0);
+    const std::string messages = scan_log(0);
     EXPECT_NE(messages.find("204 bytes read."), std::string::npos);
     EXPECT_NE(messages.find("SYSERR: Error booting mail system -- Mail file corrupt!"), std::string::npos);
     EXPECT_NE(messages.find("SYSERR: Mail disabled!"), std::string::npos);
@@ -218,13 +218,13 @@ void check_body_length(std::size_t length)
     for (std::size_t index = 0; index < length; ++index) {
         body[index] = static_cast<char>('a' + index % 26);
     }
-    const auto original = body;
+    const std::string original = body;
     char recipient[] = "SaM";
     char* const text = body.data();
-    const auto before = std::time(nullptr);
+    const std::time_t before = std::time(nullptr);
     store_mail(recipient, "Glorfindel", text);
-    const auto after = std::time(nullptr);
-    const auto bytes = mail_bytes();
+    const std::time_t after = std::time(nullptr);
+    const std::string bytes = mail_bytes();
     ASSERT_GE(bytes.size(), BLOCK_BYTES);
     std::uint32_t timestamp = 0;
     for (std::size_t index = 0; index < 4; ++index) {
@@ -233,16 +233,16 @@ void check_body_length(std::size_t length)
     }
     ASSERT_GE(static_cast<std::time_t>(timestamp), before);
     ASSERT_LE(static_cast<std::time_t>(timestamp), after);
-    auto expected = expected_letter(original, static_cast<std::int32_t>(timestamp));
+    std::string expected = expected_letter(original, static_cast<std::int32_t>(timestamp));
     ASSERT_EQ(bytes, expected);
     EXPECT_EQ(file_end_pos, static_cast<long>(expected.size()));
     EXPECT_TRUE(has_mail("sam"));
     EXPECT_FALSE(has_mail("other"));
     ASSERT_NO_FATAL_FAILURE(expect_delivery(original, timestamp, GOOD_ALIGNMENT));
     EXPECT_FALSE(has_mail("Sam"));
-    auto* released = free_list;
-    for (auto remaining = expected.size(); remaining > 0; remaining -= BLOCK_BYTES) {
-        const auto offset = remaining - BLOCK_BYTES;
+    position_list_type_d* released = free_list;
+    for (std::size_t remaining = expected.size(); remaining > 0; remaining -= BLOCK_BYTES) {
+        const std::size_t offset = remaining - BLOCK_BYTES;
         put_word(expected, offset, -3);
         ASSERT_NE(released, nullptr);
         EXPECT_EQ(released->position, static_cast<long>(offset));
@@ -255,7 +255,7 @@ void check_body_length(std::size_t length)
 TEST_F(LegacyMail, StoresAndReclaimsExactBlocksAcrossHeaderAndContinuationBoundaries)
 {
     constexpr std::array<std::size_t, 6> LENGTHS { 1, 55, 56, 150, 151, 4000 };
-    for (const auto length : LENGTHS) {
+    for (const std::size_t length : LENGTHS) {
         SCOPED_TRACE(length);
         ASSERT_NO_FATAL_FAILURE(check_body_length(length));
         forget_mail_state();
@@ -267,16 +267,16 @@ TEST_F(LegacyMail, FollowsABackwardLinkToZeroAndLeavesAnotherRecipientsLetterUnt
     constexpr int SENT_AT = 1'650'000'000;
     auto body = std::string(HEADER_PAYLOAD, 'x');
     body += "end\n\r";
-    const auto forward = expected_letter(body, SENT_AT);
-    auto other = expected_letter("another letter", SENT_AT);
+    const std::string forward = expected_letter(body, SENT_AT);
+    std::string other = expected_letter("another letter", SENT_AT);
     other.replace(24, 5, "pippa");
-    auto bytes = forward.substr(BLOCK_BYTES);
+    std::string bytes = forward.substr(BLOCK_BYTES);
     bytes += other;
-    const auto forward_header = forward.substr(0, BLOCK_BYTES);
+    const std::string forward_header = forward.substr(0, BLOCK_BYTES);
     bytes += forward_header;
     put_word(bytes, 204, 0);
     ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
-    const auto messages = scan_log(1);
+    const std::string messages = scan_log(1);
     EXPECT_NE(messages.find("Mail file read -- 2 messages."), std::string::npos);
     EXPECT_EQ(file_end_pos, 300);
     EXPECT_TRUE(has_mail("PIPPA"));
@@ -287,7 +287,7 @@ TEST_F(LegacyMail, FollowsABackwardLinkToZeroAndLeavesAnotherRecipientsLetterUnt
     put_word(bytes, 200, -3);
     ASSERT_EQ(mail_bytes(), bytes);
     forget_mail_state();
-    const auto restarted = scan_log(1);
+    const std::string restarted = scan_log(1);
     EXPECT_NE(restarted.find("Mail file read -- 1 messages."), std::string::npos);
     EXPECT_FALSE(has_mail("sam"));
     EXPECT_TRUE(has_mail("pippa"));
@@ -305,11 +305,11 @@ TEST_F(LegacyMail, IgnoresAnUnknownTagAtBootAndNeverReusesItsBlock)
     // A deleted then last marker written big-endian. Read here, its tag is no known marker.
     std::string bytes(BLOCK_BYTES, '?');
     bytes.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
-    const auto relic = bytes;
-    const auto kept = expected_letter("kept", SENT_AT);
+    const std::string relic = bytes;
+    const std::string kept = expected_letter("kept", SENT_AT);
     bytes += kept;
     ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
-    const auto messages = scan_log(1);
+    const std::string messages = scan_log(1);
     EXPECT_NE(messages.find("Mail file read -- 1 messages."), std::string::npos);
     EXPECT_EQ(free_list, nullptr);
     EXPECT_EQ(file_end_pos, 200);
@@ -318,13 +318,13 @@ TEST_F(LegacyMail, IgnoresAnUnknownTagAtBootAndNeverReusesItsBlock)
     EXPECT_EQ(free_list->position, 100);
     EXPECT_EQ(free_list->next, nullptr);
     forget_mail_state();
-    const auto restarted = scan_log(1);
+    const std::string restarted = scan_log(1);
     EXPECT_NE(restarted.find("Mail file read -- 0 messages."), std::string::npos);
     ASSERT_NE(free_list, nullptr);
     EXPECT_EQ(free_list->position, 100);
     EXPECT_EQ(free_list->next, nullptr);
-    const auto rewritten = mail_bytes();
-    const auto first_block = rewritten.substr(0, BLOCK_BYTES);
+    const std::string rewritten = mail_bytes();
+    const std::string first_block = rewritten.substr(0, BLOCK_BYTES);
     EXPECT_EQ(first_block, relic);
 }
 
@@ -346,13 +346,13 @@ TEST_F(LegacyMail, ReuseChangesRestartOrder)
 
     // Give both letters the same date so only the offset order distinguishes them on reboot.
     constexpr int SENT_AT = 1'600'000'000;
-    auto snapshot = mail_bytes();
+    std::string snapshot = mail_bytes();
     ASSERT_EQ(snapshot.size(), 2 * BLOCK_BYTES);
     put_word(snapshot, TIMESTAMP_OFFSET, SENT_AT);
     put_word(snapshot, BLOCK_BYTES + TIMESTAMP_OFFSET, SENT_AT);
-    const auto reused_block = expected_letter(third, SENT_AT);
-    const auto original_block = expected_letter(second, SENT_AT);
-    const auto expected = reused_block + original_block;
+    const std::string reused_block = expected_letter(third, SENT_AT);
+    const std::string original_block = expected_letter(second, SENT_AT);
+    const std::string expected = reused_block + original_block;
     ASSERT_EQ(snapshot, expected);
     ASSERT_NO_FATAL_FAILURE(write_mail_file(snapshot));
     ASSERT_NO_FATAL_FAILURE(expect_delivery(second, SENT_AT, GOOD_ALIGNMENT));
@@ -361,7 +361,7 @@ TEST_F(LegacyMail, ReuseChangesRestartOrder)
 
     forget_mail_state();
     ASSERT_NO_FATAL_FAILURE(write_mail_file(snapshot));
-    const auto restarted = scan_log(1);
+    const std::string restarted = scan_log(1);
     EXPECT_NE(restarted.find("Mail file read -- 2 messages."), std::string::npos);
     ASSERT_NO_FATAL_FAILURE(expect_delivery(third, SENT_AT, GOOD_ALIGNMENT));
     ASSERT_NO_FATAL_FAILURE(expect_delivery(second, SENT_AT, GOOD_ALIGNMENT));
@@ -374,7 +374,7 @@ TEST_F(LegacyMail, ReuseChangesRestartOrder)
     ASSERT_NO_FATAL_FAILURE(expect_delivery(third, SENT_AT + 60, GOOD_ALIGNMENT));
     ASSERT_NO_FATAL_FAILURE(expect_delivery(second, SENT_AT, GOOD_ALIGNMENT));
     forget_mail_state();
-    const auto empty = scan_log(1);
+    const std::string empty = scan_log(1);
     EXPECT_NE(empty.find("Mail file read -- 0 messages."), std::string::npos);
     EXPECT_FALSE(has_mail("sam"));
 }
@@ -387,7 +387,7 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     char body[] = "message";
     testing::internal::CaptureStderr();
     store_mail(recipient, "Glorfindel", nullptr);
-    const auto aborted = testing::internal::GetCapturedStderr();
+    const std::string aborted = testing::internal::GetCapturedStderr();
     EXPECT_TRUE(aborted.empty());
     testing::internal::CaptureStderr();
     store_mail(empty, "Glorfindel", body);
@@ -398,11 +398,11 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     const std::unique_ptr<char, decltype(&std::free)> invalid(unnamed_delivery, &std::free);
     char* const absent_delivery = read_delete("sam", "Sam", GOOD_ALIGNMENT);
     const std::unique_ptr<char, decltype(&std::free)> absent(absent_delivery, &std::free);
-    const auto messages = testing::internal::GetCapturedStderr();
+    const std::string messages = testing::internal::GetCapturedStderr();
     constexpr std::string_view EMPTY_FIELD = "SYSERR: Mail system -- non-fatal error #5.";
     std::size_t offset = 0;
     for (int argument = 0; argument < 3; ++argument) {
-        const auto found = messages.find(EMPTY_FIELD, offset);
+        const std::size_t found = messages.find(EMPTY_FIELD, offset);
         ASSERT_NE(found, std::string::npos) << "Missing empty-field diagnostic " << argument + 1;
         offset = found + EMPTY_FIELD.size();
     }
@@ -417,7 +417,7 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     EXPECT_EQ(file_end_pos, 0);
     EXPECT_EQ(mail_index, nullptr);
     EXPECT_EQ(free_list, nullptr);
-    const auto unchanged_file = mail_bytes();
+    const std::string unchanged_file = mail_bytes();
     EXPECT_TRUE(unchanged_file.empty());
 }
 

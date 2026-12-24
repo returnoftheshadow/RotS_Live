@@ -5911,7 +5911,7 @@ namespace {
 
 void check_shop_fixture()
 {
-    const auto path = rots_tests::world_fixture("shp/11.shp");
+    const std::filesystem::path path = rots_tests::world_fixture("shp/11.shp");
     std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(path.string().c_str(), "rb"), &std::fclose);
     ASSERT_NE(nullptr, file) << path;
 

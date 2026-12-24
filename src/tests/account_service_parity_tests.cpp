@@ -159,9 +159,9 @@ protected:
         ASSERT_TRUE(
             account::read_account_file(ROOT, server_account.account_name, &server_record, &error))
             << error;
-        const auto loaded = files.load_by_email(server_account.normalized_email);
+        const rots::storage_ports::StoreResult<rots::persistence_dto::AccountRecord> loaded = files.load_by_email(server_account.normalized_email);
         ASSERT_TRUE(loaded);
-        const auto service_json = rots::persistence_codec::encode_account(*loaded.value());
+        const rots::persistence_codec::Result<std::string> service_json = rots::persistence_codec::encode_account(*loaded.value());
         ASSERT_TRUE(service_json);
         account::AccountData service_record;
         ASSERT_TRUE(
@@ -179,7 +179,7 @@ protected:
     {
         account::AccountData server_record;
         ASSERT_TRUE(account::read_account_file(ROOT, server_account.account_name, &server_record));
-        const auto loaded = files.load_by_email(server_account.normalized_email);
+        const rots::storage_ports::StoreResult<rots::persistence_dto::AccountRecord> loaded = files.load_by_email(server_account.normalized_email);
         ASSERT_TRUE(loaded);
         EXPECT_TRUE(account::verify_password(password, server_record.password_hash));
         EXPECT_TRUE(hasher.matches(password, loaded.value()->password_hash));
@@ -247,7 +247,7 @@ TEST_F(AccountServiceParity, RegistrationSavesTheSameRecordAndNumbersTheSameName
         ASSERT_TRUE(account::create_account_for_email(
             ROOT, address, PASSWORD, CREATED_AT, &created, &server_error))
             << server_error;
-        const auto registered = service.register_account(address, PASSWORD, CREATED_AT);
+        const domain::AccountResult<rots::persistence_dto::AccountRecord> registered = service.register_account(address, PASSWORD, CREATED_AT);
         ASSERT_TRUE(registered);
         EXPECT_EQ(registered.value()->account_name, created.account_name);
     }
@@ -296,7 +296,7 @@ TEST_F(AccountServiceParity, VerificationByMailedCodeSavesTheSameRecords)
         account::start_email_verification(ROOT, name, sent_at + 59, nullptr, &server_error),
         "Please wait 1 seconds before requesting another verification code.",
         error_of(service.start_verification(EMAIL, sent_at + 59)), AccountError::RESEND_TOO_SOON);
-    const auto wait = service.verification_resend_wait(EMAIL, sent_at + 59);
+    const domain::AccountResult<std::int64_t> wait = service.verification_resend_wait(EMAIL, sent_at + 59);
     ASSERT_TRUE(wait);
     EXPECT_EQ(*wait.value(), 1) << "the server's message gives the same wait";
 
@@ -389,7 +389,7 @@ TEST_F(AccountServiceParity, PasswordResetSavesTheSameRecords)
         EXPECT_TRUE(
             account::start_password_reset(ROOT, email, now, &server_deadline, &server_error))
             << server_error;
-        const auto answered = service.start_password_reset(email, now);
+        const domain::AccountResult<std::int64_t> answered = service.start_password_reset(email, now);
         ASSERT_TRUE(answered);
         EXPECT_EQ(*answered.value(), server_deadline);
         EXPECT_EQ(server_deadline, now + 900);

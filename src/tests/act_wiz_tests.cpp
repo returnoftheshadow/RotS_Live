@@ -1311,7 +1311,7 @@ public:
             ADD_FAILURE() << "no temporary folder: " << error.message();
             return;
         }
-        const auto unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
         m_folder = temporary_root / ("rots-act-wiz-" + std::to_string(unique_number));
         if (!std::filesystem::create_directories(m_folder, error)) {
             ADD_FAILURE() << "could not make " << m_folder << ": " << error.message();

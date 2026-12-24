@@ -243,7 +243,7 @@ TEST(ObjectsJson, LegacyBinaryStillRejectsMissingFollowerSentinelAfterFollowerRe
 
 TEST(ObjectsJson, LegacyShortIdsOverrideTheWideFieldForPlayerAndFollowerObjects)
 {
-    auto expected = make_object_save_data();
+    objects_json::ObjectSaveData expected = make_object_save_data();
     std::string bytes;
     std::string error;
     ASSERT_TRUE(objects_json::object_save_data_to_binary(expected, &bytes, &error)) << error;
@@ -276,7 +276,7 @@ TEST(ObjectsJson, LegacyShortIdsOverrideTheWideFieldForPlayerAndFollowerObjects)
 
 TEST(ObjectsJson, FailedBinaryReadsPreserveThePreviousSaveInBothModes)
 {
-    auto previous = make_object_save_data();
+    objects_json::ObjectSaveData previous = make_object_save_data();
     previous.rent.gold = 777;
     previous.aliases.clear();
     previous.followers.clear();
@@ -285,7 +285,7 @@ TEST(ObjectsJson, FailedBinaryReadsPreserveThePreviousSaveInBothModes)
     ASSERT_TRUE(objects_json::object_save_data_to_binary(make_object_save_data(), &bytes, &error)) << error;
     const auto reject = [&](const std::string& input, const char* diagnostic) {
         SCOPED_TRACE(diagnostic);
-        auto parsed = previous;
+        objects_json::ObjectSaveData parsed = previous;
         error.clear();
         EXPECT_FALSE(objects_json::object_save_data_from_binary(input, &parsed, &error));
         EXPECT_NE(std::string::npos, error.find(diagnostic)) << error;
@@ -300,7 +300,7 @@ TEST(ObjectsJson, FailedBinaryReadsPreserveThePreviousSaveInBothModes)
     };
     reject(bytes + "!", "unexpected trailing bytes");
     reject(bytes.substr(0, bytes.size() - 1), "Truncated objects data while reading follower record");
-    const auto command = bytes.find("kill orc");
+    const std::size_t command = bytes.find("kill orc");
     ASSERT_NE(std::string::npos, command);
     const int invalid_length = -1;
     ASSERT_GE(command, sizeof(invalid_length));
