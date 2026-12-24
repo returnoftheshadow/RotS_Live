@@ -24,9 +24,9 @@
 #include "limits.h"
 #include "object_skins.h"
 #include "object_text.h"
+#include "perf_monitor.h"
 #include "pkill.h"
 #include "protos.h"
-#include "rots/pulse_timing/script_place.h"
 #include "script.h"
 #include "structs.h"
 #include "utils.h"
@@ -1534,7 +1534,7 @@ static int run_script(struct info_script* info, struct script_data* position,
 
     running_script_guard script_context;
     running_script_frame frame(info);
-    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::SCRIPT,
+    PerfTimedScriptScope hang_place(PerfScriptKind::SCRIPT,
         script_table != nullptr && info->index >= 0 && info->index <= top_of_script_table
             ? script_table[info->index].number
             : -1);

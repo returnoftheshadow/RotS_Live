@@ -31,7 +31,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `clocks` | Decides how time is read and measured, and how often the crash-save runs. | `Clock`, `WorldClock`, `LapTimer`, the crash-save timer | Yes |
-| `pulse_timing` | Decides how the time a game pulse takes is counted, what makes it slow or a hang, and how the performance timer's figures are worded. | Pulse steps and totals, the 99% figure, `PERF:` lines for pulses and the network, history rows, the `perf` screen, which script is running | Yes |
+| `pulse_timing` | Decides how the time a game pulse takes is counted, what makes it slow or a hang, and how the performance timer's figures are worded. | Pulse steps and totals, the 99% figure, `PERF:` lines for pulses, late wake-ups and the network, history rows, the `perf` and `perf days` screens, which script is running | Yes |
 | `dice` | Decides where random draws come from, so game rules can run from a fixed seed. | `RandomSource`, seeded and `std::rand` streams | Yes |
 | `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors, a connection's round-trip time | Yes |
 | `diagnostic_log` | Decides how a library reports a problem without knowing where logs go. | `DiagnosticLogger`, `NullLogger`, `ScopedLogOnce` | Yes |

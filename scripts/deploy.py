@@ -14,6 +14,8 @@ must be one this script made, and for live the commit must be on the checkout's 
 --world-backup (with --restart) replaces the restart with: stop the service, tar the game data into
 <port>/backups/deploy/rots_world_YY_MM_DD[_N].tar.gz, start it again; then it removes that folder's
 backups older than its 10 newest backup days.
+Each deploy also uploads src/build_commit.h, which tells the game which commit it is built from (shown by
+its perf command). Uploading source by hand leaves the old one there: see docs/Running the Game.md.
 Design: docs/superpowers/specs/2026-09-13-deploy-script-design.md
 """
 
@@ -37,6 +39,7 @@ DEPLOY_BRANCH = "release-frodo"
 # names differ between checkouts.
 TAG_REMOTE = "git@github.com:returnoftheshadow/RotS_Live.git"
 HELP_DIR = "lib/text"
+COMMIT_HEADER = "build_commit.h"  # in the port's src/; written for each deploy, never in the repo
 DEPLOY_MARKER = "DEPLOY_IN_PROGRESS"  # relative to the port's src/; only used for envs with backup=True
 PORT_DIR_PATTERN = re.compile(r"^/rots/[a-z0-9-]+$")
 # --world-backup tars these lib/ folders while the game is stopped, into WORLD_BACKUP_DIR (relative to
@@ -633,12 +636,26 @@ def sftp_quote(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def sftp_batch(env: Env, repo: Path, help_names: Sequence[str]) -> str:
+def write_commit_header(folder: Path, sha: str) -> Path:
+    """Write the header that tells the game which commit it is built from.
+
+    It goes in the run's own temporary folder: in the checkout's src/ a leftover would stop the next deploy
+    and name the wrong commit in local builds.
+    """
+    path = folder / COMMIT_HEADER
+    path.write_text("// Written by scripts/deploy.py for each deploy. Do not edit or commit.\n"
+                    f'#define ROTS_BUILD_COMMIT "{sha[:8]}"\n')
+    return path
+
+
+def sftp_batch(env: Env, repo: Path, help_names: Sequence[str], commit_header: Path) -> str:
     base = port_dir(env)
     lines = [
         f"lcd {sftp_quote(str(repo / 'src'))}",
         f"cd {sftp_quote(base + '/src')}",
         "put -r *",
+        f"lcd {sftp_quote(str(commit_header.parent))}",
+        f"put {sftp_quote(commit_header.name)}",
         f"lcd {sftp_quote(str(repo / HELP_DIR))}",
         f"cd {sftp_quote(base + '/' + HELP_DIR)}",
     ]
@@ -1125,7 +1142,7 @@ def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str]
         step5.append(ssh(mark_deploy_started_command(env)))
     step5 += ["  " + shlex.join(shell.sftp_args(shell.work_dir / "upload.sftp")), "  batch file:"]
     lines += step5
-    lines += ["    " + line for line in sftp_batch(env, repo, help_names).splitlines()]
+    lines += ["    " + line for line in sftp_batch(env, repo, help_names, shell.work_dir / COMMIT_HEADER).splitlines()]
     lines += [f"== 6. {STEP_TITLES[6]}"] + ([ssh(source_edit_command(env, e)) for e in env.source_edits] or ["  none"])
     step7 = [f"== 7. {STEP_TITLES[7]}", ssh(build_command(env))]
     if env.backup:
@@ -1228,7 +1245,8 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
         begin(5)
         if env.backup:
             runner.remote(mark_deploy_started_command(env))
-        runner.sftp(sftp_batch(env, checkout.repo, help_names))
+        commit_header = write_commit_header(runner.work_dir, sha)
+        runner.sftp(sftp_batch(env, checkout.repo, help_names, commit_header))
 
         begin(6)
         if not env.source_edits:
