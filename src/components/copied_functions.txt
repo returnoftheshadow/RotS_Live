@@ -28,10 +28,6 @@ a07aa788ae69 tools/rotstool/legacy_list_command.cpp sanitize_tsv_field
 a07aa788ae69 tools/rotstool/legacy_restore_command.cpp sanitize_diagnostic_text
 cefcf0e1f962 mob_progs/banker.cpp parse_number
 cefcf0e1f962 mob_progs/shopkeeper.cpp parse_int
-e11fce189132 persistence_codec/document.cpp FastParser::skip_edge_whitespace
-e11fce189132 persistence_codec/json_stream_reader.h JsonStreamReader::skip_edge_whitespace
-eebd6f354a1b persistence_codec/document.cpp FastParser::skip_whitespace
-eebd6f354a1b persistence_codec/json_stream_reader.h JsonStreamReader::skip_whitespace
 0b7137d24a81 storage_fs/player_files.cpp reject
 0b7137d24a81 storage_fs/world_files.cpp abort_edit
 c7cfd66c1743 tools/rotstool/legacy_list_command.cpp split_option

@@ -497,23 +497,13 @@ As in the server's character reader, one `trash` key means skill slot 125.
 The old JSON has no way to distinguish slot 126. A second key is rejected,
 and the portable writer rejects a nonzero slot 126 instead of moving it.
 
-**Direct codec.** Character and inventory files have a second, hand-written codec,
-`character_direct.cpp` and `inventory_direct.cpp`, beside the DOM `schema()` path. It exists
-because without optimization saving 40 characters through the DOM path took about fifteen times
-as long as through the direct codec. On 2026-12-20,
-`persistence_perf_benchmark`'s `repo.save (40 clean)` row took 3.25 s through the DOM path and
-0.22 s through the direct codec, in the Ubuntu 22.04 Docker image on an otherwise idle Apple
-Silicon Mac. The DOM figure came from a local, uncommitted change that skipped
-`try_direct_decode` and `try_fast_encode` in `player_codec.cpp`.
-`schema()` is the authority, and both paths run the same validators (`validate_character`,
-`validate_inventory`).
-The direct codec must produce the same records and the same canonical bytes for fresh encodes,
-unchanged sources, and in-place integer edits; canonical sources edited with new keys are
-rewritten in full canonical order. Any file it can't handle falls back to the DOM path. The parity
-tests in `player_codec_tests.cpp` check both requirements: the two decoders give the same record,
-and the two encoders give the same bytes. **Exit condition:** the libraries now build optimized, so
-re-measure both paths, and retire the direct codec if the DOM path's save is within an agreed
-margin of the direct codec's.
+A character or inventory save first renders the record's canonical text: compact JSON with sorted
+keys and a final newline. It returns that text when the file held the same text or differed only
+in the integers listed in `canonical_int_diff.h`, and after any other change to a file that was
+canonical. Every other save edits the original document as described above, and adds new members
+after the old ones. So does the save of a character with a skill past the named ones, or with an
+RGB fallback color outside the palette, even when its file was canonical. Accounts, vaults,
+exploits and claims always edit the document. `persistence_perf_benchmark` measures the time.
 
 #### Verification
 
