@@ -84,6 +84,7 @@ extern int mortal_start_room[];
 extern struct room_data world; /* In db.c */
 extern struct char_data* character_list; /* In db.c */
 extern struct index_data* mob_index;
+extern int top_of_mobt;
 extern int top_of_world; /* In db.c */
 extern struct time_info_data time_info; /* In db.c */
 extern struct char_data* waiting_list; /* in db.cpp */
@@ -1480,6 +1481,7 @@ void game_loop(SocketType s, const GameRunSettings& settings)
         if (!wait_for_next_pulse(s, signal_mask, pulse_start, input_set, output_set, exception_set)) {
             return;
         }
+        perf_note_wake(pulse_start);
         perf_begin_pulse();
         perf_enter_step(PerfStep::Connections);
         accept_new_connection(s, input_set);
@@ -2992,7 +2994,11 @@ void process_waiting_list()
             char_data* following = delay.next;
             freed_watch waiter_watch(waiter);
             /* here is the block calling actual procedures */
-            complete_delay(waiter);
+            {
+                const bool is_mob = IS_NPC(waiter) && waiter->nr >= 0 && waiter->nr <= top_of_mobt;
+                const PerfActionScope timed_action = PerfActionScope::for_mob(is_mob ? mob_index[waiter->nr].virt : -1);
+                complete_delay(waiter);
+            }
             if (waiter_watch.freed()) {
                 // extract_char took the waiter off the list and freed it, delay included. A waiter
                 // that was last ends the pass; if the one after it went too, the rest of the list

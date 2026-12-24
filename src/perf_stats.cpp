@@ -39,9 +39,12 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
     }
 
     ++pulse_count;
-    sum_us += total_us;
-    if (total_us >= PERF_SLOW_US) {
+    const bool is_slow = total_us >= PERF_SLOW_US;
+    if (is_slow) {
         ++slow_count;
+        slow_sum_us += total_us;
+    } else {
+        sum_us += total_us;
     }
     if (total_us > PERF_BEHIND_US) {
         ++behind_count;
@@ -61,19 +64,29 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
             continue;
         }
         const int64_t step_us = std::max<int64_t>(sample.step_us[i], 0);
-        ++step_runs[i];
-        step_sum_us[i] += step_us;
+        step_seen[i] = true;
+        if (!is_slow) {
+            ++step_run_count[i];
+            step_sum_us[i] += step_us;
+        }
         step_max_us[i] = std::max(step_max_us[i], step_us);
     }
 }
 
 //============================================================================
+void PerfWindow::add_late(int64_t late_us)
+{
+    ++late_count;
+    late_max_us = std::max(late_max_us, late_us);
+}
+
+//============================================================================
 int64_t PerfWindow::average_us() const
 {
-    if (pulse_count == 0) {
+    if (averaged() == 0) {
         return 0;
     }
-    return sum_us / pulse_count;
+    return sum_us / averaged();
 }
 
 //============================================================================
@@ -103,11 +116,17 @@ int64_t PerfWindow::percentile_99_us() const
 //============================================================================
 int64_t PerfWindow::step_average_us(PerfStep step) const
 {
-    if (!step_ever_ran(step)) {
+    const uint32_t runs = step_runs(step);
+    if (runs == 0) {
         return 0;
     }
-    const int index = static_cast<int>(step);
-    return step_sum_us[index] / step_runs[index];
+    return step_sum_us[static_cast<int>(step)] / runs;
+}
+
+//============================================================================
+uint32_t PerfWindow::step_runs(PerfStep step) const
+{
+    return is_step(step) ? step_run_count[static_cast<int>(step)] : 0;
 }
 
 //============================================================================
@@ -122,5 +141,5 @@ int64_t PerfWindow::step_worst_us(PerfStep step) const
 //============================================================================
 bool PerfWindow::step_ever_ran(PerfStep step) const
 {
-    return is_step(step) && step_runs[static_cast<int>(step)] > 0;
+    return is_step(step) && step_seen[static_cast<int>(step)];
 }

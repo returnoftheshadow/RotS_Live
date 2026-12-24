@@ -8,6 +8,7 @@
 #include "perf_text.h"
 #include "rots_net.h"
 
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 
@@ -26,6 +27,10 @@
 // Starts timing a pulse. Call it when the sleep before the pulse ends. Does nothing, for the
 // whole pulse, while the timer is switched off.
 void perf_begin_pulse();
+
+// Says when the pulse about to begin was due, so that a freeze while the game slept is seen: counts
+// the pulse, and logs it, if it is starting late. Call it just before perf_begin_pulse().
+void perf_note_wake(std::chrono::steady_clock::time_point due);
 
 // Says which step is starting, so that a hang can name it. It times nothing.
 void perf_enter_step(PerfStep step);
@@ -55,6 +60,38 @@ public:
 
 private:
     int outer_command;
+    int64_t started_us;
+    bool owns_action;
+};
+
+// Times one action, a zone reset or a mob's turn or delayed action, for as long as it lives, so
+// that a slow pulse can name the slowest. Within an action the scopes above and below only add
+// the script or command it ran; outside one they are actions themselves. Only the numbers are
+// kept, so the mob may be freed meanwhile.
+class PerfActionScope {
+public:
+    // The action's zone or mob; program is the mob's special procedure, if it has a number.
+    static PerfActionScope for_zone(int zone_number);
+    static PerfActionScope for_mob(int mob_number, int program_number = -1);
+    ~PerfActionScope();
+    PerfActionScope(const PerfActionScope&) = delete;
+    PerfActionScope& operator=(const PerfActionScope&) = delete;
+
+private:
+    PerfActionScope(int zone_number, int mob_number, int program_number);
+    bool owns_action;
+};
+
+// Times one write to the game log, for as long as it lives.
+class PerfLogWriteScope {
+public:
+    PerfLogWriteScope();
+    ~PerfLogWriteScope();
+    PerfLogWriteScope(const PerfLogWriteScope&) = delete;
+    PerfLogWriteScope& operator=(const PerfLogWriteScope&) = delete;
+
+private:
+    int64_t started_us;
 };
 
 // Says, for as long as it lives, that a script or mob program is running, so that a hang can name
@@ -74,6 +111,8 @@ private:
     int outer_kind;
     int outer_number;
     int outer_line;
+    int64_t started_us;
+    bool owns_action;
 };
 
 // The SIGALRM handler. A pulse sets the alarm when it starts and cancels it when it ends, so it
@@ -92,6 +131,25 @@ void perf_finish();
 const char* perf_build_text();
 // The memory the server uses now, in kilobytes; 0 if it cannot be read.
 long perf_memory_kb();
+
+// The server's own counters, since it was started.
+struct PerfServerCounters {
+    // Processor time in clock ticks, summed over the processors: in use by any program, taken by
+    // the host, and altogether.
+    bool cpu_known = false;
+    uint64_t busy_ticks = 0;
+    uint64_t host_ticks = 0;
+    uint64_t total_ticks = 0;
+    // The least time some program was waiting on the disk.
+    bool disk_known = false;
+    uint64_t disk_wait_us = 0;
+};
+// Reads the counters; what cannot be read is marked unknown.
+PerfServerCounters perf_read_server_counters();
+// What the server did between two readings elapsed_us apart. A counter that is unknown in either,
+// or went back, is unknown.
+PerfServerUse perf_server_use(const PerfServerCounters& before, const PerfServerCounters& after,
+    int64_t elapsed_us);
 
 // One player's connection at one reading.
 struct PlayerReading {
@@ -127,6 +185,7 @@ struct PerfClock {
 // one), and forget everything timed. A path must outlive its use.
 void perf_set_history_path_for_tests(const char* path);
 void perf_set_log_path_for_tests(const char* path);
+void perf_set_proc_path_for_tests(const char* path);
 void perf_set_clock_for_tests(const PerfClock* clock);
 void perf_set_quality_reader_for_tests(bool (*reader)(SocketType, rots_net::ConnectionQuality*));
 void perf_reset_for_tests();
