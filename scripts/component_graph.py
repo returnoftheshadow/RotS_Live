@@ -446,11 +446,12 @@ def _check_base_revision(root: Path, revision: str, *, strict_legacy: bool) -> N
         "(rerun with --strict-legacy to fail)")
 
 
-def _check_build(build: Path, root: Path, *, update: bool, strict_legacy: bool) -> None:
+def _check_build(build: Path, root: Path, *, update: bool, strict_legacy: bool,
+                 annotate: bool) -> None:
     """Verify build dependencies, failing on standalone errors and reporting legacy drift.
 
     Rewrite legacy baselines when update is set, or raise SystemExit on legacy drift when
-    strict_legacy is set.
+    strict_legacy is set. With annotate, also report advisory drift as a GitHub warning.
     """
     components, owners, compiled = read_manifest(build)
     objects, directories, probes = read_objects(build, root, compiled)
@@ -472,6 +473,11 @@ def _check_build(build: Path, root: Path, *, update: bool, strict_legacy: bool) 
         print(
             f"advisory: {failures} legacy baseline differences "
             "(rerun with --strict-legacy to fail)")
+        if annotate:
+            # GitHub shows this on the pull request. The log of a passing job is rarely read.
+            print(
+                f"::warning title=Legacy component links::{failures} differences from "
+                "src/components/baselines. This step's log lists them.")
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -484,6 +490,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--strict-legacy",
         action="store_true",
         help="fail on legacy-to-legacy baseline differences or growth since --base",
+    )
+    parser.add_argument(
+        "--annotate",
+        action="store_true",
+        help="also report advisory build differences as a GitHub Actions warning",
     )
     arguments = parser.parse_args(argv)
     if arguments.update and (
@@ -510,6 +521,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             root,
             update=arguments.update,
             strict_legacy=arguments.strict_legacy,
+            annotate=arguments.annotate,
         )
 
 

@@ -99,9 +99,10 @@ The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
 declaration and always fails the check. Only legacy-to-legacy exceptions can have
-a baseline. By default, legacy-to-legacy baseline drift and `--base` growth are
-reported as advisory so routine gameplay changes are not blocked; pass
-`--strict-legacy` to fail on them during architecture migrations.
+a baseline. A gameplay change may add a legacy-to-legacy link without recording
+it: CI shows a warning on the pull request and passes. CI still fails when a
+baseline file itself grows, because it runs the `--base` check with
+`--strict-legacy`. Without that option, both checks only report.
 
 ### Adding a standalone component
 
@@ -354,7 +355,11 @@ cmake --build build-native/boot_options
 
 When removing legacy edges, inspect the reported differences, run
 `python3 scripts/component_graph.py build --update` in the same image and review
-the baseline diff. Use `python3 scripts/component_graph.py build --strict-legacy`
+the baseline diff. `--update` records every current link, including those that
+gameplay changes added without recording, and the strict `--base` check in CI
+fails on those. Remove each such link from the code or declare the dependency.
+To leave one for later, delete its line from the refreshed baseline, and CI keeps
+warning about it. Use `python3 scripts/component_graph.py build --strict-legacy`
 and `python3 scripts/component_graph.py --base <full-commit-sha> --strict-legacy`
 when you want hard enforcement of legacy baselines and no-growth checks (including
 renamed baseline files). Default invocations without `--strict-legacy` still fail

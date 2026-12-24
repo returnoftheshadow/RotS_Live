@@ -79,10 +79,10 @@ jobs:
           python3 scripts/makefile_parity.py build
           python3 scripts/component_build_tests.py
           python3 scripts/world_corpus_tests.py
-          # Report legacy-to-legacy baseline growth as advisory while still failing on invalid
-          # base SHAs, symlink redirection, or malformed migration files.
+          # The recorded legacy links may only shrink. Changes that add a link without recording it
+          # pass here, and the build check below warns about them.
           if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
-            python3 scripts/component_graph.py --base "$BASE_REVISION"
+            python3 scripts/component_graph.py --base "$BASE_REVISION" --strict-legacy
           fi
           make -C src clean
           make -C src all -j2 BIN_DIR=../build/make-bin
@@ -136,11 +136,11 @@ jobs:
 
       # Measure object symbols on the same GCC and standard library used for the baseline.
       # Hard-fail on standalone (Tier A), manifest, ownership, and object errors; report
-      # legacy-to-legacy (Tier B) baseline drift as advisory (--strict-legacy fails on it).
+      # legacy-to-legacy (Tier B) baseline drift as a warning on the pull request.
       - name: Check component dependencies
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
-          rots-dev:ci python3 scripts/component_graph.py build
+          rots-dev:ci python3 scripts/component_graph.py build --annotate
 
       - name: Check inline functions that share a name
         run: >-

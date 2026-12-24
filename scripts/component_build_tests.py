@@ -640,6 +640,39 @@ class ComponentBuildTest(unittest.TestCase):
                 self.assertNotIn("advisory", captured.lower())
 
     @mock.patch.object(graph, "symbol_edges")
+    def test_annotate_adds_one_github_warning_only_for_advisory_drift(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        manifest_text = (
+            "first|1|B|first.cpp|||\n"
+            "second|1|B|second.cpp|||\n"
+        )
+        build_arg = str(self.build)
+        self._write_build_fixture(
+            manifest_text, ("first.cpp", "second.cpp"), {"first": [], "second": []})
+
+        symbol_edges_mock.return_value = set()
+        clean_stdout, _ = self._run_main([build_arg, "--annotate"])
+        self.assertNotIn("::warning", clean_stdout)
+
+        symbol_edges_mock.return_value = {
+            ("first.cpp", "second.cpp", "a_fn"),
+            ("first.cpp", "second.cpp", "b_fn"),
+        }
+        plain_stdout, _ = self._run_main([build_arg])
+        self.assertNotIn("::warning", plain_stdout)
+
+        annotated_stdout, _ = self._run_main([build_arg, "--annotate"])
+        # GitHub reads a workflow command only at the start of a line.
+        lines = annotated_stdout.splitlines()
+        warnings = [line for line in lines if line.startswith("::warning ")]
+        self.assertEqual(1, len(warnings))
+        self.assertIn("::2 differences from src/components/baselines", warnings[0])
+
+        _, strict_stdout, _ = self._run_main_expecting_exit(
+            [build_arg, "--annotate", "--strict-legacy"])
+        self.assertNotIn("::warning", strict_stdout)
+
+    @mock.patch.object(graph, "symbol_edges")
     def test_build_mode_prints_no_advisory_when_clean_or_updating(
             self, symbol_edges_mock: mock.Mock) -> None:
         manifest_text = (
