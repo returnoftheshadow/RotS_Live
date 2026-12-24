@@ -18,7 +18,7 @@ namespace {
     void put(std::string& in_out_bytes, std::size_t offset, std::int32_t value, int width = 4)
     {
         for (int index = 0; index < width; ++index) {
-            const auto octet = static_cast<std::uint32_t>(value) >> (8 * index);
+            const std::uint32_t octet = static_cast<std::uint32_t>(value) >> (8 * index);
             in_out_bytes[offset + index] = static_cast<char>(octet & 0xFF);
         }
     }
@@ -74,9 +74,9 @@ namespace {
             }
 
             ASSERT_FALSE(LegacyMigrationAdapter::inventory(cut)) << length;
-            const auto rescued = LegacyMigrationAdapter::rescue_inventory(cut);
+            const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(cut);
             ASSERT_TRUE(rescued) << length;
-            const auto& record = rescued.value()->record;
+            const persistence_dto::InventoryBundleRecord& record = rescued.value()->record;
             ASSERT_EQ(record.objects.size(), 2u) << length;
             EXPECT_EQ(record.objects[0].prototype.value(), 101);
             EXPECT_EQ(record.objects[1].prototype.value(), 102);
@@ -102,7 +102,7 @@ namespace {
     {
         const Save save;
         for (std::size_t length = 0; length < save.owned.size(); ++length) {
-            const auto rescued
+            const Result<RescuedInventory> rescued
                 = LegacyMigrationAdapter::rescue_inventory(save.owned.substr(0, length));
             ASSERT_FALSE(rescued) << length;
             EXPECT_EQ(*rescued.error(), CodecError::MALFORMED) << length;
@@ -111,14 +111,14 @@ namespace {
 
     TEST(RescuedInventory, RefusesASaveThatNeedsNoRescue)
     {
-        const auto rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes());
+        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes());
         ASSERT_FALSE(rescued);
         EXPECT_EQ(*rescued.error(), CodecError::INVALID_RECORD);
     }
 
     TEST(RescuedInventory, DropsFollowersThatDoNotEndWhereTheFileEnds)
     {
-        const auto rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes() + "x");
+        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes() + "x");
         ASSERT_TRUE(rescued);
         EXPECT_EQ(rescued.value()->first_lost, InventorySection::FOLLOWERS);
         EXPECT_TRUE(rescued.value()->record.followers.empty());

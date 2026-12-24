@@ -36,7 +36,7 @@ namespace {
             return false;
         }
 
-        for (const auto& entry : records.entries) {
+        for (const BanRecord& entry : records.entries) {
             if (entry.level < NEW_CHARACTERS || entry.level > ALL_CONNECTIONS
                 || !valid_name(entry.site, MAX_BAN_SITE_BYTES) || !valid_name(entry.actor, MAX_BAN_ACTOR_BYTES)) {
                 return false;
@@ -58,12 +58,12 @@ namespace {
 
     Token next_token(std::string_view input, std::size_t& in_out_cursor)
     {
-        const auto start = input.find_first_not_of(WHITESPACE, in_out_cursor);
+        const std::size_t start = input.find_first_not_of(WHITESPACE, in_out_cursor);
         if (start == std::string_view::npos) {
             return { { }, input.size() };
         }
 
-        const auto end = input.find_first_of(WHITESPACE, start);
+        const std::size_t end = input.find_first_of(WHITESPACE, start);
         in_out_cursor = std::min(input.size(), end);
         return { input.substr(start, in_out_cursor - start), start };
     }
@@ -99,8 +99,8 @@ namespace {
         }
 
         std::int32_t date = 0;
-        const auto* end = token.data() + token.size();
-        const auto parsed = std::from_chars(token.data(), end, date);
+        const char* end = token.data() + token.size();
+        const std::from_chars_result parsed = std::from_chars(token.data(), end, date);
         if (parsed.ec != std::errc { } || parsed.ptr != end) {
             return std::nullopt;
         }
@@ -130,7 +130,7 @@ namespace {
     void read_group(Token level, Token site, Token date, Token actor, std::size_t group,
         DecodeIssues& issues, std::vector<PendingBan>& accepted)
     {
-        const auto restriction = parse_level(level.text);
+        const std::optional<std::int32_t> restriction = parse_level(level.text);
         if (!restriction) {
             issues.report({ group, level.offset }, DecodeField::LEVEL, DecodeReason::INVALID_VALUE);
         }
@@ -140,7 +140,7 @@ namespace {
             report_invalid(issues, group, DecodeField::SITE, site, MAX_BAN_SITE_BYTES);
         }
 
-        const auto timestamp = parse_date(date.text);
+        const std::optional<std::int32_t> timestamp = parse_date(date.text);
         if (!timestamp) {
             report_invalid(issues, group, DecodeField::DATE, date, MAX_BAN_DATE_BYTES);
         }
@@ -167,7 +167,7 @@ namespace {
             issues->positions.reserve(accepted.size());
         }
 
-        for (const auto& entry : accepted) {
+        for (const PendingBan& entry : accepted) {
             records.entries.push_back({ std::string(entry.site), std::string(entry.actor), entry.level, entry.date });
             if (issues) {
                 issues->positions.push_back(entry.source);
@@ -180,7 +180,7 @@ namespace {
 Result<BanRecords> decode_legacy_bans(std::string_view bytes, DecodeIssues* issues)
 {
     DecodeIssues silent(0);
-    auto* report = issues;
+    DecodeIssues* report = issues;
     if (!report) {
         report = &silent;
     }
@@ -194,7 +194,7 @@ Result<BanRecords> decode_legacy_bans(std::string_view bytes, DecodeIssues* issu
     std::vector<PendingBan> accepted;
     std::size_t cursor = 0;
     for (std::size_t group = 1;; ++group) {
-        const auto level = next_token(bytes, cursor);
+        const Token level = next_token(bytes, cursor);
         if (level.text.empty()) {
             break;
         }
@@ -205,9 +205,9 @@ Result<BanRecords> decode_legacy_bans(std::string_view bytes, DecodeIssues* issu
             return Result<BanRecords>::failure(CodecError::INVALID_RECORD);
         }
 
-        const auto site = next_token(bytes, cursor);
-        const auto date = next_token(bytes, cursor);
-        const auto actor = next_token(bytes, cursor);
+        const Token site = next_token(bytes, cursor);
+        const Token date = next_token(bytes, cursor);
+        const Token actor = next_token(bytes, cursor);
         if (actor.text.empty()) {
             auto missing = DecodeField::ACTOR;
             if (site.text.empty()) {
@@ -225,17 +225,17 @@ Result<BanRecords> decode_legacy_bans(std::string_view bytes, DecodeIssues* issu
     if (report->observed != 0) {
         return Result<BanRecords>::failure(CodecError::INVALID_RECORD);
     }
-    auto records = ordered_bans(accepted, issues);
+    BanRecords records = ordered_bans(accepted, issues);
     return Result<BanRecords>::success(std::move(records));
 }
 
 Result<BanRecords> decode_bans(std::string_view bytes)
 {
-    auto decoded = operational_json::decode<BanRecords>(bytes, FIELDS);
+    Result<BanRecords> decoded = operational_json::decode<BanRecords>(bytes, FIELDS);
     if (!decoded) {
         return decoded;
     }
-    const auto& records = *decoded.value();
+    const BanRecords& records = *decoded.value();
     if (!valid_bans(records)) {
         return Result<BanRecords>::failure(CodecError::INVALID_RECORD);
     }
@@ -244,7 +244,7 @@ Result<BanRecords> decode_bans(std::string_view bytes)
         return decoded;
     }
 
-    auto ordered = records;
+    BanRecords ordered = records;
     std::stable_sort(ordered.entries.begin(), ordered.entries.end(), earlier);
     return Result<BanRecords>::success(std::move(ordered));
 }
@@ -259,7 +259,7 @@ Result<std::string> encode_bans(const BanRecords& records, std::size_t max_bytes
         return operational_json::encode(records, FIELDS, max_bytes);
     }
 
-    auto ordered = records;
+    BanRecords ordered = records;
     std::stable_sort(ordered.entries.begin(), ordered.entries.end(), earlier);
     return operational_json::encode(ordered, FIELDS, max_bytes);
 }

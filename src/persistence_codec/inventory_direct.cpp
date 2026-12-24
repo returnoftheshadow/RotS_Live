@@ -118,7 +118,7 @@ namespace {
     {
         writer.literal("{\"affects\":[");
         for (std::size_t index = 0; index < OBJECT_AFFECT_COUNT; ++index) {
-            const auto& affect = item.affects[index];
+            const ObjectRecord::Affect& affect = item.affects[index];
             if (index != 0) {
                 writer.raw(',');
             }
@@ -135,7 +135,7 @@ namespace {
         writer.number(bitvector_wire);
         writer.literal(",\"enchants\":[");
         for (std::size_t index = 0; index < item.enchants.size(); ++index) {
-            const auto& enchantment = item.enchants[index];
+            const ObjectRecord::Enchantment& enchantment = item.enchants[index];
             if (index != 0) {
                 writer.raw(',');
             }
@@ -184,7 +184,7 @@ namespace {
     {
         writer.literal("{\"aliases\":[");
         for (std::size_t index = 0; index < record.aliases.size(); ++index) {
-            const auto& alias = record.aliases[index];
+            const InventoryBundleRecord::Alias& alias = record.aliases[index];
             if (index != 0) {
                 writer.raw(',');
             }
@@ -218,7 +218,7 @@ namespace {
         writer.literal("],\"followers\":[");
         for (std::size_t follower_index = 0; follower_index < record.followers.size();
             ++follower_index) {
-            const auto& follower = record.followers[follower_index];
+            const InventoryBundleRecord::Follower& follower = record.followers[follower_index];
             if (follower_index != 0) {
                 writer.raw(',');
             }
@@ -240,7 +240,7 @@ namespace {
                     writer.raw(',');
                 }
 
-                const auto& carried_item = follower.objects[object_index];
+                const ObjectRecord& carried_item = follower.objects[object_index];
                 if (!write_object(writer, carried_item)) {
                     return false;
                 }
@@ -349,7 +349,7 @@ namespace {
 
             reader.skip_whitespace();
             const std::size_t element_start = reader.offset();
-            auto& affect = out_item.affects[count];
+            ObjectRecord::Affect& affect = out_item.affects[count];
             ++count;
             std::uint32_t seen_fields = 0;
             const bool affect_parsed = reader.parse_object([&](std::string_view key) -> bool {
@@ -521,7 +521,7 @@ namespace {
     {
         reader.skip_whitespace();
         const std::size_t element_start = reader.offset();
-        auto& alias = out_record.aliases.emplace_back();
+        InventoryBundleRecord::Alias& alias = out_record.aliases.emplace_back();
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "keyword") {
@@ -554,7 +554,7 @@ namespace {
     {
         reader.skip_whitespace();
         const std::size_t element_start = reader.offset();
-        auto& follower = out_record.followers.emplace_back();
+        InventoryBundleRecord::Follower& follower = out_record.followers.emplace_back();
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "fol_vnum") {
@@ -610,7 +610,7 @@ namespace {
                 }
 
                 return reader.parse_array([&]() -> bool {
-                    auto& item = follower.objects.emplace_back();
+                    ObjectRecord& item = follower.objects.emplace_back();
                     return read_object(reader, item);
                 });
             }
@@ -654,7 +654,7 @@ namespace {
                 }
 
                 return reader.parse_array([&]() -> bool {
-                    auto& item = out_record.objects.emplace_back();
+                    ObjectRecord& item = out_record.objects.emplace_back();
                     return read_object(reader, item);
                 });
             }

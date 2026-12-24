@@ -53,7 +53,7 @@ namespace {
         }
 
         for (std::size_t index = 0; index < in_out_record.professions.size(); ++index) {
-            auto& profession = in_out_record.professions[index];
+            CharacterRecord::Profession& profession = in_out_record.professions[index];
             const auto map_profession = [&](Fields fields) -> bool {
                 return fields.field("level", profession.level, Presence::OPTIONAL)
                     && fields.field("points", profession.points, Presence::OPTIONAL)
@@ -102,8 +102,8 @@ namespace {
 
         if (!fields.writing) {
             std::vector<bool> seen(in_out_values.size(), false);
-            for (auto& member : fields.node.fields) {
-                const auto& name = member.key();
+            for (FieldEntry& member : fields.node.fields) {
+                const std::string& name = member.key();
                 std::size_t slot = 0;
                 if (!lookup_skill_slot(name, slot)) {
                     return false;

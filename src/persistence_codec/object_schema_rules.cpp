@@ -17,13 +17,13 @@ bool validate_object_common(const persistence_dto::ObjectRecord& item) noexcept
         return false;
     }
 
-    for (const auto& affect : item.affects) {
+    for (const persistence_dto::ObjectRecord::Affect& affect : item.affects) {
         if (affect.location < 0 || affect.location > MAX_OBJECT_AFFECT_LOCATION) {
             return false;
         }
     }
 
-    for (const auto& enchantment : item.enchants) {
+    for (const persistence_dto::ObjectRecord::Enchantment& enchantment : item.enchants) {
         if (!fits_short(enchantment.amount) || enchantment.type != ENCHANT_TYPE_OB
             || enchantment.alignment < 0
             || static_cast<std::size_t>(enchantment.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
@@ -64,13 +64,13 @@ bool validate_inventory(const persistence_dto::InventoryBundleRecord& record) no
         }
     }
 
-    for (const auto& item : record.objects) {
+    for (const persistence_dto::ObjectRecord& item : record.objects) {
         if (!validate_inventory_object(item)) {
             return false;
         }
     }
 
-    for (const auto& alias : record.aliases) {
+    for (const persistence_dto::InventoryBundleRecord::Alias& alias : record.aliases) {
         if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
             || alias.command.empty() || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
             || !has_no_null_byte(alias.keyword) || !has_no_null_byte(alias.command)) {
@@ -78,12 +78,12 @@ bool validate_inventory(const persistence_dto::InventoryBundleRecord& record) no
         }
     }
 
-    for (const auto& follower : record.followers) {
+    for (const persistence_dto::InventoryBundleRecord::Follower& follower : record.followers) {
         if (follower.prototype.value() == END_RECORD) {
             return false;
         }
 
-        for (const auto& item : follower.objects) {
+        for (const persistence_dto::ObjectRecord& item : follower.objects) {
             if (!validate_inventory_object(item)) {
                 return false;
             }

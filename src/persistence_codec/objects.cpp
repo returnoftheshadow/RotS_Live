@@ -118,14 +118,14 @@ namespace {
         }
 
         // Vault objects keep 32-bit values and wear positions; only the common rules apply.
-        for (const auto& item : in_out_entry.objects) {
+        for (const ObjectRecord& item : in_out_entry.objects) {
             if (!validate_object_common(item)) {
                 return false;
             }
         }
 
         for (std::size_t index = 1; index < in_out_entry.objects.size(); ++index) {
-            const auto depth = in_out_entry.objects[index].wear_position;
+            const std::int32_t depth = in_out_entry.objects[index].wear_position;
             if (depth < 1 || depth - 1 > in_out_entry.objects[index - 1].wear_position) {
                 return false;
             }

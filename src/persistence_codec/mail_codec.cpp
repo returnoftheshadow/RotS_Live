@@ -50,7 +50,7 @@ namespace {
             return false;
         }
 
-        for (const auto& message : records.entries) {
+        for (const MailMessage& message : records.entries) {
             if (!valid_name(message.sender_name) || !valid_recipient(message.recipient_name)) {
                 return false;
             }
@@ -120,7 +120,7 @@ namespace {
                 return Result<LegacyMail>::failure(CodecError::INVALID_RECORD);
             }
 
-            const auto remainder = input.size() % BLOCK_SIZE;
+            const std::size_t remainder = input.size() % BLOCK_SIZE;
             if (remainder != 0) {
                 reject({ { }, { }, input.size() - remainder }, DecodeField::FILE_SIZE, DecodeReason::TRUNCATED);
                 return Result<LegacyMail>::failure(CodecError::MALFORMED);
@@ -129,8 +129,8 @@ namespace {
             blocks.reserve(input.size() / BLOCK_SIZE);
             for (std::size_t offset = 0; offset < input.size(); offset += BLOCK_SIZE) {
                 // The framing check guarantees a complete word at every fixed field.
-                const auto tag = legacy_word(input, offset);
-                const auto type = classify(*tag);
+                const std::optional<std::int32_t> tag = legacy_word(input, offset);
+                const Block type = classify(*tag);
                 blocks.push_back(type);
             }
 
@@ -138,7 +138,7 @@ namespace {
                 return Result<LegacyMail>::failure(CodecError::INVALID_RECORD);
             }
 
-            auto result = collect();
+            LegacyMail result = collect();
             list_ignored_blocks();
             return Result<LegacyMail>::success(std::move(result));
         }
@@ -166,7 +166,7 @@ namespace {
         // Return only the prefix before the first terminator. Never consume padding.
         std::optional<std::string_view> text(std::string_view slot, SourcePosition source, DecodeField field)
         {
-            const auto end = slot.find('\0');
+            const std::size_t end = slot.find('\0');
             if (end == std::string_view::npos) {
                 report(source, field, DecodeReason::TRUNCATED);
                 return std::nullopt;
@@ -176,8 +176,8 @@ namespace {
 
         bool append_chunk(std::string& in_out_body, std::size_t start, SourcePosition source)
         {
-            const auto data = input.substr(*source.block + start, BLOCK_SIZE - start);
-            const auto chunk = text(data, source, DecodeField::MAIL_BODY);
+            const std::string_view data = input.substr(*source.block + start, BLOCK_SIZE - start);
+            const std::optional<std::string_view> chunk = text(data, source, DecodeField::MAIL_BODY);
             if (!chunk) {
                 return true;
             }
@@ -192,13 +192,13 @@ namespace {
 
         bool body(std::size_t header, std::string& out_body)
         {
-            const auto previous_failures = failures;
+            const std::size_t previous_failures = failures;
             SourcePosition source { { }, header, header };
             if (!append_chunk(out_body, HEADER_TEXT, source)) {
                 return false;
             }
 
-            auto next = *legacy_word(input, header + HEADER_LINK);
+            std::int32_t next = *legacy_word(input, header + HEADER_LINK);
             while (next != LAST) {
                 if (next < 0 || static_cast<std::size_t>(next) >= input.size() || next % static_cast<std::int32_t>(BLOCK_SIZE) != 0) {
                     return reject(source, DecodeField::MAIL_LINK, DecodeReason::INVALID_VALUE);
@@ -206,7 +206,7 @@ namespace {
 
                 const auto offset = static_cast<std::size_t>(next);
                 source.block = offset;
-                auto& block = blocks[offset / BLOCK_SIZE];
+                Block& block = blocks[offset / BLOCK_SIZE];
                 if (block == Block::CLAIMED) {
                     return reject(source, DecodeField::MAIL_LINK, DecodeReason::MAIL_OWNED);
                 }
@@ -231,12 +231,12 @@ namespace {
 
         bool read_header(std::size_t offset)
         {
-            const auto previous_failures = failures;
+            const std::size_t previous_failures = failures;
             const SourcePosition source { { }, offset, offset };
-            const auto sender_slot = input.substr(offset + SENDER, MAX_NAME + 1);
-            const auto recipient_slot = input.substr(offset + RECIPIENT, MAX_NAME + 1);
-            const auto sender = text(sender_slot, source, DecodeField::MAIL_SENDER);
-            const auto recipient = text(recipient_slot, source, DecodeField::MAIL_RECIPIENT);
+            const std::string_view sender_slot = input.substr(offset + SENDER, MAX_NAME + 1);
+            const std::string_view recipient_slot = input.substr(offset + RECIPIENT, MAX_NAME + 1);
+            const std::optional<std::string_view> sender = text(sender_slot, source, DecodeField::MAIL_SENDER);
+            const std::optional<std::string_view> recipient = text(recipient_slot, source, DecodeField::MAIL_RECIPIENT);
             if (sender && !valid_name(*sender)) {
                 report(source, DecodeField::MAIL_SENDER, DecodeReason::INVALID_VALUE);
             }
@@ -254,7 +254,7 @@ namespace {
                 return true;
             }
 
-            const auto key = folded_name(*recipient);
+            const Result<std::string> key = folded_name(*recipient);
             if (!key) {
                 return reject(source, DecodeField::MAIL_RECIPIENT, DecodeReason::INVALID_VALUE);
             }
@@ -280,7 +280,7 @@ namespace {
                     continue;
                 }
 
-                const auto offset = index * BLOCK_SIZE;
+                const std::size_t offset = index * BLOCK_SIZE;
                 if (count >= MAX_ENTRIES) {
                     return reject({ { }, offset, offset }, DecodeField::RECORD, DecodeReason::LIMIT);
                 }
@@ -333,7 +333,7 @@ namespace {
                 });
                 MailRecords records;
                 records.entries.reserve(letters.size());
-                for (auto& letter : letters) {
+                for (LocatedLetter& letter : letters) {
                     if (collector) {
                         collector->positions.push_back({ { }, letter.offset, { } });
                     }
@@ -360,7 +360,7 @@ Result<std::string> folded_name(std::string_view name)
     }
 
     std::string folded(name);
-    for (auto& byte : folded) {
+    for (char& byte : folded) {
         if (byte >= 'A' && byte <= 'Z') {
             byte = static_cast<char>(byte + ('a' - 'A'));
         }
@@ -376,8 +376,8 @@ Result<LegacyMail> decode_legacy_mail(std::string_view bytes, DecodeIssues* issu
 
 Result<MailRecords> decode_mailbox(std::string_view bytes)
 {
-    auto decoded = operational_json::decode<MailRecords>(bytes, FIELDS);
-    const auto* records = decoded.value();
+    Result<MailRecords> decoded = operational_json::decode<MailRecords>(bytes, FIELDS);
+    const MailRecords* records = decoded.value();
     if (!records) {
         return decoded;
     }
@@ -406,7 +406,7 @@ Result<std::string> encode_mailbox(const MailRecords& records, std::size_t max_b
     }
 
     // Bound the copy before sorting a potentially oversized request.
-    const auto size = operational_json::measure(records, FIELDS, max_bytes);
+    const Result<std::size_t> size = operational_json::measure(records, FIELDS, max_bytes);
     if (!size) {
         return Result<std::string>::failure(*size.error());
     }

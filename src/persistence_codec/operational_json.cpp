@@ -87,8 +87,8 @@ namespace {
 
         void skip_space()
         {
-            const auto next = remaining.find_first_not_of(SPACE);
-            const auto count = std::min(next, remaining.size());
+            const std::size_t next = remaining.find_first_not_of(SPACE);
+            const std::size_t count = std::min(next, remaining.size());
             remaining.remove_prefix(count);
         }
 
@@ -110,12 +110,12 @@ namespace {
             if (remaining.empty()) {
                 return false;
             }
-            const auto first = remaining.front();
+            const char first = remaining.front();
             if (STARTS.find(first) != std::string_view::npos) {
                 return invalid();
             }
 
-            const auto prefix = remaining.substr(0, 4);
+            const std::string_view prefix = remaining.substr(0, 4);
             if (prefix == "null" || prefix == "true" || remaining.substr(0, 5) == "false") {
                 return invalid();
             }
@@ -151,7 +151,7 @@ namespace {
                     }
 
                     if (remaining[offset] == 'u') {
-                        const auto digits = remaining.substr(offset + 1, 4);
+                        const std::string_view digits = remaining.substr(offset + 1, 4);
                         if (digits.size() != 4 || digits.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos) {
                             return false;
                         }
@@ -201,8 +201,8 @@ namespace {
 
         bool digits()
         {
-            const auto end = remaining.find_first_not_of("0123456789");
-            const auto length = std::min(end, remaining.size());
+            const std::size_t end = remaining.find_first_not_of("0123456789");
+            const std::size_t length = std::min(end, remaining.size());
             remaining.remove_prefix(length);
             return length != 0;
         }
@@ -212,7 +212,7 @@ namespace {
         template <class Integer>
         bool integer(Integer& out_number)
         {
-            const auto start = remaining;
+            const std::string_view start = remaining;
             const bool negative = take('-');
             if (!take('0') && !digits()) {
                 if (negative) {
@@ -241,17 +241,17 @@ namespace {
             if (remaining.empty()) {
                 return false;
             }
-            const auto next = remaining.front();
+            const char next = remaining.front();
             if (BOUNDARY.find(next) == std::string_view::npos) {
                 return false;
             }
 
-            const auto length = start.size() - remaining.size();
+            const std::size_t length = start.size() - remaining.size();
             if (fraction || exponent || length > MAX_INTEGER_BYTES) {
                 return invalid();
             }
 
-            const auto token = start.substr(0, length);
+            const std::string_view token = start.substr(0, length);
             json::JsonReader parser(token);
             if constexpr (std::is_unsigned_v<Integer>) {
                 return parser.parse_uint64(&out_number, nullptr) || invalid();
@@ -295,14 +295,14 @@ namespace {
 
         bool scalar(std::optional<PersistentId>& out_identifier, std::size_t)
         {
-            auto& identifier = out_identifier.emplace(0u);
+            PersistentId& identifier = out_identifier.emplace(0u);
             return scalar(identifier, 0);
         }
 
         bool scalar(std::string& out_bytes, std::size_t limit)
         {
             std::string encoded;
-            const auto max_digits = 2 * std::min(limit, MAX_JSON_BYTES);
+            const std::size_t max_digits = 2 * std::min(limit, MAX_JSON_BYTES);
             if (!quoted(encoded, max_digits)) {
                 return false;
             }
@@ -313,8 +313,8 @@ namespace {
 
             out_bytes.reserve(encoded.size() / 2);
             for (std::size_t offset = 0; offset < encoded.size(); offset += 2) {
-                const auto high = HEX.find(encoded[offset]);
-                const auto low = HEX.find(encoded[offset + 1]);
+                const std::size_t high = HEX.find(encoded[offset]);
+                const std::size_t low = HEX.find(encoded[offset + 1]);
                 if (high == std::string_view::npos || low == std::string_view::npos || (high == 0 && low == 0)) {
                     return invalid();
                 }
@@ -330,7 +330,7 @@ namespace {
             std::array<bool, MAX_FIELDS> seen { };
             const auto assign = [&](std::string_view key) -> bool {
                 for (std::size_t index = 0; index < schema.count; ++index) {
-                    const auto& field = schema.fields[index];
+                    const Field<Entry>& field = schema.fields[index];
                     if (field.name != key) {
                         continue;
                     }
@@ -371,7 +371,7 @@ namespace {
                 return true;
             }
 
-            const auto limit = std::min(schema.capacity, MAX_ENTRIES);
+            const std::size_t limit = std::min(schema.capacity, MAX_ENTRIES);
             do {
                 if (out_records.entries.size() >= limit) {
                     return invalid();
@@ -424,7 +424,7 @@ namespace {
             }
 
             bool first = true;
-            for (const auto& record : records.entries) {
+            for (const typename Schema<Records>::Entry& record : records.entries) {
                 if (!first && !append(",")) {
                     return false;
                 }
@@ -456,7 +456,7 @@ namespace {
         bool number(Integer value)
         {
             char digits[MAX_INTEGER_BYTES];
-            const auto converted = std::to_chars(digits, digits + sizeof(digits), value);
+            const std::to_chars_result converted = std::to_chars(digits, digits + sizeof(digits), value);
             if (converted.ec != std::errc { }) {
                 return false;
             }
@@ -471,7 +471,7 @@ namespace {
 
         bool scalar(PersistentId identifier, std::size_t)
         {
-            const auto value = identifier.value();
+            const std::uint64_t value = identifier.value();
             return value > 0 && number(value);
         }
 
@@ -504,7 +504,7 @@ namespace {
 
             bool first = true;
             for (std::size_t index = 0; index < schema.count; ++index) {
-                const auto& field = schema.fields[index];
+                const Field<Entry>& field = schema.fields[index];
                 const auto* optional = std::get_if<std::optional<PersistentId> Entry::*>(&field.member);
                 if (optional && !(record.*(*optional))) {
                     continue;
@@ -548,7 +548,7 @@ Result<Records> Schema<Records>::read(std::string_view input) const
     Reader reader(input);
     Records records;
     if (!reader.read(*this, records)) {
-        const auto error = reader.error();
+        const CodecError error = reader.error();
         return Result<Records>::failure(error);
     }
 
@@ -563,7 +563,7 @@ Result<std::size_t> Schema<Records>::write(const Records& records, std::size_t m
         return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
     }
 
-    const auto written = writer.size();
+    const std::size_t written = writer.size();
     return Result<std::size_t>::success(written);
 }
 

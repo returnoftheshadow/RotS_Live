@@ -310,7 +310,7 @@ namespace {
     {
         writer.literal("},\"affects\":[");
         for (std::size_t index = 0; index < record.affects.size(); ++index) {
-            const auto& affect = record.affects[index];
+            const CharacterRecord::Affect& affect = record.affects[index];
             if (index != 0) {
                 writer.raw(',');
             }
@@ -407,7 +407,7 @@ namespace {
             writer.number(record.points.bodypart_hit[index]);
         }
 
-        const auto& points = record.points;
+        const CharacterRecord::Points& points = record.points;
         writer.literal("],\"damage\":");
         writer.number(points.damage);
         writer.literal(",\"dodge\":");
@@ -440,7 +440,7 @@ namespace {
         writer.number(points.willpower);
         writer.literal("},\"professions\":{");
         for (std::size_t index = 0; index < PROFESSION_COUNT; ++index) {
-            const auto& profession = record.professions[index];
+            const CharacterRecord::Profession& profession = record.professions[index];
             if (index != 0) {
                 writer.raw(',');
             }
@@ -476,7 +476,7 @@ namespace {
         writer.number(record.spells_to_learn);
         writer.literal("},\"schema_version\":1,\"skills\":{");
         bool first_skill = true;
-        const auto& skill_slots = sorted_skill_slots();
+        const std::vector<std::size_t>& skill_slots = sorted_skill_slots();
         for (std::size_t slot : skill_slots) {
             const std::int32_t skill_value = record.skills[slot];
             if (skill_value == 0) {
@@ -939,7 +939,7 @@ namespace {
     [[nodiscard]] bool read_points(JsonStreamReader& reader, CharacterRecord& out_record)
     {
         std::uint32_t seen_fields = 0;
-        auto& points = out_record.points;
+        CharacterRecord::Points& points = out_record.points;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "bodypart_hit") {
                 if (!mark_member_seen(seen_fields, PTS_BODYPART_HIT)) {
@@ -1136,7 +1136,7 @@ namespace {
                 return false;
             }
 
-            auto& slot_setting = emplaced.first->second;
+            ColorSetting& slot_setting = emplaced.first->second;
             std::uint32_t seen_fields = 0;
             return reader.parse_object([&](std::string_view channel_key) -> bool {
                 if (channel_key == "foreground") {

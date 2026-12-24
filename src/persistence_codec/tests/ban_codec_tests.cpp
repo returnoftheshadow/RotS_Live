@@ -11,28 +11,28 @@ namespace {
         DecodeReason reason, std::size_t group, std::size_t offset)
     {
         DecodeIssues issues;
-        const auto decoded = decode_legacy_bans(input, &issues);
+        const Result<BanRecords> decoded = decode_legacy_bans(input, &issues);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), error);
         EXPECT_EQ(decoded.value(), nullptr);
         EXPECT_TRUE(issues.positions.empty());
         ASSERT_EQ(issues.details.size(), 1u);
-        const auto& issue = issues.details.front();
+        const DecodeIssue& issue = issues.details.front();
         EXPECT_EQ(issue.source.item, group);
         EXPECT_EQ(issue.source.offset, offset);
         EXPECT_EQ(issue.field, field);
         EXPECT_EQ(issue.reason, reason);
-        const auto silent = decode_legacy_bans(input);
+        const Result<BanRecords> silent = decode_legacy_bans(input);
         ASSERT_FALSE(silent);
         EXPECT_EQ(*silent.error(), error);
     }
 
     void expect_invalid_save(const BanRecords& records)
     {
-        const auto measured = measure_bans(records, MAX_JSON_BYTES);
+        const Result<std::size_t> measured = measure_bans(records, MAX_JSON_BYTES);
         ASSERT_FALSE(measured);
         EXPECT_EQ(*measured.error(), CodecError::INVALID_RECORD);
-        const auto encoded = encode_bans(records, MAX_JSON_BYTES);
+        const Result<std::string> encoded = encode_bans(records, MAX_JSON_BYTES);
         ASSERT_FALSE(encoded);
         EXPECT_EQ(*encoded.error(), CodecError::INVALID_RECORD);
     }
@@ -41,11 +41,11 @@ namespace {
 TEST(BanCodec, SortsDatesWithoutChangingRestrictions)
 {
     DecodeIssues issues;
-    const auto decoded = decode_legacy_bans(
+    const Result<BanRecords> decoded = decode_legacy_bans(
         "all EDGE.net\v+2147483647 Ada\r\nnew\t.net -2147483648 Zoe\fselect EDGE.net -2147483648 Bob",
         &issues);
     ASSERT_TRUE(decoded);
-    const auto& entries = decoded.value()->entries;
+    const std::vector<persistence_dto::BanRecord>& entries = decoded.value()->entries;
     ASSERT_EQ(entries.size(), 3u);
     EXPECT_EQ(entries[0].site, ".net");
     EXPECT_EQ(entries[0].actor, "Zoe");
@@ -71,9 +71,9 @@ TEST(BanCodec, SortsDatesWithoutChangingRestrictions)
 
 TEST(BanCodec, KeepsDuplicatesAndInputOrderWhenCreationTimesTie)
 {
-    const auto decoded = decode_legacy_bans("new Zebra 10 Eve select Alpha 10 Bob new Zebra 10 Eve all Late 5 Ada");
+    const Result<BanRecords> decoded = decode_legacy_bans("new Zebra 10 Eve select Alpha 10 Bob new Zebra 10 Eve all Late 5 Ada");
     ASSERT_TRUE(decoded);
-    const auto& entries = decoded.value()->entries;
+    const std::vector<persistence_dto::BanRecord>& entries = decoded.value()->entries;
     ASSERT_EQ(entries.size(), 4u);
     EXPECT_EQ(entries[0].site, "Late");
     EXPECT_EQ(entries[1].site, "Zebra");
@@ -84,9 +84,9 @@ TEST(BanCodec, KeepsDuplicatesAndInputOrderWhenCreationTimesTie)
 TEST(BanCodec, ReportsOriginalGroupsEvenAcrossLinesAndCapsOnlyDetails)
 {
     constexpr std::string_view INPUT = "new ok 7 Ada\nno\nx 0 Bob all last 8x Eve";
-    for (const auto limit : { 0u, 1u, 2u }) {
+    for (const unsigned int limit : { 0u, 1u, 2u }) {
         DecodeIssues issues(limit);
-        const auto decoded = decode_legacy_bans(INPUT, &issues);
+        const Result<BanRecords> decoded = decode_legacy_bans(INPUT, &issues);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), CodecError::INVALID_RECORD);
         EXPECT_TRUE(issues.complete);
@@ -116,7 +116,7 @@ TEST(BanCodec, RejectsIncompleteOrInvalidTailsWithoutKeepingThePrefix)
     expect_legacy_error("new ok 7 Ada\nALL x 8 Eve", INVALID, DecodeField::LEVEL, BAD_VALUE, 2, 13);
     for (const std::string date : { "2147483648", "-2147483649", "+-2", "+", "1.2", "1e3", "0x1" }) {
         SCOPED_TRACE(date);
-        const auto input = "new ok 7 Ada\nall x " + date + " Eve";
+        const std::string input = "new ok 7 Ada\nall x " + date + " Eve";
         expect_legacy_error(input, INVALID, DecodeField::DATE, BAD_VALUE, 2, 19);
     }
     expect_legacy_error("all x 000000000001 Eve", INVALID, DecodeField::DATE, DecodeReason::LIMIT, 1, 6);
@@ -129,7 +129,7 @@ TEST(BanCodec, BoundsFieldsBeforeCopyingAndPreservesOpaqueBytes)
 {
     const std::string site(50, '\xff');
     const std::string actor(12, 'Z');
-    const auto decoded = decode_legacy_bans("new " + site + " 0 " + actor);
+    const Result<BanRecords> decoded = decode_legacy_bans("new " + site + " 0 " + actor);
     ASSERT_TRUE(decoded);
     ASSERT_EQ(decoded.value()->entries.size(), 1u);
     EXPECT_EQ(decoded.value()->entries.front().site, site);
@@ -141,7 +141,7 @@ TEST(BanCodec, BoundsFieldsBeforeCopyingAndPreservesOpaqueBytes)
 TEST(BanCodec, BoundsFileAndGroupCountsIndependently)
 {
     std::string input(8 * 1024 * 1024, ' ');
-    const auto empty = decode_legacy_bans(input);
+    const Result<BanRecords> empty = decode_legacy_bans(input);
     ASSERT_TRUE(empty);
     EXPECT_TRUE(empty.value()->entries.empty());
     input.push_back(' ');
@@ -156,7 +156,7 @@ TEST(BanCodec, BoundsFileAndGroupCountsIndependently)
         input += "all x 0 a ";
     }
 
-    const auto full = decode_legacy_bans(input);
+    const Result<BanRecords> full = decode_legacy_bans(input);
     ASSERT_TRUE(full);
     EXPECT_EQ(full.value()->entries.size(), 32'768u);
     input += "all x 0 a";
@@ -168,22 +168,22 @@ TEST(BanCodec, SortsBothPortableDirectionsAndCountsExactCanonicalBytes)
     constexpr std::string_view CANONICAL = R"({"schema_version":1,"entries":[{"site_hex":"5a","actor_hex":"ff","level":3,"created_at":-1},{"site_hex":"41","actor_hex":"42","level":1,"created_at":-1},{"site_hex":"58","actor_hex":"59","level":2,"created_at":4294967298}]})";
     BanRecords input;
     input.entries = { { "X", "Y", 2, 4294967298LL }, { "Z", "\xff", 3, -1 }, { "A", "B", 1, -1 } };
-    const auto measured = measure_bans(input, CANONICAL.size());
+    const Result<std::size_t> measured = measure_bans(input, CANONICAL.size());
     ASSERT_TRUE(measured);
     EXPECT_EQ(*measured.value(), CANONICAL.size());
-    const auto encoded = encode_bans(input, CANONICAL.size());
+    const Result<std::string> encoded = encode_bans(input, CANONICAL.size());
     ASSERT_TRUE(encoded);
     EXPECT_EQ(*encoded.value(), CANONICAL);
     EXPECT_EQ(input.entries.front().site, "X");
     EXPECT_FALSE(encode_bans(input, CANONICAL.size() - 1));
     EXPECT_FALSE(measure_bans(input, CANONICAL.size() - 1));
-    const auto decoded = decode_bans(R"({"entries":[{"level":2,"site_hex":"58","created_at":4294967298,"actor_hex":"59"},{"site_hex":"5a","actor_hex":"ff","level":3,"created_at":-1},{"site_hex":"41","actor_hex":"42","level":1,"created_at":-1}],"schema_version":1})");
+    const Result<BanRecords> decoded = decode_bans(R"({"entries":[{"level":2,"site_hex":"58","created_at":4294967298,"actor_hex":"59"},{"site_hex":"5a","actor_hex":"ff","level":3,"created_at":-1},{"site_hex":"41","actor_hex":"42","level":1,"created_at":-1}],"schema_version":1})");
     ASSERT_TRUE(decoded);
     ASSERT_EQ(decoded.value()->entries.size(), 3u);
     EXPECT_EQ(decoded.value()->entries[0].site, "Z");
     EXPECT_EQ(decoded.value()->entries[1].site, "A");
     EXPECT_EQ(decoded.value()->entries[2].site, "X");
-    const auto again = encode_bans(*decoded.value(), MAX_JSON_BYTES);
+    const Result<std::string> again = encode_bans(*decoded.value(), MAX_JSON_BYTES);
     ASSERT_TRUE(again);
     EXPECT_EQ(*again.value(), CANONICAL);
 }
@@ -197,14 +197,14 @@ TEST(BanCodec, MaintainsBothTieGroupsAcrossImportsAndSubsequentAppends)
                                           R"({"site_hex":"43","actor_hex":"7a","level":3,"created_at":20},)"
                                           R"({"site_hex":"44","actor_hex":"7a","level":3,"created_at":20},)"
                                           R"({"site_hex":"45","actor_hex":"7a","level":3,"created_at":30}]})";
-    const auto imported = decode_legacy_bans(LEGACY);
+    const Result<BanRecords> imported = decode_legacy_bans(LEGACY);
     ASSERT_TRUE(imported);
-    const auto portable = decode_bans(UNSORTED);
+    const Result<BanRecords> portable = decode_bans(UNSORTED);
     ASSERT_TRUE(portable);
     const auto sites = [](const BanRecords& records) -> std::string {
         std::string labels;
         labels.reserve(records.entries.size());
-        for (const auto& entry : records.entries) {
+        for (const persistence_dto::BanRecord& entry : records.entries) {
             labels += entry.site;
         }
         return labels;
@@ -212,33 +212,33 @@ TEST(BanCodec, MaintainsBothTieGroupsAcrossImportsAndSubsequentAppends)
     EXPECT_EQ(sites(*imported.value()), "BCDAE");
     ASSERT_EQ(portable.value()->entries.size(), 5u);
     ASSERT_EQ(sites(*portable.value()), "BCDAE");
-    auto updated = *portable.value();
-    const auto duplicate = updated.entries[1];
+    BanRecords updated = *portable.value();
+    const persistence_dto::BanRecord duplicate = updated.entries[1];
     updated.entries.push_back(duplicate);
     updated.entries.push_back({ "F", "z", 3, 5 });
     updated.entries.push_back({ "G", "z", 3, 20 });
-    const auto encoded = encode_bans(updated, MAX_JSON_BYTES);
+    const Result<std::string> encoded = encode_bans(updated, MAX_JSON_BYTES);
     ASSERT_TRUE(encoded);
-    const auto repeated = encode_bans(updated, MAX_JSON_BYTES);
+    const Result<std::string> repeated = encode_bans(updated, MAX_JSON_BYTES);
     ASSERT_TRUE(repeated);
     EXPECT_EQ(*repeated.value(), *encoded.value());
     EXPECT_EQ(sites(updated), "BCDAECFG");
-    const auto loaded = decode_bans(*encoded.value());
+    const Result<BanRecords> loaded = decode_bans(*encoded.value());
     ASSERT_TRUE(loaded);
     EXPECT_EQ(sites(*loaded.value()), "FBCDCGAE");
 }
 
 TEST(BanCodec, RejectsOutOfDomainRestrictionsOnLoadSaveAndMeasurement)
 {
-    for (const auto field : { R"("site_hex":"","actor_hex":"41","level":1)", R"("site_hex":"20","actor_hex":"41","level":2)", R"("site_hex":"41","actor_hex":"09","level":3)", R"("site_hex":"41","actor_hex":"42","level":0)", R"("site_hex":"41","actor_hex":"42","level":4)" }) {
+    for (const char* const field : { R"("site_hex":"","actor_hex":"41","level":1)", R"("site_hex":"20","actor_hex":"41","level":2)", R"("site_hex":"41","actor_hex":"09","level":3)", R"("site_hex":"41","actor_hex":"42","level":0)", R"("site_hex":"41","actor_hex":"42","level":4)" }) {
         const std::string document = std::string(R"({"schema_version":1,"entries":[{"created_at":1,)") + field + "}]}";
-        const auto decoded = decode_bans(document);
+        const Result<BanRecords> decoded = decode_bans(document);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), CodecError::INVALID_RECORD);
     }
     BanRecords records;
     records.entries.push_back({ "site", "Ada", 1, 0 });
-    auto& entry = records.entries.front();
+    persistence_dto::BanRecord& entry = records.entries.front();
     entry.level = 4;
     expect_invalid_save(records);
     entry.level = 1;

@@ -47,7 +47,7 @@ namespace {
             result |= static_cast<std::int64_t>(byte) << (index * 8);
         }
 
-        const auto modulus = std::int64_t { 1 } << (8 * width);
+        const std::int64_t modulus = std::int64_t { 1 } << (8 * width);
         if (result >= modulus / 2) {
             result -= modulus;
         }
@@ -59,8 +59,8 @@ namespace {
     // empty.
     [[nodiscard]] std::string fixed(std::string_view bytes)
     {
-        const auto terminator = bytes.find('\0');
-        const auto length = std::min(bytes.size() - 1, terminator);
+        const std::size_t terminator = bytes.find('\0');
+        const std::size_t length = std::min(bytes.size() - 1, terminator);
         return std::string(bytes.substr(0, length));
     }
 
@@ -70,9 +70,9 @@ namespace {
         std::string_view& in_out_bytes, std::vector<ObjectRecord>& out_objects)
     {
         while (in_out_bytes.size() >= OBJECT_SIZE) {
-            const auto record = in_out_bytes.substr(0, OBJECT_SIZE);
+            const std::string_view record = in_out_bytes.substr(0, OBJECT_SIZE);
             in_out_bytes.remove_prefix(OBJECT_SIZE);
-            const auto marker = integer(record, 0, 2);
+            const std::int32_t marker = integer(record, 0, 2);
             ObjectRecord item;
             if (marker == VERSIONED_MARKER || marker == ENCHANTED_MARKER) {
                 std::size_t count = ENCHANTED_SIZE;
@@ -89,7 +89,7 @@ namespace {
                     const auto type = static_cast<unsigned char>(in_out_bytes[offset]);
                     const auto alignment = static_cast<unsigned char>(in_out_bytes[offset + 1]);
                     if (type == 1 && alignment <= 2) {
-                        const auto amount = integer(in_out_bytes, offset + 2, 2);
+                        const std::int32_t amount = integer(in_out_bytes, offset + 2, 2);
                         item.enchants.push_back({ type, alignment, amount });
                     }
                 }
@@ -97,7 +97,7 @@ namespace {
                 in_out_bytes.remove_prefix(count);
             }
 
-            auto prototype = marker;
+            std::int32_t prototype = marker;
             if (marker == WIDE_NUMBER_MARKER || marker == VERSIONED_MARKER
                 || marker == ENCHANTED_MARKER) {
                 prototype = integer(record, OBJECT_NUMBER_OFFSET);
@@ -122,7 +122,7 @@ namespace {
             }
 
             item.wear_position = integer(record, 44, 2);
-            const auto loader = integer(record, 48);
+            const std::int32_t loader = integer(record, 48);
             item.loaded_by = legacy_reference(loader);
             out_objects.push_back(std::move(item));
         }
@@ -135,8 +135,8 @@ namespace {
     [[nodiscard]] bool aliases(std::string_view& in_out_bytes, InventoryBundleRecord& out_record)
     {
         while (in_out_bytes.size() >= ALIAS_KEYWORD_SIZE) {
-            const auto keyword_field = in_out_bytes.substr(0, ALIAS_KEYWORD_SIZE);
-            const auto keyword = fixed(keyword_field);
+            const std::string_view keyword_field = in_out_bytes.substr(0, ALIAS_KEYWORD_SIZE);
+            const std::string keyword = fixed(keyword_field);
             in_out_bytes.remove_prefix(ALIAS_KEYWORD_SIZE);
             if (keyword.empty()) {
                 return true;
@@ -146,14 +146,14 @@ namespace {
                 return false;
             }
 
-            const auto length = integer(in_out_bytes, 0);
+            const std::int32_t length = integer(in_out_bytes, 0);
             in_out_bytes.remove_prefix(ALIAS_LENGTH_SIZE);
             if (length <= 0 || length == INT32_MAX
                 || static_cast<std::size_t>(length) > in_out_bytes.size()) {
                 return false;
             }
 
-            const auto command = in_out_bytes.substr(0, length);
+            const std::string_view command = in_out_bytes.substr(0, length);
             if (command.find('\0') != command.npos) {
                 return false;
             }
@@ -169,12 +169,12 @@ namespace {
     [[nodiscard]] bool followers(std::string_view bytes, InventoryBundleRecord& out_record)
     {
         while (bytes.size() >= FOLLOWER_SIZE) {
-            const auto prototype = integer(bytes, 0);
+            const std::int32_t prototype = integer(bytes, 0);
             if (prototype == END_RECORD) {
                 return bytes.size() == FOLLOWER_SIZE;
             }
 
-            auto& follower = out_record.followers.emplace_back();
+            InventoryBundleRecord::Follower& follower = out_record.followers.emplace_back();
             follower.prototype = domain_ids::MobVnum { prototype };
             follower.mount = domain_ids::MobVnum { integer(bytes, 4) };
             follower.wimpy = integer(bytes, 8);
@@ -231,7 +231,7 @@ namespace {
             return false;
         }
 
-        for (auto& point : out_record.board_points) {
+        for (std::int32_t& point : out_record.board_points) {
             point = integer(bytes, 0, 2);
             bytes.remove_prefix(2);
         }
@@ -288,13 +288,13 @@ Result<ExploitHistory> LegacyMigrationAdapter::exploits(std::string_view bytes)
 
     ExploitHistory history;
     while (!bytes.empty()) {
-        auto& entry = history.entries.emplace_back();
+        ExploitEntry& entry = history.entries.emplace_back();
         entry.type = integer(bytes, 0);
-        const auto time_field = bytes.substr(4, EXPLOIT_TEXT_SIZE);
+        const std::string_view time_field = bytes.substr(4, EXPLOIT_TEXT_SIZE);
         entry.time_text = fixed(time_field);
-        const auto victim_id = integer(bytes, 34, 2);
+        const std::int32_t victim_id = integer(bytes, 34, 2);
         entry.victim = legacy_reference(victim_id);
-        const auto name_field = bytes.substr(36, EXPLOIT_TEXT_SIZE);
+        const std::string_view name_field = bytes.substr(36, EXPLOIT_TEXT_SIZE);
         entry.victim_name = fixed(name_field);
         entry.victim_level = integer(bytes, 68);
         entry.killer_level = integer(bytes, 72);

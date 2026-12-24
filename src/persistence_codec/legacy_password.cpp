@@ -15,14 +15,14 @@ namespace {
     {
         std::optional<std::string_view> found;
         while (!text.empty()) {
-            const auto line_end = text.find_first_of("\r\n");
-            const auto line = text.substr(0, line_end);
-            const auto consumed = std::min(line.size() + 1, text.size());
+            const std::size_t line_end = text.find_first_of("\r\n");
+            const std::string_view line = text.substr(0, line_end);
+            const std::size_t consumed = std::min(line.size() + 1, text.size());
             text.remove_prefix(consumed);
-            const auto key_end = line.find_first_of(" \t\v\f");
-            const auto key = line.substr(0, key_end);
+            const std::size_t key_end = line.find_first_of(" \t\v\f");
+            const std::string_view key = line.substr(0, key_end);
             if (key == "description") {
-                const auto length = text.find('~');
+                const std::size_t length = text.find('~');
                 if (length == text.npos) {
                     return std::nullopt;
                 }
@@ -49,8 +49,8 @@ namespace {
             password.push_back(static_cast<char>((previous * 8 + current / 16) & 127));
         }
 
-        const auto terminator = password.find('\0');
-        const auto length = std::min(terminator, password.size());
+        const std::size_t terminator = password.find('\0');
+        const std::size_t length = std::min(terminator, password.size());
         password.resize(length);
         return password;
     }
@@ -69,13 +69,13 @@ namespace {
 
 std::optional<std::string> recover_legacy_password(std::string_view player_text)
 {
-    const auto saved = password_value(player_text);
+    const std::optional<std::string_view> saved = password_value(player_text);
     if (!saved || saved->size() < LEGACY_PASSWORD_LENGTH) {
         return std::nullopt;
     }
 
-    const auto stored = saved->substr(0, LEGACY_PASSWORD_LENGTH);
-    auto password = unscramble(stored);
+    const std::string_view stored = saved->substr(0, LEGACY_PASSWORD_LENGTH);
+    std::optional<std::string> password = unscramble(stored);
     if (!password || !typeable(*password) || *password == ACCOUNT_PLACEHOLDER) {
         return std::nullopt;
     }

@@ -174,7 +174,7 @@ inline std::size_t FieldMap::find_index(std::string_view key) const noexcept
     const char* const key_data = key.data();
     const std::size_t entry_count = entries.size();
     for (std::size_t index = 0; index < entry_count; ++index) {
-        const auto& candidate = entries[index].key();
+        const std::string& candidate = entries[index].key();
         // Guard key_size == 0 because std::string_view::data() may be null when empty.
         if (candidate.size() == key_size
             && (key_size == 0
@@ -247,7 +247,7 @@ inline bool FieldMap::check_unique()
 
     if (entry_count <= UNIQUE_LINEAR_THRESHOLD) {
         for (std::size_t outer = 0; outer < entry_count; ++outer) {
-            const auto& left = entries[outer].key();
+            const std::string& left = entries[outer].key();
             for (std::size_t inner = outer + 1; inner < entry_count; ++inner) {
                 if (left == entries[inner].key()) {
                     return false;
@@ -413,8 +413,8 @@ struct Fields {
             return true;
         }
 
-        const auto* finish = node.text.data() + node.text.size();
-        const auto result = std::from_chars(node.text.data(), finish, in_out_value);
+        const char* finish = node.text.data() + node.text.size();
+        const std::from_chars_result result = std::from_chars(node.text.data(), finish, in_out_value);
         if (result.ec != std::errc() || result.ptr != finish) {
             return false;
         }
@@ -427,7 +427,7 @@ struct Fields {
     template <class Kind, class Representation>
     [[nodiscard]] bool scalar(domain_ids::Id<Kind, Representation>& in_out_identifier) const
     {
-        auto number = in_out_identifier.value();
+        Representation number = in_out_identifier.value();
         if (!scalar(number)) {
             return false;
         }
@@ -445,11 +445,11 @@ struct Fields {
             }
 
             if (node.text.front() == '-') {
-                auto& historical = in_out_reference.emplace<std::int64_t>();
+                std::int64_t& historical = in_out_reference.emplace<std::int64_t>();
                 return scalar(historical);
             }
 
-            auto& identity = in_out_reference.emplace<domain_ids::PersistentId>(0u);
+            domain_ids::PersistentId& identity = in_out_reference.emplace<domain_ids::PersistentId>(0u);
             return scalar(identity);
         }
 
@@ -495,7 +495,7 @@ struct Fields {
             }
 
             for (std::size_t index = 0; index < in_out_values.size(); ++index) {
-                auto& item = list.node.elements[index];
+                Value& item = list.node.elements[index];
                 if constexpr (std::is_class_v<Data> && !std::is_same_v<Data, std::string>) {
                     if (!writing) {
                         in_out_values[index].source_element.assign(item.source_element);

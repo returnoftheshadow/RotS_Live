@@ -35,8 +35,8 @@ namespace {
 
     bool valid_levels(const KillRecords& records)
     {
-        constexpr auto MAX_LEVEL = std::numeric_limits<std::uint8_t>::max();
-        for (const auto& entry : records.entries) {
+        constexpr std::uint8_t MAX_LEVEL = std::numeric_limits<std::uint8_t>::max();
+        for (const PkillRecord& entry : records.entries) {
             if (entry.killer_level < 0 || entry.killer_level > MAX_LEVEL
                 || entry.victim_level < 0 || entry.victim_level > MAX_LEVEL) {
                 return false;
@@ -48,8 +48,8 @@ namespace {
     // Read only complete rows. Invalid fields are independent and must both be reported.
     bool append_row(std::string_view row, std::size_t index, DecodeIssues* issues, KillRecords& out_records)
     {
-        const auto killer = *legacy_word(row, KILLER_OFFSET);
-        const auto victim = *legacy_word(row, VICTIM_OFFSET);
+        const std::int32_t killer = *legacy_word(row, KILLER_OFFSET);
+        const std::int32_t victim = *legacy_word(row, VICTIM_OFFSET);
         if (killer <= 0 || victim <= 0) {
             if (issues && killer <= 0) {
                 issues->report({ index + 1, index * ROW_BYTES + KILLER_OFFSET },
@@ -83,7 +83,7 @@ namespace {
     // Sort a permutation when reporting so locations follow the same tie decisions as rows.
     void order_history(KillRecords& in_out_records, DecodeIssues* issues)
     {
-        auto& entries = in_out_records.entries;
+        std::vector<PkillRecord>& entries = in_out_records.entries;
         if (!issues) {
             std::stable_sort(entries.begin(), entries.end(), earlier);
             return;
@@ -98,7 +98,7 @@ namespace {
         std::vector<PkillRecord> sorted;
         sorted.reserve(order.size());
         issues->positions.reserve(order.size());
-        for (const auto index : order) {
+        for (const std::size_t index : order) {
             sorted.push_back(entries[index]);
             issues->positions.push_back({ index + 1, index * ROW_BYTES });
         }
@@ -108,7 +108,7 @@ namespace {
 
 Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* issues)
 {
-    const auto count = bytes.size() / ROW_BYTES;
+    const std::size_t count = bytes.size() / ROW_BYTES;
     if (bytes.size() > MAX_LEGACY_BYTES || count > MAX_ENTRIES) {
         if (issues) {
             issues->complete = false;
@@ -125,7 +125,7 @@ Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* is
     records.entries.reserve(count);
     bool valid = true;
     for (std::size_t index = 0; index < count; ++index) {
-        const auto row = bytes.substr(index * ROW_BYTES, ROW_BYTES);
+        const std::string_view row = bytes.substr(index * ROW_BYTES, ROW_BYTES);
         if (!append_row(row, index, issues, records)) {
             valid = false;
         }
@@ -149,8 +149,8 @@ Result<KillRecords> decode_legacy_kills(std::string_view bytes, DecodeIssues* is
 
 Result<KillRecords> decode_kills(std::string_view bytes)
 {
-    auto decoded = operational_json::decode<KillRecords>(bytes, FIELDS);
-    const auto* records = decoded.value();
+    Result<KillRecords> decoded = operational_json::decode<KillRecords>(bytes, FIELDS);
+    const KillRecords* records = decoded.value();
     if (!records) {
         return decoded;
     }
@@ -163,7 +163,7 @@ Result<KillRecords> decode_kills(std::string_view bytes)
         return decoded;
     }
 
-    auto ordered = *records;
+    KillRecords ordered = *records;
     order_history(ordered, nullptr);
     return Result<KillRecords>::success(std::move(ordered));
 }
@@ -178,7 +178,7 @@ Result<std::string> encode_kills(const KillRecords& records, std::size_t max_byt
         return operational_json::encode(records, FIELDS, max_bytes);
     }
 
-    auto ordered = records;
+    KillRecords ordered = records;
     order_history(ordered, nullptr);
     return operational_json::encode(ordered, FIELDS, max_bytes);
 }

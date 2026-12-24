@@ -365,7 +365,7 @@ template <std::size_t Count>
 [[nodiscard]] std::vector<std::string> names(std::uint32_t bits, const Flag (&table)[Count])
 {
     std::vector<std::string> result;
-    for (const auto& entry : table) {
+    for (const Flag& entry : table) {
         if (bits & entry.mask) {
             result.emplace_back(entry.name);
         }
@@ -379,7 +379,7 @@ template <std::size_t Count>
 [[nodiscard]] inline bool find_flag_mask(
     std::string_view name, const Flag (&table)[Count], std::uint32_t& out_mask) noexcept
 {
-    for (const auto& entry : table) {
+    for (const Flag& entry : table) {
         if (entry.name == name) {
             out_mask = entry.mask;
             return true;
@@ -395,7 +395,7 @@ template <std::size_t Count>
     const std::vector<std::string>& flag_names, const Flag (&table)[Count], std::uint32_t& out_mask)
 {
     std::uint32_t combined = 0;
-    for (const auto& name : flag_names) {
+    for (const std::string& name : flag_names) {
         std::uint32_t bit = 0;
         if (!find_flag_mask(name, table, bit)) {
             return false;
@@ -433,7 +433,7 @@ template <std::size_t BufferSize>
     }
 
     std::copy(HIGH_SKILL_PREFIX.begin(), HIGH_SKILL_PREFIX.end(), buffer);
-    const auto converted
+    const std::to_chars_result converted
         = std::to_chars(buffer + HIGH_SKILL_PREFIX.size(), buffer + BufferSize, slot);
     return std::string_view(buffer, static_cast<std::size_t>(converted.ptr - buffer));
 }
@@ -463,7 +463,7 @@ template <std::size_t BufferSize>
 // [std::size(SKILLS), SKILL_SLOT_COUNT)) to its slot index. Returns false for any other name.
 [[nodiscard]] inline bool lookup_skill_slot(std::string_view name, std::size_t& out_slot) noexcept
 {
-    const auto& slots = sorted_skill_slots();
+    const std::vector<std::size_t>& slots = sorted_skill_slots();
     const auto match = std::lower_bound(slots.begin(), slots.end(), name,
         [](std::size_t slot, std::string_view target) -> bool { return SKILLS[slot] < target; });
     if (match != slots.end() && SKILLS[*match] == name) {
@@ -473,13 +473,13 @@ template <std::size_t BufferSize>
 
     if (name.size() > HIGH_SKILL_PREFIX.size()
         && name.substr(0, HIGH_SKILL_PREFIX.size()) == HIGH_SKILL_PREFIX) {
-        const auto tail = name.substr(HIGH_SKILL_PREFIX.size());
+        const std::string_view tail = name.substr(HIGH_SKILL_PREFIX.size());
         if (tail.empty() || tail[0] == '0') {
             return false;
         }
 
         std::size_t parsed = 0;
-        const auto converted = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
+        const std::from_chars_result converted = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
         if (converted.ec == std::errc() && converted.ptr == tail.data() + tail.size()
             && parsed >= std::size(SKILLS) && parsed < SKILL_SLOT_COUNT) {
             out_slot = parsed;
