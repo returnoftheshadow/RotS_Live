@@ -2,6 +2,8 @@
 
 On a Linux machine with 32-bit build support you can build natively instead; see the README.
 
+These steps are for developing and testing. The live game is hosted on Linux.
+
 RotS compiles **32-bit** (`-m32` in `src/Makefile`). That cannot build or run natively
 on Apple Silicon / modern macOS (Apple removed 32-bit support in 2019). We build and run
 it **unchanged** inside an amd64 Ubuntu 22.04 container, the game server's Linux and
