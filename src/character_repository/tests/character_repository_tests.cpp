@@ -5,9 +5,11 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -77,14 +79,17 @@ private:
     std::optional<WorldObjDef> later_sword; // The prototype numbered LATER_SWORD, once added.
 };
 
-// Keeps every message, one a line.
+// Keeps every message, one a line, along with its severity.
 class MessageLog final : public rots::diagnostic_log::DiagnosticLogger {
 public:
-    void log(rots::diagnostic_log::Severity, std::string_view message) noexcept override
+    // Appends message and records severity.
+    void log(rots::diagnostic_log::Severity severity, std::string_view message) noexcept override
     {
+        severities.push_back(severity);
         text.append(message).append("\n");
     }
 
+    std::vector<rots::diagnostic_log::Severity> severities; // Severity of each logged message.
     std::string text; // Messages so far.
 };
 
@@ -1054,6 +1059,108 @@ TEST(CharacterRepositoryFailures, OtherCommitFailuresDoNotBlockLaterChanges)
         EXPECT_TRUE(world.repository.record_last_played(LEGOLAS));
         EXPECT_EQ(world.messages.text, "");
     }
+}
+
+TEST(CharacterRepositoryFailures, DirectoryUpdateFailureAfterCommitMarksIndexStale)
+{
+    // Wraps a TransactionGuard to invoke a test callback right after commit publishes.
+    class HookedGuard final : public TransactionGuard {
+    public:
+        // Wraps an engaged, non-null opened_guard and invokes callback (which must outlive this
+        // guard) once after a published commit.
+        HookedGuard(StoreResult<std::unique_ptr<TransactionGuard>> opened_guard,
+            std::function<void()>& callback)
+            : inner(std::move(opened_guard))
+            , on_publish(callback)
+        {
+        }
+
+        // Forwards abort to the wrapped guard.
+        void abort() noexcept override
+        {
+            TransactionGuard& underlying = **inner.value();
+            underlying.abort();
+        }
+
+        // Commits the wrapped guard and fires on_publish once when published.
+        StoreStatus commit() override
+        {
+            TransactionGuard& underlying = **inner.value();
+            const StoreStatus result = underlying.commit();
+            const bool is_published = published(result);
+            if (is_published && on_publish) {
+                const std::function<void()> callback = std::move(on_publish);
+                on_publish = nullptr;
+                callback();
+            }
+
+            return result;
+        }
+
+    private:
+        StoreResult<std::unique_ptr<TransactionGuard>> inner; // Owns the underlying batch guard.
+        std::function<void()>& on_publish; // One-shot callback fired right after publish.
+    };
+
+    // Delegates batches to a TransactionCoordinator while firing a one-shot hook after publish.
+    class HookedCoordinator final : public TransactionCoordinator {
+    public:
+        // Binds this coordinator to target_coordinator.
+        explicit HookedCoordinator(TransactionCoordinator& target_coordinator)
+            : underlying_coordinator(target_coordinator)
+        {
+        }
+
+        // Opens a hooked batch over underlying_coordinator.
+        StoreResult<std::unique_ptr<TransactionGuard>> begin_write() override
+        {
+            using Opened = StoreResult<std::unique_ptr<TransactionGuard>>;
+            Opened inner = underlying_coordinator.begin_write();
+            if (!inner) {
+                return inner;
+            }
+
+            std::unique_ptr<TransactionGuard> guard
+                = std::make_unique<HookedGuard>(std::move(inner), on_publish);
+            return Opened::success(std::move(guard));
+        }
+
+        std::function<void()> on_publish; // Invoked once right after a batch publishes.
+
+    private:
+        TransactionCoordinator& underlying_coordinator; // Coordinator that opens and publishes batches.
+    };
+
+    World seed;
+    MemoryStores& stores = seed.stores;
+    HookedCoordinator coordinator(stores);
+    MessageLog messages;
+    CharacterRepository repository(
+        { stores, stores, stores, stores, coordinator }, seed.prototypes, messages);
+    ASSERT_TRUE(repository.rebuild_index());
+    ASSERT_TRUE(repository.index_current());
+
+    // Rebuilding right after publish removes Aragorn before the post-publish directory update runs.
+    coordinator.on_publish = [&repository]() -> void {
+        const StoreStatus rebuilt = repository.rebuild_index();
+        EXPECT_TRUE(rebuilt);
+    };
+
+    const StoreStatus deleted
+        = repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW);
+    ASSERT_TRUE(deleted);
+    ASSERT_EQ(messages.severities.size(), 1u);
+    EXPECT_EQ(messages.severities.front(), rots::diagnostic_log::Severity::ERROR);
+    EXPECT_EQ(messages.text.find("Aragorn"), std::string::npos);
+    EXPECT_EQ(messages.text.find("aragorn"), std::string::npos);
+    EXPECT_FALSE(repository.index_current());
+
+    const StoreStatus stale_write = repository.record_last_played(LEGOLAS);
+    EXPECT_EQ(error_of(stale_write), StoreError::INDEX_STALE);
+
+    ASSERT_TRUE(repository.rebuild_index());
+    EXPECT_TRUE(repository.index_current());
+    EXPECT_TRUE(repository.record_last_played(LEGOLAS));
 }
 
 } // namespace
