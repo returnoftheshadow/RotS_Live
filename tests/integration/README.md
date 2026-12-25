@@ -214,6 +214,7 @@ broken world fails in seconds. A pull request runs:
 - `account_menu_store` and `character_round_trip` when it changes a `.cpp` or `.h` file that loads,
   saves or converts players: the components and server files that `PLAYER_STORAGE_COMPONENTS` and
   `PLAYER_STORAGE_FILE_PREFIXES` list in `rots_harness/ci_groups.py`;
+- `bank` when it changes `src/mob_progs/banker.cpp` or its header, which load and save the vaults;
 - every group when it changes the harness: `rots_harness/`, `conftest.py`, `pytest.ini`,
   `requirements.txt`, the test world (other than its notes), a scenario file other than a
   `test_*.py`, `src/harness/`, `src/tools/rotstool/`, the `Dockerfile`, the image action

@@ -99,6 +99,9 @@ PLAYER_STORAGE_FILE_PREFIXES = (
     "player_file_finalize",
     "roster_cache",
 )
+# The group that uses the bank, and the file that keeps its vaults.
+BANK_GROUP = "bank"
+BANK_FILE_PREFIX = "src/mob_progs/banker"
 # The endings of the C++ files a program is built from.
 CPP_SUFFIXES = (".cpp", ".h")
 # The lib folder the lib builder copies whole into every test's lib.
@@ -281,6 +284,11 @@ def is_player_storage_path(path: str) -> bool:
     return folder in PLAYER_STORAGE_COMPONENTS and not rest.startswith("tests/")
 
 
+def is_bank_path(path: str) -> bool:
+    """Return whether this repository path is the banker's code, which loads and saves the vaults."""
+    return path.startswith(BANK_FILE_PREFIX) and path.endswith(CPP_SUFFIXES)
+
+
 def read_build_files(repo_root: Path) -> frozenset[str]:
     """Read the same standalone components as CMake and native CI for this checkout."""
     inventory = repo_root / "src/components/standalone.txt"
@@ -368,6 +376,9 @@ def select_groups(
                 selected.append(group_name)
                 reasons.append(f"{group_name}: its group file {path[len(GROUPS_DIRECTORY):]} changed")
             continue
+        if is_bank_path(path) and BANK_GROUP in groups and BANK_GROUP not in selected:
+            selected.append(BANK_GROUP)
+            reasons.append(f"{BANK_GROUP}: {path} changed, which loads and saves the vaults")
         if is_player_storage_path(path):
             for name in PLAYER_STORAGE_GROUPS:
                 if name in groups and name not in selected:

@@ -498,11 +498,19 @@ def test_other_code_adds_no_player_storage_group(path: str) -> None:
     assert selection.groups == ["boot"]
 
 
+def test_changed_banker_code_adds_the_bank_group() -> None:
+    path = "src/mob_progs/banker.cpp"
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, ["boot", ci_groups.BANK_GROUP])
+    assert selection.groups == ["boot", ci_groups.BANK_GROUP]
+    assert selection.reasons[1:] == [f"bank: {path} changed, which loads and saves the vaults"]
+
+
 def test_the_player_storage_groups_components_and_files_exist() -> None:
     """A renamed group, component or file would otherwise leave its rule matching nothing."""
     repo_root = Path(__file__).resolve().parents[3]
     registered = {group.name for group in groups.read_groups(repo_root / ci_groups.GROUPS_DIRECTORY)}
-    assert set(ci_groups.PLAYER_STORAGE_GROUPS) <= registered
+    assert {*ci_groups.PLAYER_STORAGE_GROUPS, ci_groups.BANK_GROUP} <= registered
+    assert (repo_root / f"{ci_groups.BANK_FILE_PREFIX}.cpp").is_file()
     components = (repo_root / "src/components/standalone.txt").read_text(encoding="utf-8").split()
     assert set(ci_groups.PLAYER_STORAGE_COMPONENTS) <= set(components)
     for prefix in ci_groups.PLAYER_STORAGE_FILE_PREFIXES:

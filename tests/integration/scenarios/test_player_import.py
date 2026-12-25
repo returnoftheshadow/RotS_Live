@@ -146,7 +146,9 @@ VETERAN = LegacyCharacter(
         *(f"bodyparts   {part} {part + 1}" for part in range(BODY_PARTS)),
         "tmpstats    17 14 12 13 16 15",
         "tmpabil     147 122 170 33",
-        "permstats   18 15 13 14 17 15",
+        # Intelligence and will match tmpstats: stamina is set from the lower pair at sign-in, and a
+        # shortfall would come back partly by a random draw while the character looks around.
+        "permstats   18 15 12 13 17 15",
         "permabil    150 90 120 0",
         "prof_coef   1 10",
         "prof_coef   2 11",
@@ -380,7 +382,7 @@ def published_veteran(preferences: dict) -> SavedCharacter:
                 "hit": 147, "mana": 122, "move": 170,
             },
             "rolled": {
-                "str": 18, "lea": 15, "intel": 13, "wil": 14, "dex": 17, "con": 15,
+                "str": 18, "lea": 15, "intel": 12, "wil": 13, "dex": 17, "con": 15,
                 "hit": 150, "mana": 90, "move": 120,
             },
         },
@@ -570,6 +572,24 @@ def test_an_imported_character_plays_and_saves_as_one_the_game_converted(server:
     wanderer_folder = server.lib_dir / "unclaimed" / letter_folder(WANDERER.name)
     claim_text = (wanderer_folder / f"{WANDERER.name.lower()}.claim.json").read_text(encoding="utf-8")
     assert json.loads(claim_text)["persistent_id"] == WANDERER.idnum, claim_text
+    unclaimed_text = (wanderer_folder / f"{WANDERER.name.lower()}.character.json").read_text(encoding="utf-8")
+    unclaimed = json.loads(unclaimed_text)
+    unclaimed_values = (
+        unclaimed["title"],
+        unclaimed["description"],
+        unclaimed["progression"]["level"],
+        unclaimed["points"]["gold"],
+        unclaimed["points"]["experience"],
+        unclaimed["timers"]["last_logon"],
+    )
+    assert unclaimed_values == (
+        WANDERER.title,
+        WANDERER.description,
+        WANDERER.level,
+        WANDERER.gold,
+        WANDERER.experience,
+        WANDERER.last_logon,
+    ), unclaimed_text
 
 
 @pytest.mark.characters(IMPLEMENTOR)
