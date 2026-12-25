@@ -92,7 +92,10 @@ struct ObjectSaveData {
     // Every saved item, flattened in save order (worn, carried, and container contents; wear_pos
     // encodes slot/nesting).
     std::vector<ObjectRecord> objects;
-    std::array<int, MAX_MAXBOARD> board_points {}; // last-read message indices per board
+    // Saved halves of the read positions, not one position per board: elements 2n and 2n+1 are the
+    // low and high 16 bits of char_special_data::board_point[n] for boards 0 to 10. The positions
+    // of boards 11 to 21 are not saved.
+    std::array<int, MAX_MAXBOARD> board_points {};
     std::vector<AliasData> aliases; // saved command aliases
     std::vector<FollowerData> followers; // saved followers and their items
 };
