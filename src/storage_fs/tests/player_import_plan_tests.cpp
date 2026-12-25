@@ -87,6 +87,23 @@ namespace {
         return *encoded.value();
     }
 
+    // Returns the object and exploit files the game writes for a new character of the account.
+    Snapshot empty_belongings(const std::string& name)
+    {
+        const Result<std::string> inventory = encode_inventory({ });
+        EXPECT_TRUE(inventory);
+        const std::string stem = std::string(ACCOUNT_FOLDER) + name;
+        return { { stem + ".objects.json", *inventory.value() },
+            { stem + ".exploits.json", R"({"version":1,"records":[]})" } };
+    }
+
+    // Returns first followed by second.
+    Snapshot joined(Snapshot first, const Snapshot& second)
+    {
+        first.insert(first.end(), second.begin(), second.end());
+        return first;
+    }
+
     // Stands in for the real hasher so tests can see which password was hashed.
     std::optional<std::string> visible_hash(std::string_view password)
     {
@@ -275,11 +292,10 @@ namespace {
     TEST(PlayerImportPlan, CopiesAnAccountAndItsPlayedCharacterUnchangedToTheSamePlaces)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        const Snapshot snapshot {
-            { folder + "account.json", account_json(R"("frodo")") },
-            { folder + "vault_light.json", R"({"version":1,"coins":2,"slots":[]})" },
-            { folder + "frodo.character.json", character_json("Frodo", 42) },
-        };
+        const Snapshot snapshot = joined({ { folder + "account.json", account_json(R"("frodo")") },
+                                             { folder + "vault_light.json", R"({"version":1,"coins":2,"slots":[]})" },
+                                             { folder + "frodo.character.json", character_json("Frodo", 42) } },
+            empty_belongings("frodo"));
         const PlayerImportPlan plan = planned(snapshot);
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.counts.accounts, 1u);
@@ -325,12 +341,14 @@ namespace {
             { "players/F-J/frodo", player_text("Frodo", 42) },
             { player_key("frodo", 42), player_text("Frodo", 42) },
             { "players/F-J/frodo.21.1.42.1700000001.0", player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", object_save(101) },
             { "exploits/F-J/frodo.exploits", std::string(80, '\0') } });
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.counts.leftovers, 4u);
         EXPECT_EQ(plan.counts.owned, 1u);
         EXPECT_EQ(plan.outputs.at(folder + "frodo.character.json"), current);
-        EXPECT_EQ(plan.outputs.count(folder + "frodo.objects.json"), 0u);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.objects.json"), 1u)
+            << "Without its own object file, the game loads the legacy one";
     }
 
     TEST(PlayerImportPlan, HoldsAnAccountCharacterWithoutTurningItIntoAClaimableOne)
@@ -351,9 +369,10 @@ namespace {
     TEST(PlayerImportPlan, KeepsAnAccountCharacterAndHoldsTheUnownedOneWithItsId)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
-            { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { player_key("bilbo", 42), player_text("Bilbo", 42) } });
+        const PlayerImportPlan plan = planned(joined({ { folder + "account.json", account_json(R"("frodo")") },
+                                                         { folder + "frodo.character.json", character_json("Frodo", 42) },
+                                                         { player_key("bilbo", 42), player_text("Bilbo", 42) } },
+            empty_belongings("frodo")));
         expect_held(plan, 3, HoldReason::ID_CONFLICT);
         EXPECT_EQ(plan.counts.owned, 1u);
     }
@@ -411,11 +430,11 @@ namespace {
         ASSERT_TRUE(inventory);
         const PlayerImportPlan plan = planned({ { folder + "account.json", record },
             { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { folder + "old/frodo.objects.json", *inventory.value() } });
+            { folder + "old/frodo.objects.json", *inventory.value() },
+            { folder + "frodo.exploits.json", R"({"version":1,"records":[]})" } });
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.outputs.count(folder + "old/frodo.objects.json"), 1u);
         EXPECT_EQ(plan.counts.without_inventory, 0u);
-        EXPECT_EQ(plan.counts.without_history, 1u);
     }
 
     TEST(PlayerImportPlan, RefusesAnAccountFolderWithoutItsRecord)
@@ -430,10 +449,54 @@ namespace {
     {
         const SnapshotFile frodo { player_key("frodo", 42), player_text("Frodo", 42) };
         const std::string folder(ACCOUNT_FOLDER);
-        for (const std::string& key : { folder, folder + "old/", folder + ".swp", folder + ".old/" }) {
+        for (const std::string& key : { folder, folder + "old/", folder + ".swp", folder + ".old/",
+                 folder + "account.json.tmp" }) {
             SCOPED_TRACE(key);
             expect_refused({ frodo, { key, "" } }, 2, Reason::MISSING_ACCOUNT);
         }
+    }
+
+    TEST(PlayerImportPlan, SkipsHiddenFoldersWhereTheGameLooksForAccounts)
+    {
+        for (const std::string folder : { "accounts/P-T/.trash/", "accounts/.trash/old@example.com/" }) {
+            SCOPED_TRACE(folder);
+            const PlayerImportPlan plan = planned({ { player_key("frodo", 42), player_text("Frodo", 42) },
+                { folder, "" }, { folder + "account.json", "{" }, { folder + "frodo.character.json", "x" } });
+            EXPECT_TRUE(plan.held.empty());
+            EXPECT_EQ(plan.counts.accounts, 0u);
+            EXPECT_EQ(plan.counts.unclaimed, 1u);
+            EXPECT_EQ(plan.counts.unrelated, 2u);
+        }
+    }
+
+    TEST(PlayerImportPlan, HoldsAnAccountCharacterWhoseObjectOrExploitFileIsGone)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const Snapshot belongings = empty_belongings("frodo");
+        const Snapshot character { { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "frodo.character.json", character_json("Frodo", 42) } };
+        // What is left of the belongings, and the first file missed.
+        const std::vector<std::pair<Snapshot, HoldReason>> losses {
+            { { belongings.back() }, HoldReason::MISSING_INVENTORY },
+            { { belongings.front() }, HoldReason::MISSING_EXPLOITS },
+            { { }, HoldReason::MISSING_INVENTORY },
+        };
+        for (const std::pair<Snapshot, HoldReason>& loss : losses) {
+            const PlayerImportPlan plan = planned(joined(character, loss.first));
+            EXPECT_EQ(plan.counts.owned, 0u);
+            EXPECT_EQ(plan.outputs.size(), 1u);
+            ASSERT_FALSE(plan.held.empty());
+            EXPECT_EQ(plan.held.front().character, "frodo");
+            expect_held(plan, 2, loss.second);
+        }
+
+        // The game falls back to the legacy file when the account has none.
+        const PlayerImportPlan rescued = planned(joined(character,
+            { { "plrobjs/F-J/frodo.obj", object_save(101) },
+                { "exploits/F-J/frodo.exploits", std::string(80, '\0') } }));
+        EXPECT_TRUE(rescued.held.empty());
+        EXPECT_EQ(rescued.counts.owned, 1u);
+        EXPECT_EQ(rescued.outputs.size(), 4u);
     }
 
     TEST(PlayerImportPlan, IgnoresEmptyFoldersThatAreNotAccounts)
@@ -451,9 +514,10 @@ namespace {
     TEST(PlayerImportPlan, NeverPublishesAConversionBackupThatMayHoldAPassword)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
-            { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { folder + "frodo.migration.json", player_text("Frodo", 42) } });
+        const PlayerImportPlan plan = planned(joined({ { folder + "account.json", account_json(R"("frodo")") },
+                                                         { folder + "frodo.character.json", character_json("Frodo", 42) },
+                                                         { folder + "frodo.migration.json", player_text("Frodo", 42) } },
+            empty_belongings("frodo")));
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.counts.owned, 1u);
         EXPECT_EQ(plan.counts.leftovers, 1u);
@@ -499,9 +563,11 @@ namespace {
     TEST(PlayerImportPlan, HoldsBothAccountCharactersThatShareAnId)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("frodo","sam")") },
+        const Snapshot characters { { folder + "account.json", account_json(R"("frodo","sam")") },
             { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { folder + "sam.character.json", character_json("Sam", 42) } });
+            { folder + "sam.character.json", character_json("Sam", 42) } };
+        const Snapshot belongings = joined(empty_belongings("frodo"), empty_belongings("sam"));
+        const PlayerImportPlan plan = planned(joined(characters, belongings));
         ASSERT_EQ(plan.held.size(), 2u);
         EXPECT_EQ(plan.held[0].reason, HoldReason::ID_CONFLICT);
         EXPECT_EQ(plan.held[1].reason, HoldReason::ID_CONFLICT);
@@ -536,6 +602,8 @@ namespace {
                             R"("1st@example.com","characters":["9lives"]})";
         const PlayerImportPlan plan = planned({ { folder + "account.json", record },
             { folder + "9lives.character.json", character_json("9lives", 42) },
+            { folder + "9lives.objects.json", empty_belongings("9lives").front().bytes },
+            { folder + "9lives.exploits.json", empty_belongings("9lives").back().bytes },
             { "players/ZZZ/9lives", "a deleted character" } });
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.counts.owned, 1u);
@@ -675,9 +743,10 @@ namespace {
     TEST(PlayerImportPlan, PublishesACharacterFromItsAccountsCopyBesideARefusedPlayerFile)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
-            { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { "players/F-J/frodo..1.42.1700000000.0", player_text("Frodo", 42) } });
+        const PlayerImportPlan plan = planned(joined({ { folder + "account.json", account_json(R"("frodo")") },
+                                                         { folder + "frodo.character.json", character_json("Frodo", 42) },
+                                                         { "players/F-J/frodo..1.42.1700000000.0", player_text("Frodo", 42) } },
+            empty_belongings("frodo")));
         expect_held(plan, 3, HoldReason::UNEXPECTED_FILE);
         EXPECT_EQ(plan.counts.owned, 1u);
     }
@@ -716,8 +785,9 @@ namespace {
         };
         for (const SnapshotFile& older_file : older_files) {
             SCOPED_TRACE(older_file.key + ": " + older_file.bytes);
-            const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("sam")") },
-                { folder + "sam.character.json", character_json("Sam", 43) }, older_file });
+            const PlayerImportPlan plan = planned(joined({ { folder + "account.json", account_json(R"("sam")") },
+                                                             { folder + "sam.character.json", character_json("Sam", 43) }, older_file },
+                empty_belongings("sam")));
             EXPECT_TRUE(plan.held.empty());
             EXPECT_EQ(plan.counts.owned, 1u);
             EXPECT_EQ(plan.counts.leftovers, 1u);

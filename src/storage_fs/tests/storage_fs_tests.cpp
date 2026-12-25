@@ -1212,6 +1212,7 @@ TEST_F(StorageFs, UndoesTheBatchWhenALaterOriginalCannotBeBackedUp)
     disk::permissions(root / "secret", disk::perms::none, error);
     ASSERT_FALSE(error) << error.message();
     if (std::ifstream(root / "secret")) {
+        disk::permissions(root / "secret", disk::perms::owner_all, error);
         GTEST_SKIP() << "This user or system ignores file permissions";
     }
 

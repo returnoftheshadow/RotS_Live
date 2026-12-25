@@ -203,6 +203,8 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
             // while an account is created. An import cannot know that of a copy, and refuses one.
             const StoreResult<std::vector<DirectoryEntry>> contents = files.list_bounded(entry.key, 1);
             if (contents && contents.value()->empty()) {
+                files.logger().log(diagnostic_log::Severity::WARNING,
+                    "storage accounts skipped an empty account folder");
                 continue;
             }
 

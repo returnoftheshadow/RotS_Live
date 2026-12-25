@@ -26,6 +26,8 @@ namespace {
     constexpr std::string_view REPLACED_ACCOUNT_PREFIX = "replaced-account-";
     // Upper bound on collision suffixes probed when reserving one bundle directory.
     constexpr int MAX_BUNDLE_SEQUENCE = 10000;
+    // Ends the hidden name a restored file has until all its bytes are copied.
+    constexpr std::string_view RESTORE_PENDING_SUFFIX = ".restore-pending";
     // Subdirectories stored inside each bundle and mirrored under the live lib root.
     constexpr std::array<std::string_view, 3> ARCHIVE_SUBDIRECTORIES = { "players", "plrobjs", "exploits" };
 
@@ -500,6 +502,41 @@ namespace {
         }
 
         return ArchiveOutcome<std::string>::success(std::move(warning));
+    }
+
+    // Copies source to destination, which must not exist, so that destination is never seen with only
+    // part of its bytes. Returns any non-fatal metadata warning. A failure leaves neither
+    // destination nor the temporary copy.
+    ArchiveOutcome<std::string> copy_file_complete(
+        const std::filesystem::path& source, const std::filesystem::path& destination)
+    {
+        const std::filesystem::path filename = destination.filename();
+        const std::string unfinished_name
+            = "." + filename.string() + std::string(RESTORE_PENDING_SUFFIX);
+        const std::filesystem::path unfinished = destination.parent_path() / unfinished_name;
+        ArchiveOutcome<std::string> copied = copy_file_private_preserving_mtime(source, unfinished);
+        if (!copied) {
+            return copied;
+        }
+
+        std::error_code rename_error;
+        std::filesystem::rename(unfinished, destination, rename_error);
+        if (rename_error) {
+            const std::string destination_text = destination.string();
+            const std::string rename_error_text = rename_error.message();
+            std::string message
+                = "Failed to finish the copy '" + destination_text + "': " + rename_error_text;
+            std::error_code cleanup_error;
+            std::filesystem::remove(unfinished, cleanup_error);
+            if (cleanup_error) {
+                const std::string unfinished_text = unfinished.string();
+                const std::string cleanup_error_text = cleanup_error.message();
+                append_error(message, "Cleanup also failed for '" + unfinished_text + "': " + cleanup_error_text);
+            }
+            return ArchiveOutcome<std::string>::failure(
+                make_failure(ArchiveError::IO_FAILURE, std::move(message)));
+        }
+        return copied;
     }
 
     // Moves source to destination without overwriting existing files or symlinks, falling back to
@@ -1596,7 +1633,7 @@ ArchiveOutcome<RestoreResult> restore_bundle(const std::filesystem::path& root_d
         }
 
         const ArchiveOutcome<std::string> copied
-            = copy_file_private_preserving_mtime(source, destination);
+            = copy_file_complete(source, destination);
         if (!copied) {
             ArchiveFailure failure = *copied.error();
             rollback_written(failure);
@@ -1748,6 +1785,53 @@ ArchiveOutcome<AccountBackupResult> backup_replaced_account_files(
     result.backed_up_files = std::move(copied);
     result.warning = std::move(metadata_warnings);
     return ArchiveOutcome<AccountBackupResult>::success(std::move(result));
+}
+
+ArchiveOutcome<std::vector<std::filesystem::path>> find_unfinished_copies(
+    const std::filesystem::path& root_directory, std::string_view character_name)
+{
+    using Found = ArchiveOutcome<std::vector<std::filesystem::path>>;
+    const std::string normalized_name = keys::normalize(character_name);
+    if (!is_safe_single_segment(normalized_name)) {
+        return Found::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for legacy restore."));
+    }
+
+    const std::string prefix = "." + normalized_name + ".";
+    std::vector<std::filesystem::path> unfinished;
+    for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
+        const std::filesystem::path folder = root_directory / subdir / keys::player_folder(normalized_name);
+        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(folder);
+        if (!status) {
+            return Found::failure(*status.error());
+        }
+
+        if (status.value()->type() != std::filesystem::file_type::directory) {
+            continue; // restore_bundle() refuses anything else in its place.
+        }
+
+        std::error_code error;
+        const std::filesystem::directory_iterator end_iterator;
+        std::filesystem::directory_iterator iterator(folder, error);
+        for (; !error && iterator != end_iterator; iterator.increment(error)) {
+            const std::filesystem::path filename = iterator->path().filename();
+            const std::string name = filename.string();
+            const std::size_t suffix_start = name.rfind(RESTORE_PENDING_SUFFIX);
+            const bool ends_with_suffix = suffix_start != std::string::npos
+                && suffix_start + RESTORE_PENDING_SUFFIX.size() == name.size();
+            if (ends_with_suffix && name.rfind(prefix, 0) == 0) {
+                unfinished.push_back(iterator->path());
+            }
+        }
+
+        if (error) {
+            const std::string folder_text = folder.string();
+            const std::string error_text = error.message();
+            return Found::failure(make_failure(ArchiveError::IO_FAILURE,
+                "Failed while reading '" + folder_text + "': " + error_text));
+        }
+    }
+    return Found::success(std::move(unfinished));
 }
 
 ArchiveOutcome<std::filesystem::path> find_newest_account_backup(

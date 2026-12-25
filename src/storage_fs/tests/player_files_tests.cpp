@@ -697,6 +697,8 @@ TEST_F(PlayerStorage, SkipsOnlyAnAccountFolderThatIsCompletelyEmpty)
     const StoreResult<std::vector<AccountRecord>> accounts = players.list_all();
     ASSERT_TRUE(accounts);
     EXPECT_EQ(accounts.value()->size(), 1u);
+    EXPECT_NE(diagnostic.find("empty account folder"), std::string::npos) << diagnostic;
+    EXPECT_EQ(diagnostic.find("example.com"), std::string::npos) << diagnostic;
     EXPECT_TRUE(players.scan_summaries());
 
     // An unfinished write, a file and a folder each show that something was kept here.

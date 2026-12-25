@@ -769,7 +769,9 @@ TEST(LegacyCharacterArchive, RestoreRefusesALaterSavesFileThatTheBundleLacks)
         EXPECT_EQ(read_file(root / file), "from a later save");
         ASSERT_FALSE(refused);
         EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::CONFLICT);
-        EXPECT_NE(refused.error()->message.find(file), std::string::npos) << refused.error()->message;
+        // Messages show the path as the host writes it.
+        const std::string native_file = fs::path(file).make_preferred().string();
+        EXPECT_NE(refused.error()->message.find(native_file), std::string::npos) << refused.error()->message;
         EXPECT_NE(refused.error()->message.find("may be left over from a save after the conversion; move it aside to restore"),
             std::string::npos)
             << refused.error()->message;
@@ -792,6 +794,7 @@ TEST(LegacyCharacterArchive, RestoreRemovesTheFirstCopyWhenTheSecondFails)
     fs::permissions(bundle_dir / "players/aragorn", fs::perms::none, error);
     ASSERT_FALSE(error) << error.message();
     if (std::ifstream(bundle_dir / "players/aragorn")) {
+        fs::permissions(bundle_dir / "players/aragorn", fs::perms::owner_all, error);
         GTEST_SKIP() << "This user or system ignores file permissions";
     }
 
@@ -808,6 +811,49 @@ TEST(LegacyCharacterArchive, RestoreRemovesTheFirstCopyWhenTheSecondFails)
     ASSERT_FALSE(error) << error.message();
     EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-1"));
     EXPECT_EQ(read_file(root / "exploits/A-E/aragorn.exploits"), "exploits");
+}
+
+TEST(LegacyCharacterArchive, FindsAndKeepsTheCopiesAStoppedRestoreLeft)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob.1.2.42.4.5", "player");
+    write_file(root / "legacy_archive/A-E/bob/1000-1/exploits/bob.exploits", "exploits");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> none
+        = legacy_archive::find_unfinished_copies(root, "bob");
+    ASSERT_TRUE(none);
+    EXPECT_TRUE(none.value()->empty());
+
+    const std::vector<fs::path> unfinished {
+        root / "players/A-E/.bob.1.2.42.4.5.restore-pending", root / "exploits/A-E/.bob.exploits.restore-pending"
+    };
+    for (const fs::path& file : unfinished) {
+        write_file(file, "pl");
+    }
+    write_file(root / "players/A-E/.bobby.restore-pending", "another character's");
+    write_file(root / "players/A-E/.bob.swp", "not a copy");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> found
+        = legacy_archive::find_unfinished_copies(root, "Bob");
+    ASSERT_TRUE(found) << found.error()->message;
+    EXPECT_EQ(*found.value(), unfinished);
+
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+        = legacy_archive::restore_bundle(root, "bob", "1000-1");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::CONFLICT);
+    EXPECT_FALSE(path_exists(root / "exploits/A-E/bob.exploits"));
+    for (const fs::path& file : unfinished) {
+        EXPECT_EQ(read_file(file), "pl");
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(file, error)) << error.message();
+    }
+
+    ASSERT_TRUE(legacy_archive::restore_bundle(root, "bob", "1000-1"));
+    EXPECT_EQ(read_file(root / "players/A-E/bob.1.2.42.4.5"), "player");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> after
+        = legacy_archive::find_unfinished_copies(root, "bob");
+    ASSERT_TRUE(after);
+    EXPECT_TRUE(after.value()->empty());
 }
 
 TEST(LegacyCharacterArchive, FilesEachNameUnderItsFirstLetter)

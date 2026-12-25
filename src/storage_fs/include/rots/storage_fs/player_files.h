@@ -32,8 +32,9 @@ public:
     [[nodiscard]] storage_ports::StoreStatus save(storage_ports::TransactionGuard& batch,
         const persistence_dto::AccountRecord& account) override;
     // Return every account, or none before the first save. A completely empty account folder is no
-    // account, but one that holds anything without an account record is CORRUPT_DATA. See
-    // AccountStore::list_all() for read-failure semantics; a repeated account name is a CONFLICT.
+    // account and is skipped with a warning in the store's log, which does not name it. One that
+    // holds anything without an account record is CORRUPT_DATA. See AccountStore::list_all() for
+    // read-failure semantics; a repeated account name is a CONFLICT.
     [[nodiscard]] storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
     list_all() const override;
     // Load a character. A record with another name or no ID is CORRUPT_DATA.

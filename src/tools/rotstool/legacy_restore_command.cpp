@@ -1044,12 +1044,25 @@ namespace {
         return !error;
     }
 
-    // Refuses the restore while files that an interrupted run set aside remain, because any of them
-    // can be the only live copy. The message names each one and the newest account backup.
+    // Refuses the restore while files that an interrupted run set aside or left unfinished remain,
+    // because one set aside can be the only live copy. The message names each one and the newest account backup.
     bool check_no_interrupted_run(const std::filesystem::path& lib,
         std::string_view normalized_char_name, std::string& out_error_message)
     {
+        const legacy_archive::ArchiveOutcome<std::vector<std::filesystem::path>> unfinished
+            = legacy_archive::find_unfinished_copies(lib, normalized_char_name);
+        if (!unfinished) {
+            out_error_message = "refusing to restore: " + unfinished.error()->message;
+            return false;
+        }
+
         std::vector<std::string> pending_names;
+        const std::vector<std::filesystem::path>& unfinished_copies = *unfinished.value();
+        for (const std::filesystem::path& copy : unfinished_copies) {
+            const std::filesystem::path relative = copy.lexically_relative(lib);
+            pending_names.push_back(relative.generic_string());
+        }
+
         const std::array<std::filesystem::path, 2> runtime_files = runtime_file_paths(lib, normalized_char_name);
         for (const std::filesystem::path& file : runtime_files) {
             const std::filesystem::path pending = pending_path_for(file);

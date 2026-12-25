@@ -187,9 +187,16 @@ struct AccountBackupResult {
 // targets, symlinks (including archive/live ancestors), or a bundle ID found in both of the
 // character's folders. Refuses while the character has any live player, object or exploits file,
 // even one the bundle lacks, because the character would come back with a later save's belongings.
+// A live file appears only once it is complete; see find_unfinished_copies() for a stopped restore.
 [[nodiscard]] ArchiveOutcome<RestoreResult> restore_bundle(
     const std::filesystem::path& root_directory, std::string_view character_name,
     std::string_view bundle_id);
+
+// Returns the copies that a stopped restore_bundle() left unfinished, in the folders of the
+// character's live player, object and exploits files. Each is hidden, so the game skips it, and may
+// hold only part of its bytes. The bundle still holds the whole file.
+[[nodiscard]] ArchiveOutcome<std::vector<std::filesystem::path>> find_unfinished_copies(
+    const std::filesystem::path& root_directory, std::string_view character_name);
 
 // Copies existing regular non-symlink account-copy files into a write-once directory named by
 // AccountBackupResult::backup_id under character_archive_directory(). Negative backed_up_at and

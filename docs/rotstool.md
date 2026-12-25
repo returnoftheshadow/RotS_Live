@@ -427,9 +427,21 @@ ERROR validate players file=accounts/P-T/tester@example.com/ reason=MISSING_ACCO
 A name that ends in `/` is a folder that holds nothing. The copy may have lost its files,
 for example because the copying user could not read them. Compare it with the original:
 
-- If the original folder holds files, copy again as a user who can read them.
-- If the original folder is empty too, the game was stopped while it created the account.
-  Remove the folder from the copy only.
+- If the original folder holds an `account.json`, copy again as a user who can read it.
+- If the original folder is empty too, or holds only `account.json.tmp`, the game was stopped
+  while it created the account, and ignores the folder. Remove it from the copy only.
+- If the original folder has no `account.json` but holds a character's files, an account lost
+  its record. Do not remove the folder. Find an older backup of the record first.
+
+Hidden folders, such as `accounts/P-T/.trash`, are skipped, as the game skips them.
+
+**Nothing in the copy shows that a whole account folder is missing.** Its characters are then
+left out, or exported as unowned. Count the account folders in the original and in the copy,
+and copy again if the numbers differ:
+
+```sh
+find <dir>/accounts -mindepth 2 -maxdepth 2 -type d ! -name '.*' | wc -l
+```
 
 Run the tool as the user who owns the destination, never as root.
 
@@ -466,7 +478,8 @@ names its held characters.
 
 | Reason | Meaning |
 | --- | --- |
-| `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file cannot be converted without loss. |
+| `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file has something the converter does not recognise or cannot keep. The game may still load it. Have a person read the file, then either correct it in a new copy of the snapshot and run again, or accept the hold. |
+| `MISSING_INVENTORY`, `MISSING_EXPLOITS` | The account has the character's own file, named on the line, but its `.objects.json` or `.exploits.json` is gone, and there is no older one in `plrobjs/` or `exploits/`. See [Lost belongings or history](#lost-belongings-or-history). |
 | `AMBIGUOUS_VERSION` | Several versioned player files share the name, or a file in `players/` that was refused as `UNEXPECTED_FILE` has it. That file could be the character's latest save. |
 | `NAME_CONFLICT` | The file names another character. |
 | `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. When the line names an older file in `players/`, that file has another ID, so it belongs to another player of the same name unless an immortal changed the ID. |
@@ -475,6 +488,29 @@ names its held characters.
 | `STRAY_FILE` | An account lists the character, and an unused file in an account's folder has its name. Its belongings may be in the wrong place. |
 | `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
 | `UNEXPECTED_FILE` | The game would not have written this file there. In `players/`, a character it names is held as well, unless its account has its own copy. In an account's folder, it may be a character that lost its place on the list. |
+
+#### Lost belongings or history
+
+The game writes a character's three account files together and never removes one alone, so
+`MISSING_INVENTORY` and `MISSING_EXPLOITS` nearly always mean that the copy lost a file. If
+the original has it, copy again. `--without plrobjs` and `--without exploits` do not change
+this: they confirm that the folders for older files are absent, not a file in an account's
+folder. When both files are gone, only the first is named.
+
+In one rare case the original lacks a file too. An immortal linked the character with
+`account addchar`, then changed it with `set file` before its player first chose it, so the
+game never converted it. The original then holds nothing to copy. Accepting the hold would
+leave the whole character out, so in a new copy write the file the game gives a new character,
+beside the one the line names, and run again:
+
+- `<name>.exploits.json`: `{"records":[],"version":1}`
+- `<name>.objects.json`:
+
+  ```json
+  {"aliases":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"followers":[],"objects":[],"rent":{"gold":0,"net_cost_per_hour":0,"nitems":0,"rentcode":1,"spare0":0,"spare1":0,"spare2":0,"spare3":0,"spare4":0,"spare5":0,"spare6":0,"spare7":0,"time":0},"version":2}
+  ```
+
+Do this only when you know that the original has no such file.
 
 A line that starts with `RESCUED` is a published character whose own items were
 complete but whose later data was cut off. `lost=` names what is missing:
@@ -544,21 +580,25 @@ of a later save. Check whom the file belongs to, move it out of the folder and r
 
 ### Recover an interrupted restore
 
-While it works, `--unlink` renames the files it replaces. A run that was stopped can leave
-some, and the next run then refuses, names them and names the newest account backup:
+A run that was stopped can leave files under a temporary name. The next run then refuses,
+names them and names the newest account backup, if there is one:
 
+- `.<file>.restore-pending` in a letter folder of `players/`, `plrobjs/` or `exploits/`: an
+  unfinished copy of a file from the bundle. Every restore, with or without `--unlink`,
+  copies under this hidden name first, so a live file is never cut short;
 - `plrobjs/<letters>/<name>.obj.replaced-pending` and
-  `exploits/<letters>/<name>.exploits.replaced-pending`;
+  `exploits/<letters>/<name>.exploits.replaced-pending`: files that `--unlink` replaces;
 - `<name>.character.json.delete-pending`, and the same for `objects` and `exploits`, in the
   account's folder. The message leaves out the folder, because it is an email address. Find
   it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game uses these names
   too while it deletes a character.
 
-Keep the game stopped and copy the `lib` directory before you start. Then look at the
-`characters` in the account's `account.json`.
+Keep the game stopped and copy the `lib` directory before you start. Delete each
+`.restore-pending` file, because the bundle still holds the whole one. Then look at the
+`characters` in the account's `account.json`, and pick the case that fits.
 
-**The account still lists the character.** The restore did not finish. Undo it, then run it
-again:
+**The account still lists the character, or the run had no `--unlink`.** The restore did not
+finish. Undo it, then run it again. Without `--unlink`, only step 2 applies.
 
 1. Rename each `.delete-pending` file back by removing that ending.
 2. Delete the character's live files in `players/<letters>/`, `plrobjs/<letters>/` and
@@ -568,17 +608,20 @@ again:
    and find out where it came from.
 3. Rename each `.replaced-pending` file back by removing that ending.
 
-**The account no longer lists it.** The character is off the account, so do not run the
-restore again.
+**No account lists it, and there is a restored live player file and a backup.** The character
+is off the account, so do not run the restore again.
 
 1. Check that the restored files are the same as those in the bundle.
 2. Check that each pending file is the same as the one in the newest backup, then delete the
-   pending file. If one has no match in the backup, keep it: the game may have left it.
+   pending file. If one has no match in the backup, move it out of `lib` and keep it.
 
-A run stopped before it set anything aside leaves at most an extra backup. One stopped just
-after copying can leave no pending file when the character had no `plrobjs/` or `exploits/`
-files. The next run then says that a live player file already exists: do step 2 of the
-undo, then run it again.
+**No account lists it, and there is no live player file and no backup.** The restore never
+ran: the game was stopped while it deleted the character. Move the `.delete-pending` files
+out of `lib`, keep them, and run the restore.
+
+A run stopped before it set anything aside leaves at most an extra backup. One stopped
+between two copies can leave no file under a temporary name. The next run then says that a
+live file already exists: do step 2 of the undo, then run it again.
 
 ## Export an offline object catalogue
 

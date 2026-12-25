@@ -10,6 +10,10 @@ namespace {
         switch (value) {
         case HoldReason::MISSING_PLAYER:
             return "MISSING_PLAYER";
+        case HoldReason::MISSING_INVENTORY:
+            return "MISSING_INVENTORY";
+        case HoldReason::MISSING_EXPLOITS:
+            return "MISSING_EXPLOITS";
         case HoldReason::INVALID_PLAYER:
             return "INVALID_PLAYER";
         case HoldReason::INVALID_INVENTORY:

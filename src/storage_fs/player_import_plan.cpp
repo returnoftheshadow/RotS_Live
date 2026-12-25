@@ -67,6 +67,7 @@ namespace {
         std::vector<SupersededFile> superseded; // Older legacy player files, which are not converted.
         std::map<std::filesystem::path, std::string> outputs; // Published only if nothing holds it.
         std::optional<HeldEntry> held; // First problem.
+        std::optional<HoldReason> lost_file; // First file gone beside an account's own copy.
         std::optional<RescuedEntry> rescued; // Set when its inventory lost its end.
     };
 
@@ -113,18 +114,28 @@ namespace {
     // True for a folder that holds nothing. See SnapshotFile::key.
     bool empty_folder(std::string_view key) { return !key.empty() && key.back() == '/'; }
 
+    // True for a hidden file, which the server skips everywhere.
+    bool hidden(std::string_view file) { return !file.empty() && file.front() == '.'; }
+
+    // True for a file or empty folder in a hidden accounts/<letters>/ or accounts/<letters>/<folder>/,
+    // which the server skips when it looks for accounts.
+    bool in_hidden_account_folder(const std::vector<std::string>& components)
+    {
+        return components.front() == "accounts"
+            && ((components.size() > 2 && hidden(components[1]))
+                || (components.size() > 3 && hidden(components[2])));
+    }
+
     // Returns the accounts/<letters>/<folder>/ that a file or empty folder is in or is, given its
     // components, or an empty string for one outside every account folder.
     std::string account_folder_of(const std::vector<std::string>& components)
     {
-        if (components.size() <= 3 || components.front() != "accounts") {
+        if (components.size() <= 3 || components.front() != "accounts"
+            || in_hidden_account_folder(components)) {
             return "";
         }
         return components[0] + "/" + components[1] + "/" + components[2] + "/";
     }
-
-    // True for a hidden file, which the server skips everywhere.
-    bool hidden(std::string_view file) { return !file.empty() && file.front() == '.'; }
 
     // True when text strictly ends with ending.
     bool ends_with(std::string_view text, std::string_view ending)
@@ -243,7 +254,8 @@ namespace {
                 const bool flat_record
                     = components.size() == 3 && ends_with(file, ".json") && !hidden(file);
                 const bool record
-                    = components.front() == "accounts" && (flat_record || file == "account.json");
+                    = components.front() == "accounts" && !in_hidden_account_folder(components)
+                    && (flat_record || file == "account.json");
                 if (record) {
                     keys.push_back(source.first);
                 }
@@ -393,7 +405,7 @@ namespace {
                     return refuse(input.position, Refusal::Reason::MISSING_ACCOUNT);
                 }
 
-                if (hidden(file)) {
+                if (hidden(file) || in_hidden_account_folder(components)) {
                     ++plan.counts.unrelated;
                     continue;
                 }
@@ -409,6 +421,11 @@ namespace {
                 const auto stray = strays.find(character.name);
                 if (stray != strays.end()) {
                     hold(character, stray->second, HoldReason::STRAY_FILE);
+                }
+
+                // A stray file says where the lost one may be, so it is the better reason.
+                if (character.lost_file) {
+                    hold(character, character.position, *character.lost_file);
                 }
             }
             return true;
@@ -569,7 +586,8 @@ namespace {
 
         // Publish the inventory from its JSON, or else from the legacy file, rescuing one whose
         // own objects are whole. A character from a legacy player file that has neither gets the
-        // empty crash save the game's own conversion writes.
+        // empty crash save the game's own conversion writes. One from its account's own copy lost
+        // the file, which the game always writes.
         void inventory(
             Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
@@ -601,10 +619,11 @@ namespace {
                         = RescuedEntry { input.position, rescued.value()->first_lost };
                 }
             } else {
-                in_out_character.without_inventory = true;
                 if (source == PlayerSource::JSON) {
-                    return; // The game reads the missing file as empty.
+                    in_out_character.lost_file = HoldReason::MISSING_INVENTORY;
+                    return;
                 }
+                in_out_character.without_inventory = true;
                 record.rent_code = CRASH_SAVE;
             }
 
@@ -617,7 +636,8 @@ namespace {
         }
 
         // Publish the exploit history from its JSON, or else from the legacy file. A character
-        // from a legacy player file that has neither gets an empty history.
+        // from a legacy player file that has neither gets an empty history. One from its account's
+        // own copy lost the file.
         void exploits(
             Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
@@ -641,10 +661,11 @@ namespace {
                 }
                 history = *parsed.value();
             } else {
-                in_out_character.without_history = true;
                 if (source == PlayerSource::JSON) {
-                    return; // The game reads the missing file as empty.
+                    in_out_character.lost_file = in_out_character.lost_file.value_or(HoldReason::MISSING_EXPLOITS);
+                    return;
                 }
+                in_out_character.without_history = true;
             }
 
             const Result<std::string> encoded = encode_exploits(history);

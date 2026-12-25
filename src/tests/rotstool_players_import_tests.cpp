@@ -384,6 +384,31 @@ TEST_F(PlayersImport, PublishesAnAccountsCharacterAndNamesWhatARescueLost)
     }
 }
 
+TEST_F(PlayersImport, HoldsAnAccountsCharacterWhoseObjectFileIsGoneFromTheCopy)
+{
+    const std::string folder = "accounts/P-T/tester@example.com/";
+    rots::persistence_dto::CharacterRecord record;
+    record.name = "Sam";
+    record.persistent_id = rots::domain_ids::PersistentId { 44u };
+    const rots::persistence_codec::Result<std::string> character = rots::persistence_codec::encode_character(record);
+    ASSERT_TRUE(character);
+    write(folder + "account.json",
+        R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":["sam"]})");
+    write(folder + "sam.character.json", *character.value());
+    write(folder + "sam.exploits.json", R"({"version":1,"records":[]})");
+    const std::string held = "HELD players file=" + folder + "sam.character.json character=sam reason=MISSING_INVENTORY\n";
+    const Outcome refused = run({ "--accept-held", "1" });
+    EXPECT_EQ(refused.code, 1);
+    EXPECT_NE(refused.report.find(held), std::string::npos) << refused.report;
+    EXPECT_TRUE(files("result").empty());
+
+    // The folder for legacy object files says nothing about a file in the account's folder.
+    remove_folder("plrobjs");
+    const Outcome without_folder = run({ "--without", "plrobjs" });
+    EXPECT_EQ(without_folder.code, 1);
+    EXPECT_NE(without_folder.report.find(held), std::string::npos) << without_folder.report;
+}
+
 TEST_F(PlayersImport, RefusesADestinationOthersCanRead)
 {
     std::error_code error;

@@ -18,9 +18,15 @@ namespace rots::storage_fs {
 // Why one character or file was left out of an import.
 enum class HoldReason {
     MISSING_PLAYER, // An account lists the character, but it has no player file.
-    INVALID_PLAYER, // The player file cannot be converted without loss.
-    INVALID_INVENTORY, // The object file cannot be converted or rescued.
-    INVALID_EXPLOITS, // The exploit history cannot be converted without loss.
+    // The account has the character's own file, but its object file or its exploit history is gone.
+    // The game writes all three together and never removes one alone.
+    MISSING_INVENTORY,
+    MISSING_EXPLOITS,
+    // The file has something the converter does not recognise or cannot keep. The game may still
+    // load it. An object file is held only when it cannot be rescued either.
+    INVALID_PLAYER,
+    INVALID_INVENTORY,
+    INVALID_EXPLOITS,
     // More than one versioned player file, or a refused player file with the character's name.
     AMBIGUOUS_VERSION,
     NAME_CONFLICT, // The player file names another character.
@@ -34,7 +40,8 @@ enum class HoldReason {
 
 // One character held out whole, or one unexpected file.
 struct HeldEntry {
-    // One-based snapshot position of the file at fault, or of the account for MISSING_PLAYER.
+    // One-based snapshot position of the file at fault. For a missing one, of the account
+    // (MISSING_PLAYER) or of the character's own file.
     std::size_t position = 0;
     HoldReason reason = HoldReason::INVALID_PLAYER; // First problem found.
     std::string character; // Normalized name; empty when the entry is only a file.
