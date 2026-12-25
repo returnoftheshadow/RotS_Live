@@ -316,6 +316,39 @@ class ComponentBuildTest(unittest.TestCase):
                 self.assertIn(f"src/components/baselines/first.txt:2: {line.rstrip()}", message)
                 self.assertIn(advice, message)
 
+    def test_a_baseline_in_another_encoding_is_named(self) -> None:
+        link = "first.cpp -> second symbol kept_fn"
+        revision = self.prepare_revision({"first": [link], "second": []})
+        build_arg = self.write_two_groups([link], [])
+        baseline = self.source / "components" / "baselines" / "first.txt"
+        saved = f"{link} # reads Th\u00e9oden's save\n".encode("cp1252")
+        baseline.write_bytes(saved)
+        for arguments in ([build_arg], [build_arg, "--update"], ["--base", revision]):
+            with self.subTest(arguments=arguments):
+                with mock.patch.object(graph, "symbol_edges", return_value=set()):
+                    caught, _, _ = self._run_main_expecting_exit(arguments)
+
+                self.assertEqual(
+                    "src/components/baselines/first.txt: the file is not UTF-8. Save it as UTF-8.",
+                    str(caught))
+                self.assertEqual(saved, baseline.read_bytes())
+
+    def test_base_reasons_are_read_whatever_faults_the_lines_have(self) -> None:
+        link = "first.cpp -> second include second.h"
+        for case_name, lines, reason in (
+            ("first_of_a_duplicate", [f"{link} # reads the save", f"{link} # loads"],
+             "reads the save"),
+            ("duplicate_after_a_line_without_one", [link, f"{link} # loads"], "loads"),
+            ("placeholder", [f"{link} # {graph.REASON_PLACEHOLDER}"], ""),
+            ("placeholder_then_a_reason",
+             [f"{link} # {graph.REASON_PLACEHOLDER}", f"{link} # loads"], "loads"),
+            ("no_space_before_the_mark", [f"{link}# reads the save"], "reads the save"),
+            ("no_space_around_the_mark", [f"{link}#reads the save"], "reads the save"),
+        ):
+            with self.subTest(case=case_name):
+                content = "\n".join(lines)
+                self.assertEqual({link: reason}, graph.read_base_reasons(content))
+
     @mock.patch.object(graph.subprocess, "check_output")
     def test_regenerating_or_renaming_a_baseline_does_not_allow_growth(
             self, listing: mock.Mock) -> None:

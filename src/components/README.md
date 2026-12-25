@@ -404,8 +404,8 @@ the reasons on the others. If there are new links, it changes nothing until you
 pass `--reason`. See "Recording a new link between server files" above.
 `python3 scripts/component_graph.py --base <full-commit-sha>` checks that each line
 added since that commit has a reason or a migration, and that no reason was
-deleted. Standalone (Tier A), manifest, ownership, symlink and migration errors
-always fail.
+deleted. A link covered by a migration may lose its reason. Standalone (Tier A),
+manifest, ownership, symlink and migration errors always fail.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 
@@ -418,10 +418,10 @@ below fills the separate layout `PlayerFiles` uses, and stays until that store
 adopts the game's folders.
 
 The server still owns all live writes. `persistence_codec` reads account,
-character, equipment, vault and exploit JSON. `LegacyMigrationAdapter` reads
-version 1 player **text** and the little-endian 32-bit inventory and exploit
-formats. It never serializes a server struct. The parity tests compare results
-with the server's text loader and current serializers.
+character, equipment, vault and exploit JSON. `LegacyMigrationAdapter`, in
+`legacy_player_codec`, reads version 1 player **text** and the little-endian 32-bit
+inventory and exploit formats. It never serializes a server struct. The parity tests
+compare results with the server's text loader and current serializers.
 
 #### Snapshot and rollback
 
@@ -535,8 +535,9 @@ exploits and claims always edit the document. `persistence_perf_benchmark` measu
 
 #### Verification
 
-Run the independent `persistence_codec` and `storage_fs` suites plus the aggregate
-`PlayerPersistenceParity.*` tests. To compare a private offline snapshot, set
+Run the independent `persistence_codec`, `legacy_player_codec` and `storage_fs`
+suites plus the aggregate `PlayerPersistenceParity.*` tests. To compare a private
+offline snapshot, set
 `ROTS_PLAYER_SNAPSHOT` to its absolute lib directory and select
 `PlayerPersistenceParity.AgreesWithTheServerOnEveryOfflineSnapshotFile`.
 It compares each available category
@@ -621,8 +622,8 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   Draw order is part of its contract. The rule that makes the first player ever
   an implementor needs the player table and stays in the server.
 * `roster_order` orders and filters an account's characters for the live roster
-  and the repository. `persistence_codec` recognises old weapon enchantments
-  for both.
+  and the repository. `old_enchantments` recognises old weapon enchantments
+  for the server and the repository.
 * `character_repository` commits a character with its account roster,
   belongings, history and vault in one batch. Within these libraries it alone
   writes rosters and `last_played_character`. Call `rebuild_index` before the

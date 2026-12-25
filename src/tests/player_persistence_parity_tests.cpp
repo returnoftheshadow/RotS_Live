@@ -6,7 +6,8 @@
 #include "../mob_progs/banker.h"
 #include "../objects_json.h"
 #include "rots/json/json_utils.h"
-#include "rots/persistence_codec/legacy_migration_adapter.h"
+#include "rots/legacy_player_codec/legacy_migration_adapter.h"
+#include "rots/persistence_codec/player_codec.h"
 #include "scoped_global.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
@@ -31,6 +32,7 @@ extern struct player_index_element* player_table;
 extern int top_of_p_table;
 
 namespace {
+using namespace rots::legacy_player_codec;
 using namespace rots::persistence_codec;
 namespace disk = std::filesystem;
 

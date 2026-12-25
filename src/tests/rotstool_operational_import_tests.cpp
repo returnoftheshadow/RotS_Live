@@ -1,6 +1,6 @@
 #include "../storage_fs/tests/storage_fixture.h"
 #include "operational_import_report.h"
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "rotstool_command.h"
 #include <cstdint>
 #include <fstream>
@@ -17,7 +17,7 @@
 
 namespace rotstool::operational {
 namespace {
-    using namespace rots::persistence_codec;
+    using namespace rots::staff_codecs;
     using namespace rots::storage_fs;
     using rots::storage_ports::StoreError;
 

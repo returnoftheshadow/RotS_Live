@@ -2,7 +2,7 @@
 #include "../pkill.h"
 #include "../utils.h"
 #include "operational_test_root.h"
-#include "rots/persistence_codec/kill_codec.h"
+#include "rots/staff_codecs/kill_codec.h"
 #include "scoped_global.h"
 #include "world_fixture.h"
 
@@ -40,7 +40,7 @@ using rots_tests::ScopedGlobal;
 using namespace std::string_literals;
 using rots::domain_ids::PersistentId;
 using rots::persistence_dto::PkillRecord;
-namespace codec = rots::persistence_codec;
+namespace codec = rots::staff_codecs;
 
 constexpr int DAY = 86400;
 constexpr char HISTORY[] = "misc/pklist";

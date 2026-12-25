@@ -161,6 +161,9 @@ include color_palette/component.mk
 include storage_keys/component.mk
 include persistence_dto/component.mk
 include persistence_codec/component.mk
+include legacy_player_codec/component.mk
+include staff_codecs/component.mk
+include old_enchantments/component.mk
 include storage_ports/component.mk
 include account_domain/component.mk
 include world_codecs/component.mk
