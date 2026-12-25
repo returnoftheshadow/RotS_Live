@@ -626,8 +626,8 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   the character's own account.
 * Renaming stores the new name in the character record at once, where the server
   does so at the next save. The host still adds the name-change event.
-* Renaming keeps no migration backup and no unknown top-level fields of the
-  history file.
+* Renaming takes a migration backup along to the new name. The server leaves it
+  behind under the old one.
 * An unreadable account is reported as a storage failure. The live login and
   password reset hide it from the player, and a caller must do the same.
 * A save from before enchantments were recorded stays at its old schema while a

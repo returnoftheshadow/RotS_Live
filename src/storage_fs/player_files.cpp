@@ -195,10 +195,21 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
         }
         const StoreResult<AccountRecord> account = load_by_email(email);
         if (!account) {
-            if (*account.error() == StoreError::NOT_FOUND) {
-                return Response::failure(StoreError::CORRUPT_DATA);
+            if (*account.error() != StoreError::NOT_FOUND) {
+                return Response::failure(*account.error());
             }
-            return Response::failure(*account.error());
+
+            // Only this store writes here, so a completely empty folder is what a crash leaves
+            // while an account is created. An import cannot know that of a copy, and refuses one.
+            const StoreResult<std::vector<DirectoryEntry>> contents = files.list_bounded(entry.key, 1);
+            if (contents && contents.value()->empty()) {
+                continue;
+            }
+
+            if (!contents && *contents.error() == StoreError::IO_FAILURE) {
+                return Response::failure(StoreError::IO_FAILURE);
+            }
+            return Response::failure(StoreError::CORRUPT_DATA);
         }
 
         if (!names.insert(account.value()->account_name).second) {
@@ -282,6 +293,64 @@ StoreStatus PlayerFiles::save_inventory(
     const disk::path path = asset(key, INVENTORY_SUFFIX);
     const Result<std::string> encoded = encode_inventory(inventory);
     return stage(files, batch, path, encoded);
+}
+
+StoreStatus PlayerFiles::rename_character(
+    TransactionGuard& batch, CharacterKey key, const CharacterRecord& renamed)
+{
+    const StoreResult<CharacterRecord> previous = load_character(key);
+    if (!previous) {
+        return reject(batch, *previous.error());
+    }
+
+    const CharacterKey new_key { key.owner_email, renamed.name };
+    const StoreResult<CharacterRecord> occupant = load_character(new_key);
+    if (occupant || previous.value()->persistent_id != renamed.persistent_id) {
+        return reject(batch, StoreError::CONFLICT);
+    }
+
+    if (*occupant.error() != StoreError::NOT_FOUND) {
+        return reject(batch, *occupant.error());
+    }
+
+    // This also refuses a new name with leftover files.
+    const StoreStatus saved = save_character(batch, key.owner_email, renamed);
+    if (!saved) {
+        return saved;
+    }
+
+    for (const std::string_view suffix : CHARACTER_ASSETS) {
+        const disk::path old_path = asset(key, suffix);
+        if (suffix != CHARACTER_SUFFIX) {
+            const disk::path new_path = asset(new_key, suffix);
+            const StoreResult<std::string> existing = files.read(old_path);
+            if (!existing) {
+                if (*existing.error() != StoreError::NOT_FOUND) {
+                    return reject(batch, *existing.error());
+                }
+
+                for (const disk::path& path : { old_path, new_path }) {
+                    const StoreStatus reserved = files.reserve_absent(batch, path);
+                    if (!reserved) {
+                        return reserved;
+                    }
+                }
+                continue;
+            }
+
+            const StoreStatus moved
+                = files.stage(batch, new_path, *existing.value(), detail::PRIVATE_CREATE);
+            if (!moved) {
+                return moved;
+            }
+        }
+
+        const StoreStatus erased = files.stage_erase(batch, old_path);
+        if (!erased) {
+            return erased;
+        }
+    }
+    return StoreStatus::success({ });
 }
 
 StoreStatus PlayerFiles::reserve_unsaved(TransactionGuard& batch, CharacterKey key)

@@ -455,16 +455,6 @@ StoreStatus CharacterRepository::rename_character(
         return StoreStatus::failure(*saved.error());
     }
 
-    const StoreResult<InventoryBundleRecord> inventory = stores.characters.load_inventory(key);
-    if (!inventory && !absent(inventory)) {
-        return StoreStatus::failure(*inventory.error());
-    }
-
-    const StoreResult<ExploitHistory> history = stores.exploits.load_history(key);
-    if (!history && !absent(history)) {
-        return StoreStatus::failure(*history.error());
-    }
-
     AccountRecord account = *owner.value();
     const std::string old_normalized = normalize(key.name);
     const std::string new_normalized = normalize(new_name);
@@ -474,17 +464,9 @@ StoreStatus CharacterRepository::rename_character(
     character.name = new_name;
 
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
-        StoreStatus staged = stage_character(batch, key.owner_email, character, inventory.value());
-        if (staged && history) {
-            staged = stage_first_events(batch, { key.owner_email, new_name }, *history.value());
-        }
-
-        if (staged) {
-            staged = stores.characters.delete_character(batch, key, CharacterStore::Removal::ERASE);
-        }
-
-        if (!staged) {
-            return staged;
+        const StoreStatus moved = stores.characters.rename_character(batch, key, character);
+        if (!moved) {
+            return moved;
         }
         return stores.accounts.save(batch, account);
     };

@@ -531,6 +531,103 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     EXPECT_EQ(bytes(disk::path("archive/65432") / PLAYER_PATH), prior);
 }
 
+TEST_F(PlayerStorage, RenamesACharacterWithEveryByteOfItsOtherFiles)
+{
+    AtomicFileStore scratch(root, *this);
+    ASSERT_TRUE(migrate_players(scratch, fixture()));
+    PlayerFiles players(scratch);
+    const std::string folder = "accounts/u-con.smith@example.com/";
+    const std::string history = R"({"later_field":"keep me","records":[],"version":1})";
+    ASSERT_TRUE(scratch.replace(EXPLOITS_PATH, history));
+    ASSERT_TRUE(scratch.replace(INVENTORY_PATH, "unreadable"));
+    ASSERT_TRUE(scratch.replace(folder + "u-aux.migration.json", "opaque backup"));
+    const StoreResult<CharacterRecord> loaded = players.load_character(HERO);
+    ASSERT_TRUE(loaded);
+    CharacterRecord renamed = *loaded.value();
+    renamed.name = "Rob";
+
+    const GuardResult guard = scratch.begin_write();
+    ASSERT_TRUE(guard);
+    TransactionGuard& batch = **guard.value();
+    ASSERT_TRUE(players.rename_character(batch, HERO, renamed));
+    EXPECT_EQ(bytes(EXPLOITS_PATH), history) << "Nothing may move before the commit";
+    ASSERT_TRUE(batch.commit());
+    EXPECT_EQ(bytes(folder + "u-rob.exploits.json"), history);
+    EXPECT_EQ(bytes(folder + "u-rob.objects.json"), "unreadable");
+    EXPECT_EQ(bytes(folder + "u-rob.migration.json"), "opaque backup");
+    const StoreResult<CharacterRecord> moved = players.load_character({ HERO.owner_email, "rob" });
+    ASSERT_TRUE(moved);
+    EXPECT_EQ(moved.value()->name, "Rob");
+    for (const std::string suffix : { "character", "objects", "exploits", "migration" }) {
+        EXPECT_FALSE(present(folder + "u-aux." + suffix + ".json")) << suffix;
+    }
+}
+
+TEST_F(PlayerStorage, RenamesACharacterWithNoOtherFiles)
+{
+    AtomicFileStore scratch(root, *this);
+    ASSERT_TRUE(migrate_players(scratch, fixture()));
+    PlayerFiles players(scratch);
+    const std::string folder = "accounts/u-con.smith@example.com/";
+    std::error_code error;
+    for (const std::string suffix : { "objects", "exploits", "migration" }) {
+        disk::remove(root / (folder + "u-aux." + suffix + ".json"), error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const StoreResult<CharacterRecord> loaded = players.load_character(HERO);
+    ASSERT_TRUE(loaded);
+    CharacterRecord renamed = *loaded.value();
+    renamed.name = "Rob";
+    const GuardResult guard = scratch.begin_write();
+    ASSERT_TRUE(guard);
+    ASSERT_TRUE(players.rename_character(**guard.value(), HERO, renamed));
+    // The absent files are claimed, so a late save cannot leave one under the old name.
+    EXPECT_FALSE(scratch.stage(**guard.value(), INVENTORY_PATH, "late"));
+    const GuardResult retry = scratch.begin_write();
+    ASSERT_TRUE(retry);
+    ASSERT_TRUE(players.rename_character(**retry.value(), HERO, renamed));
+    ASSERT_TRUE((*retry.value())->commit());
+    EXPECT_TRUE(present(folder + "u-rob.character.json"));
+    EXPECT_FALSE(present(folder + "u-rob.objects.json"));
+    EXPECT_FALSE(present(PLAYER_PATH));
+}
+
+TEST_F(PlayerStorage, RefusesARenameThatWouldMixTwoCharacters)
+{
+    AtomicFileStore scratch(root, *this);
+    ASSERT_TRUE(migrate_players(scratch, fixture()));
+    PlayerFiles players(scratch);
+    const StoreResult<CharacterRecord> loaded = players.load_character(HERO);
+    ASSERT_TRUE(loaded);
+    const CharacterRecord& saved = *loaded.value();
+    const auto expect_refused = [&](CharacterKey key, const CharacterRecord& renamed, StoreError reason) -> void {
+        const GuardResult guard = scratch.begin_write();
+        ASSERT_TRUE(guard);
+        const StoreStatus refused = players.rename_character(**guard.value(), key, renamed);
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(*refused.error(), reason);
+        const StoreStatus committed = (*guard.value())->commit();
+        ASSERT_FALSE(committed);
+        EXPECT_EQ(*committed.error(), StoreError::ABORTED);
+    };
+    CharacterRecord renamed = saved;
+    renamed.name = "Rob";
+    expect_refused({ HERO.owner_email, "Nobody" }, renamed, StoreError::NOT_FOUND);
+    expect_refused(HERO, saved, StoreError::CONFLICT);
+    renamed.persistent_id = rots::domain_ids::PersistentId { 66u };
+    expect_refused(HERO, renamed, StoreError::CONFLICT);
+
+    renamed.persistent_id = saved.persistent_id;
+    renamed.name = "Not A Name";
+    expect_refused(HERO, renamed, StoreError::INVALID_ARGUMENT);
+    renamed.name = "Rob";
+    const disk::path leftover = "accounts/u-con.smith@example.com/u-rob.migration.json";
+    ASSERT_TRUE(scratch.replace(leftover, "another character's"));
+    expect_refused(HERO, renamed, StoreError::CONFLICT);
+    EXPECT_EQ(bytes(leftover), "another character's");
+    EXPECT_TRUE(present(PLAYER_PATH));
+}
+
 TEST_F(PlayerStorage, RefusesOrphanedOrConcurrentlyStagedArchiveAssets)
 {
     AtomicFileStore scratch(root, *this);
@@ -586,6 +683,35 @@ TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndRejectsCorruptScans)
     EXPECT_FALSE(players.scan_summaries());
     EXPECT_TRUE(players.list_all());
     ASSERT_TRUE(scratch.replace(ACCOUNT_PATH, "bad"));
+    EXPECT_FALSE(players.list_all());
+}
+
+TEST_F(PlayerStorage, SkipsOnlyAnAccountFolderThatIsCompletelyEmpty)
+{
+    AtomicFileStore scratch(root, *this);
+    ASSERT_TRUE(migrate_players(scratch, fixture()));
+    const PlayerFiles players(scratch);
+    const disk::path folder = root / "accounts/u-new@example.com";
+    std::error_code error;
+    ASSERT_TRUE(disk::create_directory(folder, error)) << error.message();
+    const StoreResult<std::vector<AccountRecord>> accounts = players.list_all();
+    ASSERT_TRUE(accounts);
+    EXPECT_EQ(accounts.value()->size(), 1u);
+    EXPECT_TRUE(players.scan_summaries());
+
+    // An unfinished write, a file and a folder each show that something was kept here.
+    for (const std::string name : { ".rots-txn-account.json", "u-aux.character.json", "other" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(disk::create_directory(folder / name, error)) << error.message();
+        const StoreResult<std::vector<AccountRecord>> occupied = players.list_all();
+        ASSERT_FALSE(occupied);
+        EXPECT_EQ(*occupied.error(), StoreError::CORRUPT_DATA);
+        const StoreResult<std::vector<CharacterStore::Summary>> summaries = players.scan_summaries();
+        ASSERT_FALSE(summaries);
+        EXPECT_EQ(*summaries.error(), StoreError::CORRUPT_DATA);
+        ASSERT_TRUE(disk::remove(folder / name, error)) << error.message();
+    }
+    std::ofstream(folder / "u-aux.character.json") << "{}";
     EXPECT_FALSE(players.list_all());
 }
 
