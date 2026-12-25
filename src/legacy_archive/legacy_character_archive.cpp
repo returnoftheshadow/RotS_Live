@@ -208,15 +208,6 @@ namespace {
         return parsed;
     }
 
-    // Returns true when entry_name is normalized_name followed by five numbers.
-    bool is_versioned_player_entry(std::string_view entry_name, std::string_view normalized_name)
-    {
-        const std::optional<keys::LegacyPlayerFileName> parsed
-            = keys::parse_player_file_name(entry_name);
-        return parsed && parsed->name == normalized_name
-            && parsed->fields == keys::PlayerFileFields::NUMBERS;
-    }
-
     // Returns non-following symlink_status of path, treating missing entries as file_type::not_found.
     ArchiveOutcome<std::filesystem::file_status> inspect_symlink_status(
         const std::filesystem::path& path)
@@ -752,7 +743,7 @@ namespace {
     {
         if (subdirectory == "players") {
             return decoded_basename == normalized_name
-                || is_versioned_player_entry(decoded_basename, normalized_name);
+                || keys::is_saved_version(decoded_basename, normalized_name);
         }
 
         if (subdirectory == "plrobjs") {
@@ -807,7 +798,7 @@ namespace {
             const std::string entry_name = entry_filename.string();
             const std::string lower_entry_name = ascii::to_lower_copy(entry_name);
             if (lower_entry_name == normalized_name
-                || is_versioned_player_entry(lower_entry_name, normalized_name)) {
+                || keys::is_saved_version(lower_entry_name, normalized_name)) {
                 const std::string entry_path_text = entry_path.string();
                 return ArchiveStatus::failure(make_failure(
                     ArchiveError::CONFLICT,
@@ -1534,7 +1525,18 @@ ArchiveOutcome<RestoreResult> restore_bundle(const std::filesystem::path& root_d
         return ArchiveOutcome<RestoreResult>::failure(*live_status.error());
     }
 
+    // An object or exploits file the bundle lacks must not be live either, or the restored character
+    // would have the gear or history of a later save.
+    const std::array<std::filesystem::path, 2> companion_files {
+        root_directory / "plrobjs" / bucket / (normalized_name + keys::LEGACY_INVENTORY_SUFFIX),
+        root_directory / "exploits" / bucket / (normalized_name + keys::LEGACY_EXPLOITS_SUFFIX)
+    };
+    std::vector<std::filesystem::path> files_to_be_absent(companion_files.begin(), companion_files.end());
     for (const auto& [source, destination] : planned_copies) {
+        files_to_be_absent.push_back(destination);
+    }
+
+    for (const std::filesystem::path& destination : files_to_be_absent) {
         const ArchiveOutcome<std::filesystem::file_status> destination_status
             = inspect_symlink_status(destination);
         if (!destination_status) {
@@ -1746,6 +1748,57 @@ ArchiveOutcome<AccountBackupResult> backup_replaced_account_files(
     result.backed_up_files = std::move(copied);
     result.warning = std::move(metadata_warnings);
     return ArchiveOutcome<AccountBackupResult>::success(std::move(result));
+}
+
+ArchiveOutcome<std::filesystem::path> find_newest_account_backup(
+    const std::filesystem::path& root_directory, std::string_view character_name)
+{
+    using Found = ArchiveOutcome<std::filesystem::path>;
+    const std::string normalized_name = keys::normalize(character_name);
+    if (!is_safe_single_segment(normalized_name)) {
+        return Found::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for account backup."));
+    }
+
+    const ArchiveOutcome<std::vector<std::filesystem::path>> folders
+        = find_character_folders(root_directory, normalized_name);
+    if (!folders) {
+        return Found::failure(*folders.error());
+    }
+
+    std::filesystem::path newest;
+    ParsedBundleId newest_id;
+    const std::vector<std::filesystem::path>& folder_list = *folders.value();
+    for (const std::filesystem::path& folder : folder_list) {
+        std::error_code error;
+        const std::filesystem::directory_iterator end_iterator;
+        std::filesystem::directory_iterator iterator(folder, error);
+        for (; !error && iterator != end_iterator; iterator.increment(error)) {
+            const std::filesystem::path entry_filename = iterator->path().filename();
+            const std::string entry_name = entry_filename.string();
+            if (entry_name.rfind(REPLACED_ACCOUNT_PREFIX, 0) != 0) {
+                continue;
+            }
+
+            const std::string_view id_text
+                = std::string_view(entry_name).substr(REPLACED_ACCOUNT_PREFIX.size());
+            const ParsedBundleId parsed = parse_bundle_id(id_text);
+            const bool newer = parsed.migrated_at > newest_id.migrated_at
+                || (parsed.migrated_at == newest_id.migrated_at && parsed.sequence > newest_id.sequence);
+            if (parsed.valid && (newest.empty() || newer)) {
+                newest = iterator->path();
+                newest_id = parsed;
+            }
+        }
+
+        if (error) {
+            const std::string folder_text = folder.string();
+            const std::string error_text = error.message();
+            return Found::failure(make_failure(ArchiveError::IO_FAILURE,
+                "Failed while reading archive directory '" + folder_text + "': " + error_text));
+        }
+    }
+    return Found::success(std::move(newest));
 }
 
 ArchiveStatus discard_account_backup(AccountBackupResult& in_out_backup)

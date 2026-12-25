@@ -469,12 +469,80 @@ password. `orphans` are object or exploit files of
 no current character, and `unrelated` are hidden files and files outside the
 letter folders.
 `owned`, `unclaimed` and the held characters must add up to the characters in
-your snapshot. Exit codes and recovery are the same as for the
+your snapshot.
+
+A power failure right after the run can lose files the tool reported as written. Run
+`sync`, and keep the snapshot until the result is backed up.
+
+Exit codes and recovery are the same as for the
 [operational import](#decide-what-to-do-next).
 
 `errors` counts every failure. The report prints the first 20, then the first
 later commit, rollback, cleanup and verification failure, so many cleanup
 failures cannot hide a failed verification. `omitted` counts the rest.
+
+## Restore an archived character
+
+When an account takes over an old character, the game moves the character's old files to
+`legacy_archive/`. `rotstool legacy restore` copies them back. Stop the game first, and
+keep a copy of the `lib` directory.
+
+```sh
+bin/rotstool legacy list --lib /private/offline-lib pippin
+bin/rotstool legacy restore --lib /private/offline-lib --unlink pippin
+```
+
+`--unlink` is needed when an account lists the character. It backs up the account's copy,
+and any `plrobjs/` and `exploits/` files later saves left, to
+`legacy_archive/<letters>/<name>/replaced-account-<time>-<id>/`, then takes the character
+off the account. With several archived bundles, choose one with `--bundle <id>`.
+
+On success it prints one line, separated by tabs: the character, the bundle, `unlinked` or
+`none`, the number of files copied and, after `--unlink`, `backup=` with the backup's name.
+`none` means that no account listed the character.
+
+The restore stops, changing nothing, while the character has a live player file, or a live
+`plrobjs/` or `exploits/` file that `--unlink` does not set aside. This holds even when the
+bundle has no such file, because the old character would come back with the gear or history
+of a later save. Check whom the file belongs to, move it out of the folder and run again.
+
+### Recover an interrupted restore
+
+While it works, `--unlink` renames the files it replaces. A run that was stopped can leave
+some, and the next run then refuses, names them and names the newest account backup:
+
+- `plrobjs/<letters>/<name>.obj.replaced-pending` and
+  `exploits/<letters>/<name>.exploits.replaced-pending`;
+- `<name>.character.json.delete-pending`, and the same for `objects` and `exploits`, in the
+  account's folder. The message leaves out the folder, because it is an email address. Find
+  it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game uses these names
+  too while it deletes a character.
+
+Keep the game stopped and copy the `lib` directory before you start. Then look at the
+`characters` in the account's `account.json`.
+
+**The account still lists the character.** The restore did not finish. Undo it, then run it
+again:
+
+1. Rename each `.delete-pending` file back by removing that ending.
+2. Delete the character's live files in `players/<letters>/`, `plrobjs/<letters>/` and
+   `exploits/<letters>/` that are the same as those in the bundle. The restore put them there,
+   and the bundle keeps them. Leave a live `.obj` or `.exploits` file that differs and has no
+   `.replaced-pending` file beside it: it was never replaced. If any other file differs, stop
+   and find out where it came from.
+3. Rename each `.replaced-pending` file back by removing that ending.
+
+**The account no longer lists it.** The character is off the account, so do not run the
+restore again.
+
+1. Check that the restored files are the same as those in the bundle.
+2. Check that each pending file is the same as the one in the newest backup, then delete the
+   pending file. If one has no match in the backup, keep it: the game may have left it.
+
+A run stopped before it set anything aside leaves at most an extra backup. One stopped just
+after copying can leave no pending file when the character had no `plrobjs/` or `exploits/`
+files. The next run then says that a live player file already exists: do step 2 of the
+undo, then run it again.
 
 ## Export an offline object catalogue
 
@@ -574,20 +642,21 @@ Both commands stop, changing nothing, when an ID could be missed:
 | A legacy file with contents but no ID, in its name or inside | An empty file is accepted, and so is an ID of 0. A name such as `bob.bak` gives no ID, so such a file needs one inside. |
 | A file over 1 MiB, or one that cannot be read | |
 
-The restored character's archived copy may hold no ID. Then there is nothing to
-compare, and `legacy restore` checks only the account records.
+The restored character's archived copy may hold no ID, in its name or inside. Then there
+is nothing to compare, and `legacy restore` checks only the account records.
 
 An account may list a character whose file is missing. The commands then print a
 warning, and the name stays reserved.
 
 The commands still differ in a few cases:
 
-- `legacy restore` ignores other files of the character it is restoring, except a
-  link in `players/`.
+- When it looks for IDs, `legacy restore` ignores other files of the character it is
+  restoring, except a link in `players/`.
 - For a name with letters or gaps where its five numbers belong, such as
   `bob.x.y.42.z.w` or `bob..2.42.4.5`, and for a folder in `players/`,
   `fixtures write` counts the name and any ID it can read. `legacy restore`
-  ignores all of these, though the game does not.
+  ignores all of these for other characters, though the game does not. For the character
+  it is restoring, a name with gaps counts as a save, as in the game.
 - When an account gives a path that cannot be the character's, `legacy restore`
   stops. `fixtures write` reads the file the game would use.
 - When an account record lists characters but has no email, `fixtures write`

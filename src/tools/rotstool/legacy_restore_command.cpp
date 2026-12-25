@@ -42,6 +42,8 @@ namespace {
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
     // Added to the name of a live file set aside while --unlink restores over it.
     constexpr std::string_view REPLACED_PENDING_SUFFIX = ".replaced-pending";
+    // Added to the name of an account's character file set aside until account.json is replaced.
+    constexpr std::string_view DELETE_PENDING_SUFFIX = ".delete-pending";
 
     // Parsed CLI arguments for one rotstool legacy restore invocation.
     struct LegacyRestoreOptions {
@@ -266,6 +268,7 @@ namespace {
     }
 
     // Collects all positive idnums represented by the archived bundle's player files and bundle ID.
+    // A name with empty fields counts, because the game indexes its ID too.
     bool resolve_archived_idnums(const legacy_archive::BundleSummary& bundle,
         std::vector<long>& out_idnums, std::string& out_error_message)
     {
@@ -280,7 +283,7 @@ namespace {
             const std::string decoded_basename
                 = legacy_archive::decode_portable_segment(encoded_basename);
             const std::optional<keys::LegacyPlayerFileName> file_name = keys::parse_player_file_name(decoded_basename);
-            if (file_name && file_name->fields == keys::PlayerFileFields::NUMBERS) {
+            if (file_name && keys::is_saved_version(decoded_basename, file_name->name)) {
                 add_unique_positive_idnum(indexed_idnum(*file_name), out_idnums);
             }
 
@@ -755,7 +758,7 @@ namespace {
         removals.reserve(asset_paths.size());
         for (const std::filesystem::path& asset_path : asset_paths) {
             std::filesystem::path staged_path = asset_path;
-            staged_path += ".delete-pending";
+            staged_path += DELETE_PENDING_SUFFIX;
             removals.push_back(StagedRemoval {
                 asset_path,
                 std::move(staged_path),
@@ -953,6 +956,18 @@ namespace {
         }
     }
 
+    // Returns where the game keeps the character's plrobjs/ and exploits/ files.
+    std::array<std::filesystem::path, 2> runtime_file_paths(
+        const std::filesystem::path& lib, std::string_view normalized_char_name)
+    {
+        const std::string_view bucket = keys::player_folder(normalized_char_name);
+        const std::string name(normalized_char_name);
+        return {
+            lib / "plrobjs" / bucket / (name + keys::LEGACY_INVENTORY_SUFFIX),
+            lib / "exploits" / bucket / (name + keys::LEGACY_EXPLOITS_SUFFIX)
+        };
+    }
+
     // Lists the character's existing plrobjs/ and exploits/ files, which belong to the account copy
     // while it is linked: every object save writes plrobjs/<name>.obj before objects.json.
     bool collect_linked_runtime_files(const std::filesystem::path& lib,
@@ -960,12 +975,7 @@ namespace {
         std::string& out_error_message)
     {
         out_files.clear();
-        const std::string_view bucket = keys::player_folder(normalized_char_name);
-        const std::string name(normalized_char_name);
-        const std::array<std::filesystem::path, 2> candidates = {
-            lib / "plrobjs" / bucket / (name + keys::LEGACY_INVENTORY_SUFFIX),
-            lib / "exploits" / bucket / (name + keys::LEGACY_EXPLOITS_SUFFIX)
-        };
+        const std::array<std::filesystem::path, 2> candidates = runtime_file_paths(lib, normalized_char_name);
         for (const std::filesystem::path& candidate : candidates) {
             const std::string candidate_text = candidate.string();
             std::string symlink_error;
@@ -1001,6 +1011,82 @@ namespace {
         std::filesystem::path pending = file;
         pending += REPLACED_PENDING_SUFFIX;
         return pending;
+    }
+
+    // Adds the name of each of the character's files that waits for deletion in an account's folder
+    // to in_out_names. Leaves out the folder, which is an email address. Returns false when the
+    // accounts directory could not be searched.
+    bool find_files_pending_deletion(const std::filesystem::path& accounts_dir,
+        std::string_view normalized_char_name, std::vector<std::string>& in_out_names)
+    {
+        std::error_code error;
+        const std::filesystem::file_status status = std::filesystem::symlink_status(accounts_dir, error);
+        if (!std::filesystem::is_directory(status)) {
+            return true; // scan_player_roster() decides whether this matters.
+        }
+
+        const std::string name(normalized_char_name);
+        const std::string pending(DELETE_PENDING_SUFFIX);
+        const std::array<std::string, 3> pending_names {
+            name + keys::CHARACTER_SUFFIX + pending,
+            name + keys::INVENTORY_SUFFIX + pending,
+            name + keys::EXPLOITS_SUFFIX + pending
+        };
+        const std::filesystem::recursive_directory_iterator end;
+        std::filesystem::recursive_directory_iterator entry(accounts_dir, error);
+        for (; !error && entry != end; entry.increment(error)) {
+            const std::filesystem::path filename = entry->path().filename();
+            const std::string file = filename.string();
+            if (std::find(pending_names.begin(), pending_names.end(), file) != pending_names.end()) {
+                in_out_names.push_back(file);
+            }
+        }
+        return !error;
+    }
+
+    // Refuses the restore while files that an interrupted run set aside remain, because any of them
+    // can be the only live copy. The message names each one and the newest account backup.
+    bool check_no_interrupted_run(const std::filesystem::path& lib,
+        std::string_view normalized_char_name, std::string& out_error_message)
+    {
+        std::vector<std::string> pending_names;
+        const std::array<std::filesystem::path, 2> runtime_files = runtime_file_paths(lib, normalized_char_name);
+        for (const std::filesystem::path& file : runtime_files) {
+            const std::filesystem::path pending = pending_path_for(file);
+            std::error_code error;
+            const std::filesystem::file_status status = std::filesystem::symlink_status(pending, error);
+            if (status.type() != std::filesystem::file_type::not_found) {
+                const std::filesystem::path relative = pending.lexically_relative(lib);
+                pending_names.push_back(relative.generic_string());
+            }
+        }
+
+        if (!find_files_pending_deletion(lib / "accounts", normalized_char_name, pending_names)) {
+            out_error_message = "refusing to restore: could not read a file or directory while looking for what an interrupted restore left.";
+            return false;
+        }
+
+        if (pending_names.empty()) {
+            return true;
+        }
+
+        out_error_message = "refusing to restore: an interrupted run left these files, and nothing was changed now:";
+        for (const std::string& pending_name : pending_names) {
+            out_error_message += " '" + pending_name + "'";
+        }
+
+        const legacy_archive::ArchiveOutcome<std::filesystem::path> backup
+            = legacy_archive::find_newest_account_backup(lib, normalized_char_name);
+        if (!backup) {
+            out_error_message += "; the account backups could not be read: " + backup.error()->message;
+        } else if (backup.value()->empty()) {
+            out_error_message += "; there is no account backup";
+        } else {
+            const std::filesystem::path relative = backup.value()->lexically_relative(lib);
+            out_error_message += "; the newest account backup is '" + relative.generic_string() + "'";
+        }
+        out_error_message += ". See \"Recover an interrupted restore\" in docs/rotstool.md.";
+        return false;
     }
 
     // Renames each file to its pending path, recording it in out_set_aside. Stops at the first
@@ -1151,6 +1237,13 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_FAILURE;
     }
 
+    const std::string normalized_character_name
+        = rots::account_domain::normalize_identity(options.character_name);
+    if (!check_no_interrupted_run(options.lib, normalized_character_name, error_message)) {
+        emit_error(err, error_message);
+        return EXIT_CODE_FAILURE;
+    }
+
     const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
         = legacy_archive::list_bundles(options.lib, options.character_name);
     if (!listed) {
@@ -1167,8 +1260,6 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
     }
 
     const std::string selected_bundle_id = selected_bundle->bundle_id;
-    const std::string normalized_character_name
-        = rots::account_domain::normalize_identity(options.character_name);
     PlayerRoster roster = rots::storage_fs::scan_player_roster(options.lib);
     if (!check_roster_problems(roster, ProblemScope::ACCOUNT_RECORDS, normalized_character_name,
             error_message)) {
@@ -1294,7 +1385,6 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         emit_error(err, "warning: " + restored.warning);
     }
 
-    bool unlinked = false;
     if (has_owner) {
         const std::int64_t now_seconds = current_time_in_seconds();
         bool account_committed = false;
@@ -1308,7 +1398,6 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
 
             if (account_committed) {
                 emit_error(err, "warning: " + error_message + backup_note);
-                unlinked = true;
             } else {
                 std::string rollback_failures;
                 rollback_restored_files(restored.restored_files, rollback_failures);
@@ -1323,8 +1412,6 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
                 }
                 return EXIT_CODE_FAILURE;
             }
-        } else {
-            unlinked = true;
         }
 
         for (const std::filesystem::path& file : set_aside) {
@@ -1339,8 +1426,8 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         }
     }
 
-    std::string_view link_status = "kept";
-    if (unlinked) {
+    std::string_view link_status = "none";
+    if (has_owner) {
         link_status = "unlinked";
     }
 

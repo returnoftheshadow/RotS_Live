@@ -11,10 +11,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -169,6 +171,44 @@ std::string make_legacy_player_text(
     output << "idnum       " << idnum << "\n"
            << "end\n";
     return output.str();
+}
+
+// Exit code and both streams of one run.
+struct RestoreRun {
+    int status = 0; // Process exit code.
+    std::string output; // Standard output.
+    std::string errors; // Standard error.
+};
+
+// Runs rotstool legacy restore for Pippin on lib.
+RestoreRun restore_pippin(const fs::path& lib, bool unlink)
+{
+    std::vector<std::string> arguments { "legacy", "restore", "--lib", lib.string(), "pippin" };
+    if (unlink) {
+        arguments.insert(arguments.end() - 1, "--unlink");
+    }
+    std::ostringstream out;
+    std::ostringstream err;
+    RestoreRun run;
+    run.status = rotstool::run_rotstool(arguments, out, err);
+    run.output = out.str();
+    run.errors = err.str();
+    return run;
+}
+
+// Returns every file below root with its contents, by relative path.
+std::map<std::string, std::string> read_tree(const fs::path& root)
+{
+    std::map<std::string, std::string> files;
+    std::error_code error;
+    fs::recursive_directory_iterator entry(root, error);
+    for (; !error && entry != fs::recursive_directory_iterator(); entry.increment(error)) {
+        if (entry->is_regular_file(error)) {
+            files[entry->path().lexically_relative(root).generic_string()] = read_file(entry->path());
+        }
+    }
+    EXPECT_FALSE(error) << error.message();
+    return files;
 }
 
 TEST(RotstoolLegacyCommands, ListAndRestoreWithUnlinkBackUpAndPreserveSiblingCharacter)
@@ -502,13 +542,13 @@ TEST(RotstoolLegacyCommands, RestoreRefusesUnsafeObjectPathAndMultipleBundlesWit
     EXPECT_EQ(multi_status, rotstool::EXIT_CODE_FAILURE);
     EXPECT_NE(err.str().find("--bundle"), std::string::npos) << err.str();
 
-    // Unlinked character with explicit --bundle restores cleanly with status "kept".
+    // Unlinked character with explicit --bundle restores cleanly with status "none".
     out.str("");
     err.str("");
     const int kept_status = rotstool::run_rotstool(
         { "legacy", "restore", "--lib", lib_text, "--bundle=1000-10", "frodo" }, out, err);
     EXPECT_EQ(kept_status, rotstool::EXIT_CODE_SUCCESS) << err.str();
-    EXPECT_EQ(out.str(), "frodo\t1000-10\tkept\t1 file(s)\n");
+    EXPECT_EQ(out.str(), "frodo\t1000-10\tnone\t1 file(s)\n");
 
     const fs::path account_dir = lib / "accounts/P-T/player@example.com";
     const std::string bad_account_json = make_account_json(
@@ -640,6 +680,217 @@ TEST(RotstoolLegacyCommands, RestoreUnlinkTightensReplacedTempAndSanitizesEarlyE
     EXPECT_FALSE(path_exists(account_dir / "sam.character.json"));
     const std::string updated_account_json = read_file(account_file);
     EXPECT_EQ(updated_account_json.find("\"sam\""), std::string::npos) << updated_account_json;
+}
+
+// The files of a lib where Pippin was converted, played on and is to be restored, and the same files
+// at each point where a restore can be interrupted.
+class InterruptedRestore : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        write_file(lib / ARCHIVE / "1000-55/players/pippin.20.1.55.1000.0", ARCHIVED_PLAYER);
+        write_file(lib / ARCHIVE / "1000-55/plrobjs/pippin.obj", "archived-objects");
+        write_file(lib / ACCOUNT / "account.json", make_account_json("alpha", "player@example.com", "pippin"));
+        for (const std::string& file : ACCOUNT_FILES) {
+            write_file(lib / ACCOUNT / file, account_contents(file));
+        }
+        write_file(lib / "plrobjs/P-T/pippin.obj", "played-objects");
+        write_file(lib / "exploits/P-T/pippin.exploits", "played-exploits");
+    }
+
+    // Returns what one of the character's account files holds.
+    static std::string account_contents(const std::string& file)
+    {
+        if (file == "pippin.character.json") {
+            return make_character_json("Pippin", 55);
+        }
+        return file + " contents";
+    }
+
+    // Step 1: writes the backup of everything the restore replaces, and an older one.
+    void back_up() const
+    {
+        write_file(lib / ARCHIVE / "replaced-account-1700000000-55/pippin.obj", "older");
+        for (const std::string& file : ACCOUNT_FILES) {
+            write_file(lib / BACKUP / file, account_contents(file));
+        }
+        write_file(lib / BACKUP / "pippin.obj", "played-objects");
+        write_file(lib / BACKUP / "pippin.exploits", "played-exploits");
+    }
+
+    // Moves a file to its name with suffix added.
+    void set_aside(const fs::path& file, const std::string& suffix) const
+    {
+        std::error_code error;
+        fs::rename(lib / file, lib / (file.string() + suffix), error);
+        ASSERT_FALSE(error) << error.message();
+    }
+
+    // Step 3: copies the archived files to their live places.
+    void copy_archived_files() const
+    {
+        write_file(lib / "players/P-T/pippin.20.1.55.1000.0", ARCHIVED_PLAYER);
+        write_file(lib / "plrobjs/P-T/pippin.obj", "archived-objects");
+    }
+
+    // Expects a restore, with and without --unlink, to change nothing and to name each pending file
+    // and the newest backup, but no account.
+    void expect_refused(const std::vector<std::string>& pending_files) const
+    {
+        const std::map<std::string, std::string> before = read_tree(lib);
+        for (const bool unlink : { true, false }) {
+            SCOPED_TRACE(unlink);
+            const RestoreRun run = restore_pippin(lib, unlink);
+            EXPECT_EQ(run.status, rotstool::EXIT_CODE_FAILURE);
+            EXPECT_NE(run.errors.find("interrupted"), std::string::npos) << run.errors;
+            for (const std::string& pending_file : pending_files) {
+                EXPECT_NE(run.errors.find("'" + pending_file + "'"), std::string::npos) << run.errors;
+            }
+            EXPECT_NE(run.errors.find("'" + std::string(BACKUP) + "'"), std::string::npos) << run.errors;
+            EXPECT_EQ(run.errors.find("player@example.com"), std::string::npos) << run.errors;
+            EXPECT_EQ(read_tree(lib), before);
+        }
+    }
+
+    static constexpr char ACCOUNT[] = "accounts/P-T/player@example.com"; // The owner's folder.
+    static constexpr char ARCHIVE[] = "legacy_archive/P-T/pippin"; // The character's archive.
+    // The interrupted run's backup. By name it sorts before the older one.
+    static constexpr char BACKUP[] = "legacy_archive/P-T/pippin/replaced-account-10700000000-55";
+    const std::string ARCHIVED_PLAYER = make_legacy_player_text("Pippin", 55); // To be restored.
+    // The character's files in the account's folder, in the order they are set aside.
+    const std::vector<std::string> ACCOUNT_FILES {
+        "pippin.character.json", "pippin.objects.json", "pippin.exploits.json"
+    };
+
+    ScopedTempDir temp; // Holds the lib.
+    const fs::path lib = temp.path(); // The lib directory under test.
+};
+
+TEST_F(InterruptedRestore, IsRunAgainWithoutHelpWhenOnlyTheBackupWasWritten)
+{
+    back_up();
+    const RestoreRun run = restore_pippin(lib, true);
+    EXPECT_EQ(run.status, rotstool::EXIT_CODE_SUCCESS) << run.errors;
+    EXPECT_EQ(read_file(lib / "plrobjs/P-T/pippin.obj"), "archived-objects");
+}
+
+TEST_F(InterruptedRestore, IsRefusedWhileALiveFileIsSetAside)
+{
+    back_up();
+    set_aside("plrobjs/P-T/pippin.obj", ".replaced-pending");
+    expect_refused({ "plrobjs/P-T/pippin.obj.replaced-pending" });
+    set_aside("exploits/P-T/pippin.exploits", ".replaced-pending");
+    expect_refused({ "plrobjs/P-T/pippin.obj.replaced-pending", "exploits/P-T/pippin.exploits.replaced-pending" });
+    copy_archived_files();
+    expect_refused({ "plrobjs/P-T/pippin.obj.replaced-pending", "exploits/P-T/pippin.exploits.replaced-pending" });
+}
+
+TEST_F(InterruptedRestore, IsRefusedWhileAnAccountFileIsSetAsideAndCanBeUndoneByHand)
+{
+    back_up();
+    set_aside("plrobjs/P-T/pippin.obj", ".replaced-pending");
+    set_aside("exploits/P-T/pippin.exploits", ".replaced-pending");
+    copy_archived_files();
+    std::vector<std::string> pending_files {
+        "plrobjs/P-T/pippin.obj.replaced-pending", "exploits/P-T/pippin.exploits.replaced-pending"
+    };
+    for (const std::string& file : ACCOUNT_FILES) {
+        set_aside(ACCOUNT + ("/" + file), ".delete-pending");
+        pending_files.push_back(file + ".delete-pending");
+        expect_refused(pending_files);
+    }
+
+    // The steps docs/rotstool.md gives while the account still lists the character.
+    std::error_code error;
+    for (const std::string& file : ACCOUNT_FILES) {
+        const fs::path original = lib / ACCOUNT / file;
+        fs::rename(original.string() + ".delete-pending", original, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    ASSERT_TRUE(fs::remove(lib / "players/P-T/pippin.20.1.55.1000.0", error)) << error.message();
+    ASSERT_TRUE(fs::remove(lib / "plrobjs/P-T/pippin.obj", error)) << error.message();
+    for (const std::string file : { "plrobjs/P-T/pippin.obj", "exploits/P-T/pippin.exploits" }) {
+        fs::rename((lib / file).string() + ".replaced-pending", lib / file, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const RestoreRun run = restore_pippin(lib, true);
+    EXPECT_EQ(run.status, rotstool::EXIT_CODE_SUCCESS) << run.errors;
+    EXPECT_EQ(read_file(lib / "plrobjs/P-T/pippin.obj"), "archived-objects");
+    EXPECT_FALSE(path_exists(lib / "exploits/P-T/pippin.exploits"));
+}
+
+TEST_F(InterruptedRestore, IsRefusedAfterTheUnlinkUntilItsLeftoversAreRemoved)
+{
+    back_up();
+    set_aside("plrobjs/P-T/pippin.obj", ".replaced-pending");
+    copy_archived_files();
+    set_aside(std::string(ACCOUNT) + "/pippin.character.json", ".delete-pending");
+    write_file(lib / ACCOUNT / "account.json", make_account_json("alpha", "player@example.com", ""));
+    expect_refused({ "plrobjs/P-T/pippin.obj.replaced-pending", "pippin.character.json.delete-pending" });
+}
+
+TEST_F(InterruptedRestore, NamesAnInventorySetAsideInASubfolder)
+{
+    back_up();
+    set_aside("plrobjs/P-T/pippin.obj", ".replaced-pending");
+    write_file(lib / ACCOUNT / "old/pippin.objects.json.delete-pending", "objects");
+    expect_refused({ "pippin.objects.json.delete-pending" });
+}
+
+TEST(RotstoolLegacyCommands, RestoreIgnoresPendingFilesOfOtherCharactersAndSaysWhenThereIsNoBackup)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    write_file(lib / "legacy_archive/P-T/pippin/1000-55/players/pippin", make_legacy_player_text("Pippin", 55));
+    write_file(lib / "plrobjs/P-T/sam.obj.replaced-pending", "sam");
+    write_file(lib / "accounts/P-T/player@example.com/sam.character.json.delete-pending", "sam");
+    const fs::path leftover = lib / "accounts/P-T/player@example.com/pippin.exploits.json.delete-pending";
+    write_file(leftover, "pippin");
+    const RestoreRun refused = restore_pippin(lib, false);
+    EXPECT_EQ(refused.status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(refused.errors.find("'pippin.exploits.json.delete-pending'"), std::string::npos) << refused.errors;
+    EXPECT_NE(refused.errors.find("no account backup"), std::string::npos) << refused.errors;
+    EXPECT_EQ(refused.errors.find("sam."), std::string::npos) << refused.errors;
+
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(leftover, error)) << error.message();
+    const RestoreRun restored = restore_pippin(lib, false);
+    EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
+}
+
+TEST(RotstoolLegacyCommands, RestoreOfAnUnownedCharacterRefusesALaterSavesFiles)
+{
+    for (const std::string file : { "plrobjs/P-T/pippin.obj", "exploits/P-T/pippin.exploits" }) {
+        SCOPED_TRACE(file);
+        ScopedTempDir temp;
+        const fs::path lib = temp.path();
+        write_file(lib / "legacy_archive/P-T/pippin/1000-55/players/pippin", make_legacy_player_text("Pippin", 55));
+        write_file(lib / file, "from a later save");
+        const std::map<std::string, std::string> before = read_tree(lib);
+        const RestoreRun run = restore_pippin(lib, false);
+        EXPECT_EQ(run.status, rotstool::EXIT_CODE_FAILURE);
+        EXPECT_NE(run.errors.find("move it aside to restore"), std::string::npos) << run.errors;
+        EXPECT_EQ(read_tree(lib), before);
+    }
+}
+
+TEST(RotstoolLegacyCommands, RestoreChecksTheIdOfAnArchivedNameWithEmptyFields)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string text_without_id = "#player\nname        Pippin\nend\n";
+    write_file(lib / "legacy_archive/P-T/pippin/1000-0/players/pippin..1.55.1000.0", text_without_id);
+    write_file(lib / "players/P-T/sam.20.1.55.1000.0", make_legacy_player_text("Sam", 55));
+    const RestoreRun refused = restore_pippin(lib, false);
+    EXPECT_EQ(refused.status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(refused.errors.find("idnum 55 is already in use by live legacy character 'sam'"), std::string::npos)
+        << refused.errors;
+
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(lib / "players/P-T/sam.20.1.55.1000.0", error)) << error.message();
+    const RestoreRun restored = restore_pippin(lib, false);
+    EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
+    EXPECT_EQ(read_file(lib / "players/P-T/pippin..1.55.1000.0"), text_without_id);
 }
 
 } // namespace

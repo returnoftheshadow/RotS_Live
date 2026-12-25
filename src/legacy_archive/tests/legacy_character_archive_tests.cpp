@@ -197,6 +197,7 @@ TEST(LegacyCharacterArchive, StoresNewBundlesEscapedAndRestoresOnesStoredUnescap
         EXPECT_EQ(read_file(root / "plrobjs" / bucket / (name + ".obj")), "old-items");
         std::error_code error;
         ASSERT_TRUE(fs::remove(root / "players" / bucket / old_file, error)) << error.message();
+        ASSERT_TRUE(fs::remove(root / "plrobjs" / bucket / (name + ".obj"), error)) << error.message();
         const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> second_restore
             = legacy_archive::restore_bundle(root, name, "1000-42-2");
         ASSERT_TRUE(second_restore) << second_restore.error()->message;
@@ -217,6 +218,32 @@ TEST(LegacyCharacterArchive, GivesAnAccountBackupAnIdTheUnescapedFolderDoesNotUs
     const legacy_archive::AccountBackupResult& backup = *backed_up.value();
     EXPECT_EQ(backup.backup_dir, root / "legacy_archive/A-E/u-com0/replaced-account-1000-42-2");
     EXPECT_EQ(read_file(backup.backup_dir / "u-com0.character.json"), "new");
+}
+
+TEST(LegacyCharacterArchive, FindsTheNewestAccountBackupInEitherFolderByTheNumbersInItsName)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const legacy_archive::ArchiveOutcome<fs::path> none
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(none);
+    EXPECT_TRUE(none.value()->empty());
+
+    // Each of these is newer than the ones before it.
+    const std::vector<std::string> backups {
+        "com0/replaced-account-900-42", "u-com0/replaced-account-1000-42",
+        "com0/replaced-account-1000-42-2", "com0/replaced-account-1000-42-10",
+        "u-com0/replaced-account-1001-7"
+    };
+    write_file(root / "legacy_archive/A-E/com0/2000-42/players/com0", "a bundle, not a backup");
+    write_file(root / "legacy_archive/A-E/com0/replaced-account-later/com0.obj", "no numbers");
+    for (const std::string& backup : backups) {
+        write_file(root / "legacy_archive/A-E" / backup / "com0.obj", "items");
+        const legacy_archive::ArchiveOutcome<fs::path> newest
+            = legacy_archive::find_newest_account_backup(root, "Com0");
+        ASSERT_TRUE(newest) << newest.error()->message;
+        EXPECT_EQ(*newest.value(), root / "legacy_archive/A-E" / backup);
+    }
 }
 
 TEST(LegacyCharacterArchive, RefusesABundleIdFoundInBothFoldersOfACharacter)
@@ -670,7 +697,7 @@ TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerAndIgnoresNegative
     EXPECT_FALSE(path_exists(root / "players/A-E/aragorn.20.1.42.1000.0"));
 }
 
-TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLive)
+TEST(LegacyCharacterArchive, RestoreCountsEverySavedVersionOfTheNameAsLive)
 {
     // Expected live-conflict outcome for one candidate filename in players/A-E.
     struct NameCase {
@@ -682,8 +709,8 @@ TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLiv
         { "aragorn.1.2.0.4.5", true },
         { "aragorn.1.2.99999999999999999999.4.5", true },
         { "aragorn.1.2." + std::string(80, '0') + "42.4.5", true },
-        { "aragorn..2.42.4.5", false },
-        { "aragorn.1.2..4.5", false },
+        { "aragorn..2.42.4.5", true },
+        { "aragorn.1.2..4.5", true },
         { "aragorn.1.2.42.4.", false },
         { "aragorn.x.y.42.z.w", false },
         { "aragorn.1.2.42.4", false },
@@ -706,6 +733,81 @@ TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLiv
         }
         EXPECT_EQ(succeeded, !name_case.live) << name_case.file << ": " << detail;
     }
+}
+
+TEST(LegacyCharacterArchive, RestoresAnArchivedSaveWhoseNameHasEmptyFields)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path live = root / "players/A-E/aragorn..2.42.4.5";
+    write_file(live, "player");
+    legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved
+        = legacy_archive::reserve_bundle(root, "aragorn", 1000, 42);
+    ASSERT_TRUE(reserved);
+    legacy_archive::ReservedBundle bundle = *reserved.value();
+    ASSERT_TRUE(legacy_archive::archive_files(bundle, { live, { }, { }, { } }));
+    ASSERT_FALSE(path_exists(live));
+
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> restored
+        = legacy_archive::restore_bundle(root, "aragorn", bundle.bundle_id);
+    ASSERT_TRUE(restored) << restored.error()->message;
+    EXPECT_EQ(read_file(live), "player");
+}
+
+TEST(LegacyCharacterArchive, RestoreRefusesALaterSavesFileThatTheBundleLacks)
+{
+    for (const std::string file : { "plrobjs/A-E/aragorn.obj", "exploits/A-E/aragorn.exploits" }) {
+        SCOPED_TRACE(file);
+        ScopedTempDir temp;
+        const fs::path root = temp.path();
+        write_file(root / "legacy_archive/A-E/aragorn/1000-1/players/aragorn", "archived");
+        write_file(root / file, "from a later save");
+
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "aragorn", "1000-1");
+        EXPECT_FALSE(path_exists(root / "players/A-E/aragorn"));
+        EXPECT_EQ(read_file(root / file), "from a later save");
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::CONFLICT);
+        EXPECT_NE(refused.error()->message.find(file), std::string::npos) << refused.error()->message;
+        EXPECT_NE(refused.error()->message.find("may be left over from a save after the conversion; move it aside to restore"),
+            std::string::npos)
+            << refused.error()->message;
+
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(root / file, error)) << error.message();
+        EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-1"));
+        EXPECT_FALSE(path_exists(root / file));
+    }
+}
+
+TEST(LegacyCharacterArchive, RestoreRemovesTheFirstCopyWhenTheSecondFails)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path bundle_dir = root / "legacy_archive/A-E/aragorn/1000-1";
+    write_file(bundle_dir / "exploits/aragorn.exploits", "exploits");
+    write_file(bundle_dir / "players/aragorn", "player");
+    std::error_code error;
+    fs::permissions(bundle_dir / "players/aragorn", fs::perms::none, error);
+    ASSERT_FALSE(error) << error.message();
+    if (std::ifstream(bundle_dir / "players/aragorn")) {
+        GTEST_SKIP() << "This user or system ignores file permissions";
+    }
+
+    // Files are copied in the order of their names, so the exploits were already live.
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+        = legacy_archive::restore_bundle(root, "aragorn", "1000-1");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::IO_FAILURE);
+    EXPECT_FALSE(path_exists(root / "exploits/A-E/aragorn.exploits"));
+    EXPECT_FALSE(path_exists(root / "players/A-E/aragorn"));
+    EXPECT_EQ(read_file(bundle_dir / "exploits/aragorn.exploits"), "exploits");
+
+    fs::permissions(bundle_dir / "players/aragorn", fs::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-1"));
+    EXPECT_EQ(read_file(root / "exploits/A-E/aragorn.exploits"), "exploits");
 }
 
 TEST(LegacyCharacterArchive, FilesEachNameUnderItsFirstLetter)
