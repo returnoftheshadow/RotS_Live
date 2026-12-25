@@ -22,6 +22,9 @@ from rots_harness import (
     game_log,
     game_text,
     immortal_commands,
+    inn,
+    legacy_files,
+    player_views,
     replies,
     saved_files,
     shaping,
@@ -43,6 +46,9 @@ HELPER_MODULES = (
     accounts,
     saved_files,
     shaping,
+    inn,
+    player_views,
+    legacy_files,
 )
 # The shared modules whose string and number constants a scenario imports rather than copies.
 CONSTANT_MODULES = (game_text, world, shaping, stat_reading, casting, accounts, saved_files, immortal_commands)

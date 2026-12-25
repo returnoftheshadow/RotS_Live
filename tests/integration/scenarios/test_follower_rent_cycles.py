@@ -21,9 +21,9 @@ from rots_harness.game_text import (
     NOTHING_FOUND_REPLY,
     NOW_FOLLOWS_FORMAT,
     ORDER_DONE_REPLY,
-    RENTED_REPLY,
 )
 from rots_harness.immortal_commands import give_new_object, goto, load_mob, load_object
+from rots_harness.inn import rent
 from rots_harness.replies import SETTLE_SECONDS, reply_to
 from rots_harness.session import CHARACTER_MENU_PROMPT, GameSession
 from rots_harness.stat_reading import (
@@ -461,13 +461,6 @@ def walk_out_and_back(implementor: GameSession, leader: GameSession, gear: Count
     walk(leader, "west", ROOM_YARD_NAME)
     walk(leader, "west", ROOM_WARBAND_INN_NAME)
     check_room_of_everyone(implementor, ROOM_WARBAND_INN, gear)
-
-
-def rent(leader: GameSession) -> None:
-    """Rent at the innkeeper and assert the rent ended the leader's play at the character menu."""
-    reply = reply_to(leader, "rent", [CHARACTER_MENU_PROMPT, INNKEEPER_TELLS_START])
-    assert RENTED_REPLY in reply and CHARACTER_MENU_PROMPT in reply, reply
-    leader.close()
 
 
 def log_leader_in(server) -> GameSession:

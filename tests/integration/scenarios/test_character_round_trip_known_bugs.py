@@ -7,6 +7,8 @@ import pytest
 from rots_harness import world
 from rots_harness.characters import IMPLEMENTOR
 from rots_harness.immortal_commands import give_new_object, goto
+from rots_harness.inn import rent
+from rots_harness.saved_files import read_saved_character
 from rots_harness.world_resets import MobReset
 from test_character_round_trip import (
     ROOM_WARBAND_INN,
@@ -14,8 +16,6 @@ from test_character_round_trip import (
     TRAVELLER,
     TRAVELLER_KEYWORD,
     checked_command,
-    read_saved_character,
-    rent,
 )
 
 # Marks every pin as a scenario of the character_round_trip group.

@@ -10,11 +10,7 @@ test_character_round_trip_known_bugs.py for fields a known bug loses.
 from __future__ import annotations
 
 import dataclasses
-import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -24,18 +20,23 @@ from rots_harness.casting import cast_until_it_lands
 from rots_harness.characters import IMPLEMENTOR, Character, StoredValues
 from rots_harness.game_text import (
     EDITOR_OPENED,
-    INNKEEPER_TELLS_START,
     ORDER_DONE_REPLY,
     QUIT_DROP_REPLY,
-    RENTED_REPLY,
     PUT_FORMAT,
     TEXT_EDITOR_PROMPT,
     WEAR_HEAD_FORMAT,
 )
 from rots_harness.immortal_commands import give_new_object, goto, load_mob, load_object, wizset
+from rots_harness.inn import INNKEEPER_ACTION_START, rent
+from rots_harness.player_views import PROMPT_PATTERN, lines_shown, views_that_differ
 from rots_harness.replies import SETTLE_SECONDS, reply_to
-from rots_harness.saved_files import HARNESS_ACCOUNT_FILE, account_file
-from rots_harness.session import CHARACTER_MENU_PROMPT, GameSession
+from rots_harness.saved_files import (
+    ALLOWED_ON_EVERY_PATH,
+    SavedCharacter,
+    read_saved_character,
+    unexplained_differences,
+)
+from rots_harness.session import GameSession
 from rots_harness.shaping import EDITOR_SETTLE_SECONDS
 from rots_harness.stat_reading import read_stat
 from rots_harness.text_lines import capitalised
@@ -169,13 +170,6 @@ PLAYER_COMMANDS = (
     f"look in {BAG_KEYWORD}",
     "look self",
 )
-# The start of what the innkeeper's random action shows the room: receptionist (objsave.cpp) acts
-# on about one command in 31 in its room, so its lines are not part of any reply.
-INNKEEPER_ACTION_START = "The harness innkeeper "
-# What an orc reads in `info` and `affections` while the sun is up where it stands (SUN_PENALTY,
-# utils.h; act_info.cpp). A boot takes the time of day from the wall clock (reset_time, db.cpp), so
-# across a service stop this line can come or go whatever was saved.
-SUN_PENALTY_REPLY = "You feel weak under the intensity of light."
 # Lines of `stat player` that change with the clock, whatever was saved.
 CLOCK_STAT_PATTERN = re.compile(r"^(Created: |Default position: |Delay command:)")
 # The `stat player` flags line; group 1 holds the flag names.
@@ -186,93 +180,6 @@ PLAYER_FLAGS_STAT_PATTERN = re.compile(r"^PLR: +(.*?)\.?$")
 CRASH_FLAG_NAME = "CSH"
 # The `stat player` line naming the followers (do_stat_character, act_wiz.cpp).
 FOLLOWERS_STAT_PATTERN = re.compile(r"^(Master is: .*, Followers are: )(.*)$")
-# The prompt the traveller's replies end with.
-PROMPT_PATTERN = re.compile(r"^\S*:\S*>")
-
-
-class SavedCharacter(NamedTuple):
-    """One character's saved files and its account's preferences, parsed, as one save left them."""
-
-    # <name>.character.json.
-    character: dict
-    # <name>.objects.json.
-    objects: dict
-    # <name>.exploits.json.
-    exploits: dict
-    # The preferences account.json holds for the account (ppc_read_from_character).
-    preferences: dict
-
-
-class AllowedDifference(NamedTuple):
-    """A saved field that may differ between two saves of an unchanged character, and why."""
-
-    # The SavedCharacter field, then the keys down to the value, such as ("character", "timers").
-    path: tuple[str, ...]
-    # The code that changes it, so a reader can check the allowance.
-    reason: str
-
-
-# Fields every save writes from the clock, so two saves of an unchanged character differ in them.
-ALLOWED_ON_EVERY_PATH = (
-    AllowedDifference(("character", "timers", "last_logon"), "char_to_store (db.cpp) stamps every save"),
-    AllowedDifference(("character", "timers", "played_seconds"), "char_to_store adds the time since login"),
-    AllowedDifference(("objects", "rent", "time"), "Crash_crashsave and Crash_rentsave (objsave.cpp) stamp it"),
-)
-
-
-def read_saved_character(lib_dir: Path, name: str) -> SavedCharacter:
-    """Return the character's three saved files and its account's preferences, parsed."""
-    files = {}
-    for kind in ("character", "objects", "exploits"):
-        # The game writes an accented letter as the one Latin-1 byte the player typed
-        # (escape_json_string, json_utils.cpp), which is not valid UTF-8.
-        saved_text = account_file(lib_dir, name, kind).read_text(encoding="latin-1")
-        files[kind] = json.loads(saved_text)
-
-    account_text = (lib_dir / HARNESS_ACCOUNT_FILE).read_text(encoding="utf-8")
-    preferences = json.loads(account_text)["preferences"]
-    # Each login adds the saved followers in file order at the head of the list (add_follower,
-    # handler.cpp), so the next save lists them reversed: only which followers there are counts.
-    files["objects"]["followers"].sort(key=json.dumps)
-    return SavedCharacter(files["character"], files["objects"], files["exploits"], preferences)
-
-
-def flattened(value: object, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], object]:
-    """Return every leaf of a parsed JSON value keyed by its path; list positions become keys."""
-    if isinstance(value, dict):
-        children = value.items()
-    elif isinstance(value, (list, tuple)):
-        children = ((str(index), child) for index, child in enumerate(value))
-    else:
-        return {path: value}
-
-    leaves: dict[tuple[str, ...], object] = {}
-    for key, child in children:
-        child_leaves = flattened(child, (*path, key))
-        leaves.update(child_leaves)
-
-    return leaves
-
-
-def unexplained_differences(
-    first: SavedCharacter, second: SavedCharacter, allowed: Iterable[AllowedDifference]
-) -> list[str]:
-    """Return 'path: first -> second' for each leaf that differs and no allowance covers."""
-    allowed_paths = {difference.path for difference in allowed}
-    first_fields = first._asdict()
-    second_fields = second._asdict()
-    first_leaves = flattened(first_fields)
-    second_leaves = flattened(second_fields)
-    differing = sorted(
-        path
-        for path in first_leaves.keys() | second_leaves.keys()
-        if first_leaves.get(path) != second_leaves.get(path)
-    )
-    return [
-        f"{'.'.join(path)}: {first_leaves.get(path)!r} -> {second_leaves.get(path)!r}"
-        for path in differing
-        if path not in allowed_paths
-    ]
 
 
 def checked_command(session: GameSession, line: str, reply: str) -> None:
@@ -395,20 +302,6 @@ def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> N
         assert recruit_gear == list(RECRUIT_ARMOUR_VNUMS), followers[RECRUIT_VNUM]
 
 
-def reply_lines(session: GameSession, line: str) -> list[str]:
-    """Return the lines of session's reply to line, without the prompt, blanks or the innkeeper's actions."""
-    reply = session.command(line)
-    reply_text_lines = reply.text.splitlines()
-    return [
-        text_line.rstrip()
-        for text_line in reply_text_lines
-        if text_line.strip()
-        and not text_line.startswith(INNKEEPER_ACTION_START)
-        and text_line.strip() != SUN_PENALTY_REPLY
-        and not PROMPT_PATTERN.match(text_line)
-    ]
-
-
 def without_crash_flag(stat_line: str) -> str:
     """Return a `stat` line with PLR_CRASH left out of its player flags; any other line unchanged."""
     match = PLAYER_FLAGS_STAT_PATTERN.match(stat_line)
@@ -451,7 +344,7 @@ def seen_by_the_player(
     """Return what the traveller's own commands show it, and the implementor's stat of it by name."""
     traveller.drain(SETTLE_SECONDS)
     implementor.drain(SETTLE_SECONDS)
-    seen = {command: reply_lines(traveller, command) for command in PLAYER_COMMANDS}
+    seen = {command: lines_shown(traveller, command) for command in PLAYER_COMMANDS}
     stat_name = name.lower()
     stat_text = read_stat(implementor, f"player {stat_name}")
     stat_lines = stat_text.splitlines()
@@ -464,24 +357,6 @@ def seen_by_the_player(
         and not PROMPT_PATTERN.match(text_line)
     ]
     return seen
-
-
-def views_that_differ(
-    before: Mapping[str, Sequence[str]], after: Mapping[str, Sequence[str]]
-) -> dict[str, tuple[Sequence[str], Sequence[str]]]:
-    """Return each command whose lines differ between two views, with both views' lines."""
-    return {
-        command: (before.get(command, []), after.get(command, []))
-        for command in before.keys() | after.keys()
-        if before.get(command) != after.get(command)
-    }
-
-
-def rent(traveller: GameSession) -> None:
-    """Rent at the harness innkeeper and assert the rent ended the traveller's play."""
-    rented = reply_to(traveller, "rent", [CHARACTER_MENU_PROMPT, INNKEEPER_TELLS_START])
-    assert RENTED_REPLY in rented and CHARACTER_MENU_PROMPT in rented, rented
-    traveller.close()
 
 
 def set_up_traveller(server) -> tuple[GameSession, GameSession]:

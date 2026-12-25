@@ -621,7 +621,8 @@ what the stop saved. The new server is the same binary with the same schedule. T
 closed rather than quit, since quitting saves the character itself; log in again with
 `server.login(name)`, which on `ageland_harness` enters with the new server's entry token. The
 stop is checked like the one after
-the test, and a problem fails the test there.
+the test, and a problem fails the test there. `server.stop()` is the stop alone, for a test that
+works on the stopped server's lib; `server.restart()` then boots the next server, or the test ends.
 
 Before writing or changing a scenario, or the harness itself, read the
 `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`).

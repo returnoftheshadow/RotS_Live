@@ -46,6 +46,14 @@ def test_container_path_refuses_a_path_outside_the_repo(tmp_path: Path) -> None:
         docker.container_path(tmp_path / "elsewhere" / "lib")
 
 
+def test_each_launcher_gives_the_path_its_programs_see(tmp_path: Path) -> None:
+    host_path = tmp_path / "build" / "integration" / "runs" / "abc123"
+    local = launcher.LocalProcessLauncher(repo_root=tmp_path)
+    assert local.program_path(host_path) == str(host_path.resolve())
+    docker = launcher.DockerComposeLauncher(repo_root=tmp_path)
+    assert docker.program_path(host_path) == "/rots/build/integration/runs/abc123"
+
+
 def test_docker_tool_command_runs_the_program_in_the_mapped_directory(tmp_path: Path) -> None:
     docker = launcher.DockerComposeLauncher(repo_root=tmp_path)
     command = docker.tool_command(

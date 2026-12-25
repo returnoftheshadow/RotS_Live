@@ -10,16 +10,20 @@ import pytest
 from rots_harness import world
 from rots_harness.characters import HARNESS_EMAIL, Character
 from rots_harness.saved_files import (
+    ALLOWED_ON_EVERY_PATH,
     CARRIED_WEAR_POSITION,
     CHARACTER_FILE_KINDS,
     HARNESS_ACCOUNT_FILE,
     HARNESS_ACCOUNT_FOLDER,
     HEAD_WEAR_POSITION,
     account_file,
+    flattened,
     folder_of_account,
+    read_saved_character,
     record_of_account,
     saved_wear_positions,
     stored_account,
+    unexplained_differences,
 )
 
 # The character whose saved files the tests write.
@@ -98,3 +102,39 @@ def test_each_character_file_kind_is_a_saved_file_ending(kind: str) -> None:
     endings_path = SOURCE_DIRECTORY / "storage_keys" / "include" / "rots" / "storage_keys" / "player_paths.h"
     endings_source = endings_path.read_text(encoding="utf-8")
     assert f'_SUFFIX[] = ".{kind}.json";' in endings_source, f"no .{kind}.json in {endings_path}"
+
+
+def write_saved_character(lib_dir: Path, gold: int, last_logon: int) -> None:
+    """Write WEARER's three files and its account's record, saved with gold at last_logon."""
+    folder = lib_dir / HARNESS_ACCOUNT_FOLDER
+    write_json(folder / "testwearer.character.json", {"gold": gold, "timers": {"last_logon": last_logon}})
+    followers = [{"fol_vnum": 2706}, {"fol_vnum": 2700}]
+    write_json(folder / "testwearer.objects.json", {"objects": [], "followers": followers})
+    write_json(folder / "testwearer.exploits.json", {"records": []})
+    write_json(lib_dir / HARNESS_ACCOUNT_FILE, {"preferences": {"flags": ["echo"]}})
+
+
+def test_read_saved_character_reads_each_file_and_the_accounts_preferences(tmp_path: Path) -> None:
+    write_saved_character(tmp_path, gold=5, last_logon=1)
+    saved = read_saved_character(tmp_path, WEARER.name)
+    assert saved.character["gold"] == 5
+    assert [follower["fol_vnum"] for follower in saved.objects["followers"]] == [2700, 2706], "sorted followers"
+    assert (saved.exploits, saved.preferences) == ({"records": []}, {"flags": ["echo"]})
+
+
+def test_flattened_keys_each_leaf_by_its_path() -> None:
+    assert flattened({"points": {"gold": 5}, "items": [7, 8]}) == {
+        ("points", "gold"): 5,
+        ("items", "0"): 7,
+        ("items", "1"): 8,
+    }
+
+
+def test_unexplained_differences_leave_out_only_the_allowed_paths(tmp_path: Path) -> None:
+    write_saved_character(tmp_path / "first", gold=5, last_logon=1)
+    write_saved_character(tmp_path / "second", gold=6, last_logon=2)
+    first = read_saved_character(tmp_path / "first", WEARER.name)
+    second = read_saved_character(tmp_path / "second", WEARER.name)
+    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == ["character.gold: 5 -> 6"]
+    assert len(unexplained_differences(first, second, ())) == 2
+    assert unexplained_differences(first, first, ()) == []

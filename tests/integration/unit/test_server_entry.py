@@ -203,3 +203,33 @@ def test_restart_starts_the_same_binary_and_takes_the_new_servers_entry_token(
     assert server.handle == "new handle"
     assert server.entry_token == expected_entry_token
     assert server.boots == 2
+
+
+def test_a_stop_closes_the_sessions_and_a_restart_after_it_stops_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(conftest, "start_on_a_free_port", lambda *_arguments, **_keywords: "new handle")
+    monkeypatch.setattr(conftest, "set_aside_logs", lambda *_arguments: None)
+    monkeypatch.setattr(conftest, "CrashMonitor", lambda _handle, expected: CleanMonitor())
+    monkeypatch.setattr(conftest, "GameSession", RecordingSession)
+    launcher = StoppingLauncher()
+    server = harness_server(None, None, launcher=launcher)
+    server.handle = "old handle"  # type: ignore[assignment]
+    server.login(IMPLEMENTOR.name)
+
+    server.stop()
+    server.stop()
+    assert server.stopped
+    assert server.sessions == []
+
+    server.restart()
+    assert not server.stopped
+    assert launcher.stopped == ["old handle"]
+
+
+def test_a_stop_that_shows_a_problem_fails_the_test() -> None:
+    server = harness_server(None, None, launcher=StoppingLauncher())
+    shutdown_problems = ["unexpected SYSERR: lost a file"]
+    server.monitor.check_after_stop = lambda: shutdown_problems  # type: ignore[method-assign]
+    with pytest.raises(pytest.fail.Exception, match="lost a file"):
+        server.stop()
+
+    assert server.crash_detected
