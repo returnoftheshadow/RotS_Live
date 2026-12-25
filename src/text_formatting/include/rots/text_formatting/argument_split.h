@@ -21,8 +21,9 @@ bool is_fill_word(std::string_view word);
 int fill_word(char* in_out_word);
 // Removes the next word that is not a fill word from the front of in_out_text and returns it in
 // lower case, by the rules of one_argument() below. What is left starts at the word's delimiter.
-// Returns an empty word at the end of the text, and for a word that opens with ', where only that
-// quote is removed.
+// Returns an empty word at the end of the text, for a word that opens with ', where only that quote
+// is removed, and at a control character that is not whitespace, which stays. So stop at an empty
+// word, not at the end of the text.
 std::string take_next_word(std::string_view& in_out_text);
 
 // Every output buffer below must hold the whole input and its terminator.

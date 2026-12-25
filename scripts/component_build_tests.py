@@ -498,6 +498,18 @@ class ComponentBuildTest(unittest.TestCase):
         self.assertIn(archive, link)
         self.assertEqual(set(), component_objects.intersection(link))
 
+    def test_make_rebuilds_the_archive_when_a_component_list_changes(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        database = subprocess.check_output(["make", "-C", source, "-pn", "all"], text=True)
+        lines = database.splitlines()
+        [rule] = [line for line in lines if line.startswith("libcomponents.a:")]
+        prerequisites = set(rule.split()[1:])
+        component_lists = {
+            str(path.relative_to(source)) for path in source.glob("*/component.mk")}
+        self.assertIn("json/component.mk", component_lists)
+        self.assertEqual(set(), component_lists - prerequisites)
+        self.assertIn("Makefile", prerequisites)
+
     def test_optimization_levels_name_every_source_that_the_builds_treat_differently(self) -> None:
         cmake_commands = [
             "g++ -O2 -g -o json.o -c /work/src/json/json_reader.cpp",

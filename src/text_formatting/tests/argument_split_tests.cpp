@@ -143,6 +143,14 @@ TEST(TakeNextWord, StopsAtTheEndOfAViewWithNoTerminator)
     EXPECT_EQ("", rest);
 }
 
+TEST(TakeNextWord, LeavesAControlCharacterInPlace)
+{
+    std::string_view rest = "\x01sword";
+
+    EXPECT_EQ("", take_next_word(rest));
+    EXPECT_EQ("\x01sword", rest);
+}
+
 TEST(TakeNextWord, GivesTheWordAndRestThatOneArgumentGives)
 {
     std::vector<std::string> lines = { "", "   ", "sword", "  Sword shield", "in the bag", "IN from with the on at TO MiX rest",
