@@ -201,6 +201,14 @@ def test_changed_game_code_is_listed_without_selecting_a_group() -> None:
     ]
 
 
+def test_changed_player_storage_code_is_not_listed_as_selecting_no_group() -> None:
+    selection = changed_groups.select_local_groups(
+        ["src/objsave.cpp"], read_scenario, ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    )
+    assert selection.groups == ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    assert not any(changed_groups.GAME_CODE_NOTE in reason for reason in selection.reasons)
+
+
 def write_repo(repo_root: Path) -> None:
     """Write a repository with one file per group in GROUP_DESCRIPTIONS and the poison scenario."""
     inventory = repo_root / "src/components/standalone.txt"

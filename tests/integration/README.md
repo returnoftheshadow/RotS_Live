@@ -188,7 +188,8 @@ never narrows it; `SKIP_GROUPS` and `CONFIRM` on its command line reach that run
 local only: a changed game header (`src/**/*.h` outside `src/harness/` and `src/tests/`) also
 runs every group, since constants and layouts in headers reach any scenario. CI leaves it out
 because most pull requests touch a header. Changed game code (`.cpp`) is listed but selects no
-group: name its groups with `GROUP=` or run every scenario. To see the choice without running it:
+group, except the code that loads, saves or converts players (below): name its groups with
+`GROUP=` or run every scenario. To see the choice without running it:
 
 ```bash
 PYTHONPATH=tests/integration .venv/bin/python -m rots_harness.changed_groups --list-only
@@ -210,6 +211,9 @@ broken world fails in seconds. A pull request runs:
 - the groups of each scenario file it changes, and the group of each group file it changes; for
   a group whose subgroups the file also marks, only those subgroups, not the whole group;
 - the groups of each scenario file that imports a changed scenario file (one level);
+- `account_menu_store` and `character_round_trip` when it changes a `.cpp` or `.h` file that loads,
+  saves or converts players: the components and server files that `PLAYER_STORAGE_COMPONENTS` and
+  `PLAYER_STORAGE_FILE_PREFIXES` list in `rots_harness/ci_groups.py`;
 - every group when it changes the harness: `rots_harness/`, `conftest.py`, `pytest.ini`,
   `requirements.txt`, the test world (other than its notes), a scenario file other than a
   `test_*.py`, `src/harness/`, `src/tools/rotstool/`, the `Dockerfile`, the image action
@@ -222,9 +226,9 @@ broken world fails in seconds. A pull request runs:
   `lib/misc` files in `rots_harness/libbuilder.py`).
 
 A renamed file counts as both its old and its new path, so moving a file out of one of these
-folders still counts. In CI, a change to the game's own code adds no group by itself, headers
+folders still counts. In CI, a change to the game's other code adds no group by itself, headers
 included (locally a header runs every group, as above), so name the groups whose behaviour it
-touches. A name no group file registers fails the job and lists the registered groups.
+touches. That includes `db.cpp`, which loads old player files among much else. A name no group file registers fails the job and lists the registered groups.
 Tokens inside an HTML comment (`<!-- -->`) are ignored. Editing the description reruns the jobs,
 and the "Choose the integration groups" job's summary lists the groups that run and why. A run of
 every group is split across `INTEGRATION_SHARDS` parallel jobs, `shard 1/N` to `shard N/N`, through

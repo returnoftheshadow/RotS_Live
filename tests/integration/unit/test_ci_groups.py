@@ -467,6 +467,48 @@ def test_an_unknown_group_is_reported_even_when_the_harness_changed() -> None:
         select(body="@integration-test-posion", changed=("tests/integration/conftest.py",))
 
 
+@pytest.mark.parametrize("path", [
+    "src/storage_fs/player_files.cpp",
+    "src/persistence_codec/include/rots/persistence_codec/player_codec.h",
+    "src/legacy_player_codec/legacy_player.cpp",
+    "src/account_management_storage.cpp",
+    "src/account_index.h",
+    "src/objects_json.cpp",
+])
+def test_changed_player_storage_code_adds_the_groups_that_check_saves(path: str) -> None:
+    registered = ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, registered)
+    assert selection.groups == registered
+    assert selection.reasons[1:] == [
+        f"{name}: {path} changed, which loads, saves or converts players" for name in ci_groups.PLAYER_STORAGE_GROUPS
+    ]
+
+
+@pytest.mark.parametrize("path", [
+    "src/storage_fs/tests/player_files_tests.cpp",
+    "src/tests/account_index_tests.cpp",
+    "src/storage_fs/README.md",
+    "src/staff_codecs/board_codec.cpp",
+    "src/fight.cpp",
+    "docs/account_menu.h",
+])
+def test_other_code_adds_no_player_storage_group(path: str) -> None:
+    registered = ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, registered)
+    assert selection.groups == ["boot"]
+
+
+def test_the_player_storage_groups_components_and_files_exist() -> None:
+    """A renamed group, component or file would otherwise leave its rule matching nothing."""
+    repo_root = Path(__file__).resolve().parents[3]
+    registered = {group.name for group in groups.read_groups(repo_root / ci_groups.GROUPS_DIRECTORY)}
+    assert set(ci_groups.PLAYER_STORAGE_GROUPS) <= registered
+    components = (repo_root / "src/components/standalone.txt").read_text(encoding="utf-8").split()
+    assert set(ci_groups.PLAYER_STORAGE_COMPONENTS) <= set(components)
+    for prefix in ci_groups.PLAYER_STORAGE_FILE_PREFIXES:
+        assert list((repo_root / "src").glob(f"{prefix}*.cpp")), prefix
+
+
 def test_the_summary_names_what_runs_and_why() -> None:
     selection = select(body="@integration-test-poison")
     assert (
