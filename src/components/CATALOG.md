@@ -19,7 +19,7 @@ dependencies.
 | --- | --- | --- | --- |
 | `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
 | `typed_commands` | Decides how a typed line becomes a command number and the text its handler gets. | The game's command names, splitting a typed line, the `'` `;` `,` `/` shortcuts, the word a social is looked up by | Yes |
-| `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonWriter`, escaping, hex digits | Yes |
+| `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, escaping, quoting, integer text, hex digits | Yes |
 | `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
 | `color_palette` | Decides how colour codes and colour settings become escape sequences. | Shorthand and cube codes, colour slots, nearest ANSI colour | Yes |
 | `domain_ids` | Decides which record numbers may be mixed, by giving each kind its own type. | `PersistentId`, `ConnectionId`, `RoomVnum` | Types |
