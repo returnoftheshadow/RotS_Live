@@ -42,6 +42,11 @@ public:
     // Stages inventory as the named character's whole saved inventory.
     [[nodiscard]] virtual StoreStatus save_inventory(TransactionGuard& batch, CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) = 0;
+    // Stages renamed as the character's record under its new name, and moves everything else saved
+    // for it there unchanged: inventory, exploit history and any backup. Fails with CONFLICT when
+    // renamed has another ID or anything is saved under its name.
+    [[nodiscard]] virtual StoreStatus rename_character(TransactionGuard& batch, CharacterKey key,
+        const persistence_dto::CharacterRecord& renamed) = 0;
     // Reserves a roster-only name for removal in this batch; fails if any saved asset or backup
     // exists, or if its absence cannot be established.
     [[nodiscard]] virtual StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) = 0;

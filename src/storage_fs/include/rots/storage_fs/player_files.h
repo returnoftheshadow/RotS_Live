@@ -31,7 +31,9 @@ public:
     // name is a CONFLICT. Any failure aborts the batch.
     [[nodiscard]] storage_ports::StoreStatus save(storage_ports::TransactionGuard& batch,
         const persistence_dto::AccountRecord& account) override;
-    // Return every account, or none before the first save. See AccountStore::list_all() for
+    // Return every account, or none before the first save. A completely empty account folder is no
+    // account and is skipped with a warning in the store's log, which does not name it. One that
+    // holds anything without an account record is CORRUPT_DATA. See AccountStore::list_all() for
     // read-failure semantics; a repeated account name is a CONFLICT.
     [[nodiscard]] storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
     list_all() const override;
@@ -50,6 +52,11 @@ public:
     [[nodiscard]] storage_ports::StoreStatus save_inventory(storage_ports::TransactionGuard& batch,
         storage_ports::CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) override;
+    // Stage the character under renamed.name and the removal of its old files. The other files are
+    // moved byte for byte, so fields and formats this store does not know survive. Any failure
+    // aborts the batch.
+    [[nodiscard]] storage_ports::StoreStatus rename_character(storage_ports::TransactionGuard& batch,
+        storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& renamed) override;
     // Verify and reserve the absence of all character assets, including migration backups.
     [[nodiscard]] storage_ports::StoreStatus reserve_unsaved(
         storage_ports::TransactionGuard& batch, storage_ports::CharacterKey key) override;

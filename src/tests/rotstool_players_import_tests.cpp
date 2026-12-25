@@ -4,12 +4,15 @@
 #include "rots/account_domain/sha512_crypt_hasher.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rotstool_command.h"
+#include <atomic>
+#include <functional>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -57,6 +60,7 @@ protected:
         ASSERT_TRUE(disk::create_directories(root / "result", error)) << error.message();
         disk::permissions(root / "result", disk::perms::owner_all, error);
         ASSERT_FALSE(error) << error.message();
+        make_letter_folders();
         write("players/F-J/frodo.20.1.42.1700000000.0", player_text("Frodo", 42));
         write("players/A-E/bilbo.20.1.43.1700000000.0", player_text("Bilbo", 43));
         write("plrobjs/A-E/bilbo.obj", "damaged");
@@ -64,6 +68,37 @@ protected:
         write("exploits/F-J/frodo.exploits", std::string(80, '\0'));
         write("accounts/P-T/tester@example.com/account.json",
             R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[]})");
+    }
+
+    // Makes every folder a complete copy has, as make setup does for a game.
+    void make_letter_folders() const
+    {
+        for (const std::string folder : { "players", "accounts", "plrobjs", "exploits" }) {
+            for (const std::string letters : { "A-E", "F-J", "K-O", "P-T", "U-Z", "ZZZ" }) {
+                std::error_code error;
+                disk::create_directories(root / "lib" / folder / letters, error);
+                ASSERT_FALSE(error) << error.message();
+            }
+        }
+    }
+
+    // Removes a snapshot folder and everything in it.
+    void remove_folder(const std::string& key) const
+    {
+        std::error_code error;
+        disk::remove_all(root / "lib" / key, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+
+    // Replaces the destination with a new, empty and private one.
+    void renew_result() const
+    {
+        std::error_code error;
+        disk::remove_all(root / "result", error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_TRUE(disk::create_directory(root / "result", error)) << error.message();
+        disk::permissions(root / "result", disk::perms::owner_all, error);
+        ASSERT_FALSE(error) << error.message();
     }
 
     // Writes one snapshot file, creating its folders.
@@ -215,38 +250,279 @@ TEST_F(PlayersImport, RefusesASnapshotWithLinksOrWithoutPlayers)
     EXPECT_NE(missing.report.find("REQUIRED_SOURCE_DIRECTORY_MISSING"), std::string::npos);
 }
 
-TEST_F(PlayersImport, NeedsConfirmationForEveryFolderTheCopyLeavesOut)
+TEST_F(PlayersImport, PublishesWithoutAFolderOnlyOnceItsAbsenceIsConfirmed)
 {
-    for (const std::string folder : { "accounts", "plrobjs", "exploits" }) {
+    // One folder to leave out, and what the confirmed run must still publish.
+    struct FolderCase {
+        std::string folder; // Folder below lib that the copy lacks.
+        std::string held; // Characters held, for --accept-held.
+        std::string totals; // Part of the summary that shows what the folder's loss did.
+        std::size_t files = 0; // Files published.
+    };
+    const std::vector<FolderCase> cases {
+        { "accounts", "1", "files=4 accounts=0 vaults=0 owned=0 unclaimed=1 ", 4 },
+        // The damaged object file is gone too, so its owner is no longer held.
+        { "plrobjs", "0", "files=9 accounts=1 vaults=0 owned=0 unclaimed=2 staff_only=0 without_inventory=2 without_history=1 ", 9 },
+        { "exploits", "1", "files=5 accounts=1 vaults=0 owned=0 unclaimed=1 staff_only=0 without_inventory=1 without_history=1 ", 5 },
+        { "accounts/P-T", "1", "files=4 accounts=0 vaults=0 owned=0 unclaimed=1 ", 4 },
+        { "accounts/ZZZ", "1", "files=5 accounts=1 ", 5 },
+        { "plrobjs/A-E", "0", "without_inventory=2 ", 9 },
+        { "exploits/F-J", "1", "without_history=1 ", 5 },
+    };
+    for (const FolderCase& folder_case : cases) {
+        SCOPED_TRACE(folder_case.folder);
         std::error_code error;
-        const disk::path aside = root / ("aside-" + folder);
-        disk::rename(root / "lib" / folder, aside, error);
+        const disk::path aside = root / "aside";
+        disk::rename(root / "lib" / folder_case.folder, aside, error);
         ASSERT_FALSE(error) << error.message();
-        const Outcome refused = run({ "--accept-held", "1" });
+        const Outcome refused = run({ "--accept-held", folder_case.held });
         EXPECT_EQ(refused.code, 1);
-        EXPECT_NE(refused.report.find(
-                      "file=" + folder + " reason=REQUIRED_SOURCE_DIRECTORY_MISSING"),
+        EXPECT_NE(refused.report.find("file=" + folder_case.folder + " reason=REQUIRED_SOURCE_DIRECTORY_MISSING"),
             std::string::npos)
             << refused.report;
-        const Outcome confirmed = run({ "--without", folder });
-        EXPECT_NE(confirmed.summary.find(" unclaimed="), std::string::npos) << confirmed.report;
-        EXPECT_EQ(confirmed.report.find("DIRECTORY"), std::string::npos) << confirmed.report;
-        if (folder == "plrobjs") {
-            EXPECT_EQ(confirmed.code, 0) << confirmed.report;
-            EXPECT_NE(confirmed.summary.find("without_inventory=2 "), std::string::npos);
-        }
-        disk::rename(aside, root / "lib" / folder, error);
+        EXPECT_TRUE(files("result").empty());
+
+        const Outcome confirmed
+            = run({ "--accept-held", folder_case.held, "--without", folder_case.folder });
+        EXPECT_EQ(confirmed.code, 0) << confirmed.report;
+        EXPECT_NE(confirmed.summary.find(folder_case.totals), std::string::npos) << confirmed.summary;
+        const std::map<std::string, std::string> published = files("result");
+        EXPECT_EQ(published.size(), folder_case.files);
+        EXPECT_EQ(published.count("result/unclaimed/F-J/frodo.character.json"), 1u);
+        disk::rename(aside, root / "lib" / folder_case.folder, error);
         ASSERT_FALSE(error) << error.message();
-        disk::remove_all(root / "result", error);
-        ASSERT_TRUE(disk::create_directory(root / "result", error));
-        disk::permissions(root / "result", disk::perms::owner_all, error);
+        renew_result();
+    }
+}
+
+TEST_F(PlayersImport, NamesEveryMissingLetterFolderAtOnce)
+{
+    const std::vector<std::string> missing {
+        "accounts/P-T", "players/U-Z", "plrobjs/K-O", "plrobjs/F-J", "exploits/A-E"
+    };
+    for (const std::string& folder : missing) {
+        remove_folder(folder);
+    }
+    // Nothing reads the folders for deleted characters.
+    remove_folder("players/ZZZ");
+    remove_folder("plrobjs/ZZZ");
+    remove_folder("exploits/ZZZ");
+
+    const Outcome refused = run({ "--without", "plrobjs/K-O" });
+    EXPECT_EQ(refused.code, 1);
+    EXPECT_TRUE(files("result").empty());
+    for (const std::string& folder : missing) {
+        const std::string line = "ERROR source players file=" + folder + " reason=REQUIRED_SOURCE_DIRECTORY_MISSING\n";
+        EXPECT_EQ(refused.report.find(line) == std::string::npos, folder == "plrobjs/K-O")
+            << folder << '\n'
+            << refused.report;
+    }
+    EXPECT_NE(refused.summary.find(" errors=4 "), std::string::npos) << refused.summary;
+}
+
+TEST_F(PlayersImport, TakesOneFlagForEachFolderThatMayBeMissing)
+{
+    for (const std::string folder : { "accounts", "accounts/P-T", "exploits/U-Z" }) {
+        const Outcome present = run({ "--without", folder });
+        EXPECT_EQ(present.code, 1);
+        EXPECT_NE(present.report.find("file=" + folder + " reason=CONFIRMED_ABSENT_DIRECTORY_EXISTS"),
+            std::string::npos)
+            << present.report;
     }
 
-    const Outcome present = run({ "--without", "accounts" });
-    EXPECT_EQ(present.code, 1);
-    EXPECT_NE(present.report.find("CONFIRMED_ABSENT_DIRECTORY_EXISTS"), std::string::npos);
-    EXPECT_EQ(run({ "--without", "players" }).code, 2);
+    // players/ is never optional, and the folders for deleted characters are never needed.
+    for (const std::string folder : { "players", "players/A-E", "plrobjs/ZZZ", "accounts/", "accounts/A-F", "accounts/P-T/x", "legacy_archive" }) {
+        EXPECT_EQ(run({ "--without", folder }).code, 2) << folder;
+    }
     EXPECT_EQ(run({ "--without", "accounts", "--without", "accounts" }).code, 2);
+    EXPECT_EQ(run({ "--without", "accounts/P-T", "--without", "accounts/P-T" }).code, 2);
+}
+
+TEST_F(PlayersImport, RefusesAnAccountFolderThatHoldsNoFiles)
+{
+    const std::string folder = "accounts/K-O/owner@example.com";
+    std::error_code error;
+    const std::vector<std::string> empty_folders { folder, folder + "/old" };
+    for (const std::string& empty : empty_folders) {
+        ASSERT_TRUE(disk::create_directories(root / "lib" / empty, error)) << error.message();
+        const Outcome refused = run({ "--accept-held", "1" });
+        EXPECT_EQ(refused.code, 1);
+        EXPECT_NE(refused.report.find("ERROR validate players file=" + empty + "/ reason=MISSING_ACCOUNT"),
+            std::string::npos)
+            << refused.report;
+        EXPECT_TRUE(files("result").empty());
+    }
+
+    remove_folder(folder);
+    EXPECT_EQ(run({ "--accept-held", "1" }).code, 0);
+}
+
+TEST_F(PlayersImport, PublishesAnAccountsCharacterAndNamesWhatARescueLost)
+{
+    write("accounts/P-T/tester@example.com/account.json",
+        R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":["frodo"]})");
+    // A rent record with no objects and its end marker, cut off before the board points.
+    constexpr std::size_t RENT_HEADER_SIZE = 48;
+    constexpr std::size_t OBJECT_SIZE = 56;
+    std::string cut_off(RENT_HEADER_SIZE + OBJECT_SIZE, '\0');
+    cut_off[RENT_HEADER_SIZE] = static_cast<char>(-17); // The end marker's item number.
+    cut_off[RENT_HEADER_SIZE + 1] = static_cast<char>(-1);
+    write("plrobjs/F-J/frodo.obj", cut_off);
+
+    const Outcome outcome = run({ "--accept-held", "1" });
+    EXPECT_EQ(outcome.code, 0) << outcome.report;
+    EXPECT_NE(outcome.report.find("RESCUED players file=plrobjs/F-J/frodo.obj lost=board_points,aliases,followers\n"),
+        std::string::npos)
+        << outcome.report;
+    EXPECT_NE(outcome.summary.find(" owned=1 unclaimed=0 "), std::string::npos) << outcome.summary;
+    EXPECT_NE(outcome.summary.find(" rescued=1 "), std::string::npos) << outcome.summary;
+    const std::string folder = "result/accounts/P-T/tester@example.com/";
+    const std::map<std::string, std::string> published = files("result");
+    EXPECT_EQ(published.size(), 4u);
+    for (const std::string file : { "account.json", "frodo.character.json", "frodo.objects.json", "frodo.exploits.json" }) {
+        EXPECT_EQ(published.count(folder + file), 1u) << file;
+    }
+}
+
+TEST_F(PlayersImport, HoldsAnAccountsCharacterWhoseObjectFileIsGoneFromTheCopy)
+{
+    const std::string folder = "accounts/P-T/tester@example.com/";
+    rots::persistence_dto::CharacterRecord record;
+    record.name = "Sam";
+    record.persistent_id = rots::domain_ids::PersistentId { 44u };
+    const rots::persistence_codec::Result<std::string> character = rots::persistence_codec::encode_character(record);
+    ASSERT_TRUE(character);
+    write(folder + "account.json",
+        R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":["sam"]})");
+    write(folder + "sam.character.json", *character.value());
+    write(folder + "sam.exploits.json", R"({"version":1,"records":[]})");
+    const std::string held = "HELD players file=" + folder + "sam.character.json character=sam reason=MISSING_INVENTORY\n";
+    const Outcome refused = run({ "--accept-held", "1" });
+    EXPECT_EQ(refused.code, 1);
+    EXPECT_NE(refused.report.find(held), std::string::npos) << refused.report;
+    EXPECT_TRUE(files("result").empty());
+
+    // The folder for legacy object files says nothing about a file in the account's folder.
+    remove_folder("plrobjs");
+    const Outcome without_folder = run({ "--without", "plrobjs" });
+    EXPECT_EQ(without_folder.code, 1);
+    EXPECT_NE(without_folder.report.find(held), std::string::npos) << without_folder.report;
+}
+
+TEST_F(PlayersImport, RefusesADestinationOthersCanRead)
+{
+    std::error_code error;
+    disk::permissions(root / "result", disk::perms::group_read, disk::perm_options::add, error);
+    ASSERT_FALSE(error) << error.message();
+    const Outcome outcome = run({ "--accept-held", "1" });
+    EXPECT_EQ(outcome.code, 1);
+    EXPECT_NE(outcome.report.find("ERROR destination players reason=PRIVATE_DIRECTORY_REQUIRED"),
+        std::string::npos)
+        << outcome.report;
+    EXPECT_TRUE(files("result").empty());
+}
+
+// Adds accounts whose files take the run far longer to publish than a watching thread needs to
+// react to the first one.
+constexpr int WATCHED_ACCOUNTS = 400;
+// A busy machine can still delay that thread until the run is over. Then the run is repeated.
+constexpr int MOST_RUNS = 5;
+
+// Runs the import while another thread waits for the first published file and then changes the disk,
+// and returns the first run that noticed, or the last one.
+class InterferedPlayersImport : public PlayersImport {
+protected:
+    void SetUp() override
+    {
+        PlayersImport::SetUp();
+        for (int index = 0; index < WATCHED_ACCOUNTS; ++index) {
+            const std::string name = "account" + std::to_string(index);
+            write("accounts/A-E/" + name + "@example.com/account.json",
+                R"({"version":1,"account_name":")" + name + R"(","normalized_email":")" + name
+                    + R"(@example.com","characters":[]})");
+        }
+    }
+
+    Outcome run_while(const std::function<void()>& interfere)
+    {
+        Outcome outcome;
+        for (int attempt = 0; attempt < MOST_RUNS; ++attempt) {
+            renew_result();
+            std::atomic<bool> finished { false };
+            std::thread other([&]() -> void {
+                std::error_code error;
+                while (!finished && !disk::exists(root / "result" / FIRST_PUBLISHED, error)) {
+                    std::this_thread::yield();
+                }
+                interfere();
+            });
+            outcome = run({ "--accept-held", "1" });
+            finished = true;
+            other.join();
+            if (outcome.code != 0) {
+                break;
+            }
+        }
+        return outcome;
+    }
+
+    // The plan publishes its files in the order of their names.
+    static constexpr char FIRST_PUBLISHED[] = "accounts/A-E/account0@example.com/account.json";
+};
+
+TEST_F(InterferedPlayersImport, ReportsASnapshotThatChangedDuringTheRun)
+{
+    int change = 0; // Makes every repeated run see a change of its own.
+    const Outcome outcome = run_while([this, &change]() -> void {
+        ++change;
+        write("players/ZZZ/deleted-" + std::to_string(change), "deleted");
+    });
+    EXPECT_EQ(outcome.code, 6) << outcome.report;
+    EXPECT_NE(outcome.report.find("ERROR verify players reason=SNAPSHOT_CHANGED"), std::string::npos)
+        << outcome.report;
+    EXPECT_NE(outcome.summary.find("publication=complete cleanup=clean verification=failed"),
+        std::string::npos)
+        << outcome.summary;
+}
+
+TEST_F(InterferedPlayersImport, ReportsAPublishedFileThatDoesNotMatchThePlan)
+{
+    const Outcome outcome = run_while([this]() -> void {
+        std::ofstream(root / "result" / FIRST_PUBLISHED, std::ios::binary) << "{}";
+    });
+    EXPECT_EQ(outcome.code, 6) << outcome.report;
+    EXPECT_NE(outcome.report.find("ERROR verify players reason=BYTE_MISMATCH"), std::string::npos)
+        << outcome.report;
+}
+
+TEST_F(InterferedPlayersImport, ReportsAFileOrFolderThePlanDoesNotName)
+{
+    const Outcome extra_file = run_while(
+        [this]() -> void { std::ofstream(root / "result/accounts/extra") << "extra"; });
+    EXPECT_EQ(extra_file.code, 6) << extra_file.report;
+    EXPECT_NE(extra_file.report.find("ERROR verify players reason=UNEXPECTED_ARTIFACT"), std::string::npos)
+        << extra_file.report;
+
+    const Outcome extra_folder = run_while([this]() -> void {
+        std::error_code error;
+        disk::create_directory(root / "result/accounts/extra", error);
+    });
+    EXPECT_EQ(extra_folder.code, 6) << extra_folder.report;
+    EXPECT_NE(extra_folder.report.find("ERROR verify players reason=UNEXPECTED_ARTIFACT"), std::string::npos)
+        << extra_folder.report;
+}
+
+TEST_F(PlayersImport, RefusesAPlayerFileOverTheSizeLimit)
+{
+    write("players/A-E/bob", "");
+    std::error_code error;
+    disk::resize_file(root / "lib/players/A-E/bob", PlayerSnapshotReader::MAX_FILE_BYTES + 1, error);
+    ASSERT_FALSE(error) << error.message();
+    const Outcome outcome = run({ "--accept-held", "1" });
+    EXPECT_EQ(outcome.code, 1);
+    EXPECT_NE(outcome.report.find("ERROR source players file=players/A-E/bob reason=FILE_TOO_LARGE"),
+        std::string::npos)
+        << outcome.report;
 }
 
 TEST_F(PlayersImport, ReportsBadUsageAndAnUnconfirmedProducer)
@@ -270,19 +546,30 @@ TEST_F(PlayersImport, ReaderNoticesAnyChangeToTheSnapshot)
     PlayerSnapshotReader reader(root / "lib");
     std::vector<SnapshotFile> snapshot;
     ASSERT_TRUE(reader.read(snapshot));
-    ASSERT_EQ(snapshot.size(), 6u);
-    EXPECT_TRUE(snapshot.back().bytes == "damaged");
+    std::vector<std::string> unread;
+    std::size_t read = 0;
     for (const SnapshotFile& file : snapshot) {
-        EXPECT_EQ(file.bytes.empty(), file.key == "players/ZZZ/gone") << file.key;
+        if (file.bytes.empty() && file.key.back() != '/') {
+            unread.push_back(file.key);
+        }
+        read += !file.bytes.empty();
     }
+    EXPECT_EQ(unread, std::vector<std::string> { "players/ZZZ/gone" });
+    EXPECT_EQ(read, 5u);
     EXPECT_TRUE(reader.still_holds(snapshot));
 
     write("plrobjs/A-E/bilbo.obj", "Damaged");
     EXPECT_FALSE(reader.still_holds(snapshot));
-    EXPECT_EQ(reader.problem().file, disk::path("plrobjs/A-E/bilbo.obj"));
+    ASSERT_EQ(reader.problems().size(), 1u);
+    EXPECT_EQ(reader.problems().front().file, disk::path("plrobjs/A-E/bilbo.obj"));
 
     write("plrobjs/A-E/bilbo.obj", "damaged");
     EXPECT_TRUE(reader.still_holds(snapshot));
+    EXPECT_TRUE(reader.problems().empty());
+    std::error_code error;
+    ASSERT_TRUE(disk::create_directory(root / "lib/accounts/A-E/new@example.com", error));
+    EXPECT_FALSE(reader.still_holds(snapshot));
+    remove_folder("accounts/A-E/new@example.com");
     write("exploits/A-E/new.exploits", "");
     EXPECT_FALSE(reader.still_holds(snapshot));
 }
@@ -298,7 +585,7 @@ TEST_F(PlayersImport, ReaderTellsAnUnreadableFolderFromAConfirmedMissingOne)
     PlayerSnapshotReader reader(root / "lib", { "accounts" });
     std::vector<SnapshotFile> snapshot;
     const bool readable = reader.read(snapshot);
-    const PlayerSnapshotReader::Problem problem = reader.problem();
+    const std::vector<PlayerSnapshotReader::Problem> problems = reader.problems();
     disk::permissions(root / "lib", disk::perms::owner_all, error);
     ASSERT_FALSE(error) << error.message();
     if (!enforced) {
@@ -306,6 +593,8 @@ TEST_F(PlayersImport, ReaderTellsAnUnreadableFolderFromAConfirmedMissingOne)
     }
 
     EXPECT_FALSE(readable);
+    ASSERT_FALSE(problems.empty());
+    const PlayerSnapshotReader::Problem& problem = problems.front();
     EXPECT_EQ(problem.reason, "UNREADABLE_ENTRY");
     EXPECT_EQ(problem.file, disk::path("accounts"));
     EXPECT_NE(problem.system, 0);

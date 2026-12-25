@@ -324,11 +324,14 @@ utility.cpp -> legacy_session_and_transport include color.h
 utility.cpp -> legacy_session_and_transport include comm.h
 utility.cpp -> legacy_session_and_transport include interpre.h
 utility.cpp -> legacy_session_and_transport include msdp_mode.h
+utility.cpp -> legacy_session_and_transport include perf_monitor.h # times writes to the game log, so a slow pulse can show their share
 utility.cpp -> legacy_session_and_transport include platdef.h
 utility.cpp -> legacy_session_and_transport include protocol.h
 utility.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
 utility.cpp -> legacy_session_and_transport symbol _Z18get_color_sequencePK9char_datai
 utility.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
+utility.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeC1Ev # starts timing a write to the game log
+utility.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeD1Ev # stops timing a write to the game log
 utility.cpp -> legacy_session_and_transport symbol color_sequence
 utility.cpp -> legacy_session_and_transport symbol descriptor_list
 weather.cpp -> legacy_session_and_transport include color.h
@@ -350,8 +353,11 @@ zone.cpp -> legacy_session_and_transport include color.h
 zone.cpp -> legacy_session_and_transport include comm.h
 zone.cpp -> legacy_session_and_transport include interpre.h
 zone.cpp -> legacy_session_and_transport include msdp_mode.h
+zone.cpp -> legacy_session_and_transport include perf_monitor.h # times each zone reset, so a slow pulse can name the zone
 zone.cpp -> legacy_session_and_transport include platdef.h
 zone.cpp -> legacy_session_and_transport include protocol.h
 zone.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
 zone.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
+zone.cpp -> legacy_session_and_transport symbol _ZN15PerfActionScope8for_zoneEi # starts timing a zone reset under the zone's number
+zone.cpp -> legacy_session_and_transport symbol _ZN15PerfActionScopeD1Ev # stops timing a zone reset
 zone.cpp -> legacy_session_and_transport symbol descriptor_list

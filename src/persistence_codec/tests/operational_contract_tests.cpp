@@ -24,8 +24,8 @@ TEST(OperationalContract, ReadsSignedWordsFromUnalignedLittleEndianBytes)
 TEST(OperationalContract, CountsRefusalsEvenWithoutRoomForDetails)
 {
     DecodeIssues issues(1);
-    issues.report({ 3, 56 }, DecodeField::VICTIM, DecodeReason::NONPOSITIVE_ID);
-    issues.report({ 4, 76 }, DecodeField::KILLER, DecodeReason::NONPOSITIVE_ID);
+    issues.report({ 3, 56 }, DecodeField::VICTIM, DecodeReason::NEGATIVE_ID);
+    issues.report({ 4, 76 }, DecodeField::KILLER, DecodeReason::NEGATIVE_ID);
     EXPECT_EQ(issues.observed, 2u);
     ASSERT_EQ(issues.details.size(), 1u);
     EXPECT_EQ(issues.details.front().source.item, 3u);

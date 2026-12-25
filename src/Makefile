@@ -1,7 +1,7 @@
 # Plain-make build of the ageland server, for hosts without CMake and for
 # scripts/rots-docker.sh. The CMake build driven by the root Makefile is the primary one.
 # SOURCES must list the same server files as components/legacy_*.cmake, plus main.cpp. Each
-# component's component.mk adds its own. The order is the link order.
+# component's component.mk adds its own.
 
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
@@ -175,6 +175,12 @@ include character_repository/component.mk
 include storage_fs/component.mk
 LIBRARY_SOURCES := $(filter-out $(SERVER_SOURCES),$(SOURCES))
 LIBRARY_OBJFILES := $(LIBRARY_SOURCES:.cpp=.o)
+SERVER_OBJFILES := $(SERVER_SOURCES:.cpp=.o)
+# One archive holds every component. The linker takes from it only the objects the server uses, as
+# in the CMake build, and searches it until nothing more is needed, so component order is free.
+LIBRARY_ARCHIVE := libcomponents.a
+# This Makefile and the component.mk files. Removing a source changes one of them.
+BUILD_FILES := $(MAKEFILE_LIST)
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)
 
@@ -191,10 +197,16 @@ all: ageland
 ageland: $(AGELAND)
 
 # The previous binary is renamed, not overwritten, because a running server still maps it.
-$(AGELAND): $(OBJFILES)
+$(AGELAND): $(SERVER_OBJFILES) $(LIBRARY_ARCHIVE)
 	@mkdir -p $(@D)
 	@if [ -f $@ ]; then mv -f $@ $@~; fi
-	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(OBJFILES) $(LDLIBS)
+	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(SERVER_OBJFILES) $(LIBRARY_ARCHIVE) $(LDLIBS)
+
+# Written afresh each time, so no object of a removed source stays in it. q keeps two objects that
+# have the same file name; r would keep one.
+$(LIBRARY_ARCHIVE): $(LIBRARY_OBJFILES) $(BUILD_FILES)
+	$(RM) $@
+	$(AR) qcs $@ $(LIBRARY_OBJFILES)
 
 $(LIBRARY_OBJFILES): OPTIMIZATION := $(ROTS_LIBRARY_CXXFLAGS)
 
@@ -204,7 +216,7 @@ $(LIBRARY_OBJFILES): OPTIMIZATION := $(ROTS_LIBRARY_CXXFLAGS)
 -include $(DEPFILES)
 
 clean:
-	$(RM) $(OBJFILES) $(DEPFILES)
+	$(RM) $(OBJFILES) $(DEPFILES) $(LIBRARY_ARCHIVE)
 
 # See the warning above the root Makefile's format target before running this.
 format:

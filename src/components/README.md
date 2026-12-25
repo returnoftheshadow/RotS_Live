@@ -12,9 +12,9 @@ and typed commands depend on text formatting.
 
 Reads and writes the restricted JSON subset the server's own files use: objects, arrays, strings,
 booleans, and base-10 integers (no `null` and no floating point). It also provides the shared text
-functions for escaping, quoting, integer formatting, and string unescaping. **Offers:** `JsonReader`
-(callback reader), whose `read_into` puts the next value in a variable of any type it can parse,
-`JsonWriter`, and the `json_text.h` functions. **Depends on:** `outcome` and the standard library.
+functions for escaping, quoting, and integer formatting. **Offers:** `JsonReader` (callback reader),
+whose `read_into` puts the next value in a variable of any type it can parse, and the `json_text.h`
+functions. **Depends on:** `outcome` and the standard library.
 **Does not:** build document trees or preserve source formatting (`persistence_codec`), know any
 file's fields or limits (each format's codec), or touch files (`storage_fs` and the boot-options
 host).
@@ -36,6 +36,9 @@ legacy warnings and reject ignored results in shared objects as well as test sou
 * GNU Make includes named `component.mk` fragments explicitly. A wildcard could pick
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.
+* GNU Make puts every component object in one archive, `src/libcomponents.a`, and links the older
+  server code's objects directly. As in the CMake build, component code the server never calls
+  stays out of `ageland`.
 
 ## Before moving code in any migration phase
 
@@ -92,17 +95,40 @@ Compiler-generated symbols vary with the toolchain, so CI measures them on the
 Ubuntu 22.04 development image. Git compares baseline contents on the checkout
 runner, where the base commit is available.
 
-The initial inventory had 1,522 legacy exceptions. After Layer 0 it had 1,470. It has 1,299
-since `legacy_olc_authoring` declares the game and session groups it edits through, and
+The initial inventory had 1,522 legacy exceptions. After Layer 0 it had 1,470. It fell to
+1,299 when `legacy_olc_authoring` declared the game and session groups it edits through, and
 `professions.h` belongs to the group that owns `structs.h`, which includes it.
 The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
 declaration and always fails the check. Only legacy-to-legacy exceptions can have
-a baseline. A gameplay change may add a legacy-to-legacy link without recording
-it: CI shows a warning on the pull request and passes. CI still fails when a
-baseline file itself grows, because it runs the `--base` check with
-`--strict-legacy`. Without that option, both checks only report.
+a baseline.
+
+### Recording a new link between server files
+
+The server's own files are divided into the five legacy groups. When a change
+makes a file use a header or function of another group that its group does not
+declare as a dependency, record the link in the group's file under
+`src/components/baselines/`, with a short reason after ` # `:
+
+```text
+act_comm.cpp -> legacy_session_and_transport include comm.h # sends the message to other players
+```
+
+CI fails on a link that is not recorded, and its log shows each missing line and
+the file it belongs in. One new `#include` can need several lines, because the
+headers it brings in count too. Insert the lines in sorted order, which makes
+duplicates and merge conflicts rarer, and replace `<reason>`. You do not need a
+local build for this. With a 32-bit build from the development image, this command
+adds them all with one reason:
+
+```sh
+python3 scripts/component_graph.py build --update --reason "<reason>"
+```
+
+CI also fails on a new line without a reason, and when a reason is deleted. Lines
+that never had one may stay without. A recorded link that no longer exists, or
+is recorded twice, gives a warning; delete the line that is not needed.
 
 ### Adding a standalone component
 
@@ -122,11 +148,13 @@ linker wrappers in the owning legacy component instead.
 
 ### Moving existing exceptions
 
-Keep exact matches for normal edits. When a refactor changes an exception's
-identity, regenerate the baselines, stage any file moves and add one line per
-replacement to `src/components/migrations/<base-sha>.txt`. Use the full 40-digit
-target commit ID. Prefix each original and replacement baseline line with its
-component name, omitting the `.txt` suffix. For example,
+When a refactor changes a recorded link, for example by renaming a file, the
+changed line counts as new and needs a reason. To keep lines without a reason,
+pair each old line with its replacement instead: change the baselines, stage any
+file moves and add one line per replacement to
+`src/components/migrations/<base-sha>.txt`. Use the full 40-digit target commit
+ID. Write each link without its reason, after its component name without the
+`.txt` suffix. For example,
 
 ```text
 session old.cpp -> storage include disk.h => session new.cpp -> storage include disk.h
@@ -142,12 +170,10 @@ Previously internal edges exposed by a split need a declared dependency or
 further extraction.
 
 Review each pair for semantic equivalence, especially overloads. Check the
-migration with `python3 scripts/component_graph.py --base <base-sha> --strict-legacy`. If the
+migration with `python3 scripts/component_graph.py --base <base-sha>`. If the
 target advances before merge, verify the pairs against the new base and rename
 the migration file accordingly. Old files grant no future allowances. CI still
-checks actual dependencies against the complete current inventory (hard-failing
-on standalone, manifest and ownership errors, and reporting legacy-to-legacy
-baseline drift as advisory).
+checks actual dependencies against the complete current inventory.
 
 ## Layer 0 — compatibility decisions
 
@@ -373,16 +399,13 @@ cmake --build build-native/boot_options
 
 When removing legacy edges, inspect the reported differences, run
 `python3 scripts/component_graph.py build --update` in the same image and review
-the baseline diff. `--update` records every current link, including those that
-gameplay changes added without recording, and the strict `--base` check in CI
-fails on those. Remove each such link from the code or declare the dependency.
-To leave one for later, delete its line from the refreshed baseline, and CI keeps
-warning about it. Use `python3 scripts/component_graph.py build --strict-legacy`
-and `python3 scripts/component_graph.py --base <full-commit-sha> --strict-legacy`
-when you want hard enforcement of legacy baselines and no-growth checks (including
-renamed baseline files). Default invocations without `--strict-legacy` still fail
-on standalone (Tier A), manifest, ownership, symlink and migration errors while
-reporting legacy-to-legacy baseline drift as advisory.
+the baseline diff. `--update` deletes the lines of links that are gone and keeps
+the reasons on the others. If there are new links, it changes nothing until you
+pass `--reason`. See "Recording a new link between server files" above.
+`python3 scripts/component_graph.py --base <full-commit-sha>` checks that each line
+added since that commit has a reason or a migration, and that no reason was
+deleted. Standalone (Tier A), manifest, ownership, symlink and migration errors
+always fail.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 
@@ -477,6 +500,11 @@ Deletion includes all four files. Archives use
 `archive/<player-id>/accounts/u-<email>/u-<character>.<asset>.json`. Reusing a
 name with a new ID keeps both archives. Repeating the same archive key fails.
 
+`persistence_codec` reads JSON through `json::JsonReader`, which decides the grammar. It adds a
+document tree that records where each value sits in the source, and an editor that changes a
+document in place. While building the tree it also refuses repeated keys, leading zeros and
+values more than 48 levels below the root object.
+
 An unchanged decoded JSON record returns its original bytes. For local edits,
 keep `source_json` and child source tokens intact. They retain unknown fields,
 spelling and separators within the original document. A change to account
@@ -497,23 +525,13 @@ As in the server's character reader, one `trash` key means skill slot 125.
 The old JSON has no way to distinguish slot 126. A second key is rejected,
 and the portable writer rejects a nonzero slot 126 instead of moving it.
 
-**Direct codec.** Character and inventory files have a second, hand-written codec,
-`character_direct.cpp` and `inventory_direct.cpp`, beside the DOM `schema()` path. It exists
-because without optimization saving 40 characters through the DOM path took about fifteen times
-as long as through the direct codec. On 2026-12-20,
-`persistence_perf_benchmark`'s `repo.save (40 clean)` row took 3.25 s through the DOM path and
-0.22 s through the direct codec, in the Ubuntu 22.04 Docker image on an otherwise idle Apple
-Silicon Mac. The DOM figure came from a local, uncommitted change that skipped
-`try_direct_decode` and `try_fast_encode` in `player_codec.cpp`.
-`schema()` is the authority, and both paths run the same validators (`validate_character`,
-`validate_inventory`).
-The direct codec must produce the same records and the same canonical bytes for fresh encodes,
-unchanged sources, and in-place integer edits; canonical sources edited with new keys are
-rewritten in full canonical order. Any file it can't handle falls back to the DOM path. The parity
-tests in `player_codec_tests.cpp` check both requirements: the two decoders give the same record,
-and the two encoders give the same bytes. **Exit condition:** the libraries now build optimized, so
-re-measure both paths, and retire the direct codec if the DOM path's save is within an agreed
-margin of the direct codec's.
+A character or inventory save first renders the record's canonical text: compact JSON with sorted
+keys and a final newline. It returns that text when the file held the same text or differed only
+in the integers listed in `canonical_int_diff.h`, and after any other change to a file that was
+canonical. Every other save edits the original document as described above, and adds new members
+after the old ones. So does the save of a character with a skill past the named ones, or with an
+RGB fallback color outside the palette, even when its file was canonical. Accounts, vaults,
+exploits and claims always edit the document. `persistence_perf_benchmark` measures the time.
 
 #### Verification
 
@@ -585,9 +603,10 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   as `AccountService`, so a rule has one copy. The service reads and writes
   accounts through the storage interfaces. The host supplies random codes and
   mail through `SecretSource` and `EmailDelivery`, and may supply password
-  hashing through `PasswordHasher`; `account_domain` also ships the portable
-  `Sha512CryptHasher` (`$6$`) implementation so `rotstool` runs without
-  `<crypt.h>` or `libcrypt` and future server migration can share it.
+  hashing through `PasswordHasher`. `Sha512CryptHasher` (`$6$`) is for the
+  offline tool only: with it, `rotstool` runs without `<crypt.h>` or `libcrypt`.
+  The live server keeps the system's `crypt()`, so no password hashing of our own
+  runs there.
   Its errors distinguish cases a player must not see. To a caller who has not
   signed in, answer every error as for an unknown address. Only `authenticate`
   signs a player in: confirming a code or finishing a reset succeeds for a
@@ -626,8 +645,8 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   the character's own account.
 * Renaming stores the new name in the character record at once, where the server
   does so at the next save. The host still adds the name-change event.
-* Renaming keeps no migration backup and no unknown top-level fields of the
-  history file.
+* Renaming takes a migration backup along to the new name. The server leaves it
+  behind under the old one.
 * An unreadable account is reported as a storage failure. The live login and
   password reset hide it from the player, and a caller must do the same.
 * A save from before enchantments were recorded stays at its old schema while a

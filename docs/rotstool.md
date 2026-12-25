@@ -103,7 +103,7 @@ see [Names and IDs in use](#names-and-ids-in-use).
 | --- | --- |
 | `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` and its `mail.html` and `mail.index` projections are excluded. Any other regular file, such as a `.bak` copy, is skipped and reported, and its data is not converted. A name that differs from a catalogued or excluded name only in case, such as `general.BOA`, and any subdirectory fail validation. |
 | `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. A block whose tag is not a header, deleted, last or link marker is skipped with a warning when no letter links to it, as the server skips it at boot. A letter that links to such a block fails validation. |
-| `misc/pklist` | A regular file containing whole 24-byte kill rows. Both player IDs must be positive. An empty file means no kills. |
+| `misc/pklist` | A regular file containing whole 24-byte kill rows. Player IDs must not be negative. A 0 means the row does not name that player. A row with 0 for both players and for the victim's level is damaged and fails validation. An empty file means no kills. |
 | `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
 
 The importer inventories the root, `boards` and `misc` before reading the four
@@ -169,6 +169,14 @@ result, so check each one before you rely on it. `wide_references` counts positi
 above the old unindexed limit of 2147483645. `wide_rows` counts affected kill
 rows once each. These IDs survive conversion.
 
+`kills_without_player_killer` counts kill rows with killer 0. Either the
+killer was an orc follower, a mob with no player ID, or an older server lost
+the player's ID when it rewrote the history. The row does not say which.
+`kills_without_victim` counts rows with victim 0, where an older server lost
+the victim's ID. A row with both is in both counts. The missing ID cannot be
+recovered. The importer keeps these rows because both point changes still
+count, and leaves the `killer` or `victim` property out of `pklist.json`.
+
 ## Rehearse with synthetic data
 
 Run the following examples in the same Linux shell with Python 3 available.
@@ -197,7 +205,7 @@ for name in ("good", "bad"):
     victim = 12
     restriction = "new"
     if name == "bad":
-        victim = 0
+        victim = -1
         restriction = "no"
     kill = pack("<iiiBB2xii", 30, 11, victim, 20, 19, 7, -3)
     (misc / "pklist").write_bytes(kill)
@@ -234,7 +242,7 @@ Expect exit 1, `errors=2` and an empty `refused` directory. Look for these
 two diagnostic lines among the skipped boards and instructions.
 
 ```text
-ERROR validate kills file=misc/pklist row=1 byte=8 field=victim reason=NONPOSITIVE_ID
+ERROR validate kills file=misc/pklist row=1 byte=8 field=victim reason=NEGATIVE_ID
 ERROR validate bans file=misc/badsites group=2 byte=16 field=level reason=UNKNOWN_BAN_LEVEL
 ```
 
@@ -386,16 +394,62 @@ take one of their names.
 
 | Read from the snapshot | Notes |
 | --- | --- |
-| `players/` | Required. Current characters in the letter folders. |
-| `accounts/` | Required. A damaged account, a damaged vault or a folder without its `account.json` refuses the whole import, because its characters could look unowned. |
-| `plrobjs/`, `exploits/` | Required. Without them every character would lose its belongings or history. |
-| `players/ZZZ/`, `legacy_archive/` | Counted, never opened. |
+| `players/` | Required, with its letter folders `A-E`, `F-J`, `K-O`, `P-T` and `U-Z`. Current characters. |
+| `accounts/` | Required, with the same letter folders and `ZZZ`, which holds accounts whose email does not start with a letter. A damaged account, a damaged vault or an account folder without its `account.json`, even an empty one, refuses the whole import, because its characters could look unowned. |
+| `plrobjs/`, `exploits/` | Required, with the same letter folders as `players/`. Without them characters would lose their belongings or history. |
+| `players/ZZZ/`, `plrobjs/ZZZ/`, `exploits/ZZZ/`, `legacy_archive/` | Counted, never opened, and may be missing. |
 
-If the copy leaves out `accounts/`, `plrobjs/` or `exploits/` on purpose, confirm it
-with `--without accounts`, `--without plrobjs` or `--without exploits`, one flag per
-folder. The other folders have no such flag. **Use `--without accounts` only for a rehearsal.** Characters that belong
-to an account can then be exported as unowned, and anyone who knows such a
-character's old password could later claim it.
+#### Missing folders
+
+The run names every missing folder at once and publishes nothing:
+
+```text
+ERROR source players file=accounts/P-T reason=REQUIRED_SOURCE_DIRECTORY_MISSING
+```
+
+Look at the original first. A folder that exists there was lost while copying, so copy
+again. If the original has no such folder either, confirm it with `--without <folder>`,
+one flag per folder, such as `--without accounts/P-T` or `--without plrobjs`.
+Confirming a whole folder covers its letter folders. Confirming a folder that exists is
+refused.
+
+- **`accounts/`:** the game makes a letter folder when it first saves an account there, so
+  an original can lack one.
+- **`plrobjs/` and `exploits/`:** `make setup` makes these letter folders and the game never
+  does, so a missing one usually means an incomplete copy.
+- **`players/`:** there is no flag for it or its letter folders, because a copy that lacks
+  characters is of no use. The game never makes them either. If the original really lacks
+  one, make that folder, empty, in the copy.
+
+**Use `--without accounts`, or one of its letter folders, only for a rehearsal** unless the
+original lacks the folder too. Characters that belong to an account can otherwise be
+exported as unowned, and anyone who knows such a character's old password could later
+claim it.
+
+#### An account folder without its record
+
+```text
+ERROR validate players file=accounts/P-T/tester@example.com/ reason=MISSING_ACCOUNT
+```
+
+A name that ends in `/` is a folder that holds nothing. The copy may have lost its files,
+for example because the copying user could not read them. Compare it with the original:
+
+- If the original folder holds an `account.json`, copy again as a user who can read it.
+- If the original folder is empty too, or holds only `account.json.tmp`, the game was stopped
+  while it created the account, and ignores the folder. Remove it from the copy only.
+- If the original folder has no `account.json` but holds a character's files, an account lost
+  its record. Do not remove the folder. Find an older backup of the record first.
+
+Hidden folders, such as `accounts/P-T/.trash`, are skipped, as the game skips them.
+
+**Nothing in the copy shows that a whole account folder is missing.** Its characters are then
+left out, or exported as unowned. Count the account folders in the original and in the copy,
+and copy again if the numbers differ:
+
+```sh
+find <dir>/accounts -mindepth 2 -maxdepth 2 -type d ! -name '.*' | wc -l
+```
 
 Run the tool as the user who owns the destination, never as root.
 
@@ -424,21 +478,47 @@ HELD players file=plrobjs/A-E/bilbo.obj character=bilbo reason=INVALID_INVENTORY
 ```
 
 Inspect them, then repeat the run with `--accept-held` and the exact number
-from `held=` in the summary. Any other number is refused, so a new problem
-cannot pass unnoticed. Held characters exist only in the snapshot, so keep it. An
-account's published list still names its held characters.
+from `held=` in the summary. Any other number is refused. **The number belongs to
+this copy only.** Only the count is compared, so in a newer copy another character
+could take the place of one you reviewed. Review the list again for each copy. Held
+characters exist only in the snapshot, so keep it. An account's published list still
+names its held characters.
 
 | Reason | Meaning |
 | --- | --- |
-| `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file cannot be converted without loss. |
-| `AMBIGUOUS_VERSION` | Several versioned player files share the name. |
+| `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file has something the converter does not recognise or cannot keep. The game may still load it. Have a person read the file, then either correct it in a new copy of the snapshot and run again, or accept the hold. |
+| `MISSING_INVENTORY`, `MISSING_EXPLOITS` | The account has the character's own file, named on the line, but its `.objects.json` or `.exploits.json` is gone, and there is no older one in `plrobjs/` or `exploits/`. See [Lost belongings or history](#lost-belongings-or-history). |
+| `AMBIGUOUS_VERSION` | Several versioned player files share the name, or a file in `players/` that was refused as `UNEXPECTED_FILE` has it. That file could be the character's latest save. |
 | `NAME_CONFLICT` | The file names another character. |
-| `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. |
+| `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. When the line names an older file in `players/`, that file has another ID, so it belongs to another player of the same name unless an immortal changed the ID. |
 | `MISSING_PLAYER` | An account lists a character with no player file. |
 | `POSSIBLY_OWNED` | No account lists the character, but a file in an account's folder has its name. Find its owner before anyone can claim it. |
 | `STRAY_FILE` | An account lists the character, and an unused file in an account's folder has its name. Its belongings may be in the wrong place. |
 | `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
-| `UNEXPECTED_FILE` | The game would not have written this file there. In an account's folder, it may be a character that lost its place on the list. |
+| `UNEXPECTED_FILE` | The game would not have written this file there. In `players/`, a character it names is held as well, unless its account has its own copy. In an account's folder, it may be a character that lost its place on the list. |
+
+#### Lost belongings or history
+
+The game writes a character's three account files together and never removes one alone, so
+`MISSING_INVENTORY` and `MISSING_EXPLOITS` nearly always mean that the copy lost a file. If
+the original has it, copy again. `--without plrobjs` and `--without exploits` do not change
+this: they confirm that the folders for older files are absent, not a file in an account's
+folder. When both files are gone, only the first is named.
+
+In one rare case the original lacks a file too. An immortal linked the character with
+`account addchar`, then changed it with `set file` before its player first chose it, so the
+game never converted it. The original then holds nothing to copy. Accepting the hold would
+leave the whole character out, so in a new copy write the file the game gives a new character,
+beside the one the line names, and run again:
+
+- `<name>.exploits.json`: `{"records":[],"version":1}`
+- `<name>.objects.json`:
+
+  ```json
+  {"aliases":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"followers":[],"objects":[],"rent":{"gold":0,"net_cost_per_hour":0,"nitems":0,"rentcode":1,"spare0":0,"spare1":0,"spare2":0,"spare3":0,"spare4":0,"spare5":0,"spare6":0,"spare7":0,"time":0},"version":2}
+  ```
+
+Do this only when you know that the original has no such file.
 
 A line that starts with `RESCUED` is a published character whose own items were
 complete but whose later data was cut off. `lost=` names what is missing:
@@ -466,15 +546,90 @@ In the summary, `owned` and `unclaimed` count published characters, and
 `leftovers` are older files of a character published from newer ones, and old
 `.migration.json` backups, which are never published because they can hold a
 password. `orphans` are object or exploit files of
-no current character, and `unrelated` are hidden files and files outside the
-letter folders.
+no current character, and `unrelated` are hidden files, files in hidden folders
+under `accounts/`, and files outside the letter folders.
 `owned`, `unclaimed` and the held characters must add up to the characters in
-your snapshot. Exit codes and recovery are the same as for the
+your snapshot.
+
+A power failure right after the run can lose files the tool reported as written. Run
+`sync`, and keep the snapshot until the result is backed up.
+
+Exit codes and recovery are the same as for the
 [operational import](#decide-what-to-do-next).
 
 `errors` counts every failure. The report prints the first 20, then the first
 later commit, rollback, cleanup and verification failure, so many cleanup
 failures cannot hide a failed verification. `omitted` counts the rest.
+
+## Restore an archived character
+
+When an account takes over an old character, the game moves the character's old files to
+`legacy_archive/`. `rotstool legacy restore` copies them back. Stop the game first, and
+keep a copy of the `lib` directory.
+
+```sh
+bin/rotstool legacy list --lib /private/offline-lib pippin
+bin/rotstool legacy restore --lib /private/offline-lib --unlink pippin
+```
+
+`--unlink` is needed when an account lists the character. It backs up the account's copy,
+and any `plrobjs/` and `exploits/` files later saves left, to
+`legacy_archive/<letters>/<name>/replaced-account-<time>-<id>/`, then takes the character
+off the account. With several archived bundles, choose one with `--bundle <id>`.
+
+On success it prints one line, separated by tabs: the character, the bundle, `unlinked` or
+`none`, the number of files copied and, after `--unlink`, `backup=` with the backup's name.
+`none` means that no account listed the character.
+
+The restore stops, changing nothing, while the character has a live player file, or a live
+`plrobjs/` or `exploits/` file that `--unlink` does not set aside. This holds even when the
+bundle has no such file, because the old character would come back with the gear or history
+of a later save. Check whom the file belongs to, move it out of the folder and run again.
+
+### Recover an interrupted restore
+
+A run that was stopped can leave files under a temporary name. The next run then refuses,
+names them and names the newest account backup, if there is one:
+
+- `.<file>.restore-pending` in a letter folder of `players/`, `plrobjs/` or `exploits/`: an
+  unfinished copy of a file from the bundle. Every restore, with or without `--unlink`,
+  copies under this hidden name first, so a live file is never cut short;
+- `plrobjs/<letters>/<name>.obj.replaced-pending` and
+  `exploits/<letters>/<name>.exploits.replaced-pending`: files that `--unlink` replaces;
+- `<name>.character.json.delete-pending`, and the same for `objects` and `exploits`, in the
+  account's folder. The message leaves out the folder, because it is an email address. Find
+  it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game uses these names
+  too while it deletes a character.
+
+Keep the game stopped and copy the `lib` directory before you start. Delete each
+`.restore-pending` file, because the bundle still holds the whole one. Then look at the
+`characters` in the account's `account.json`, and pick the case that fits.
+
+**The account still lists the character, or the run had no `--unlink`.** The restore did not
+finish. Undo it, then run it again. Without `--unlink`, only step 2 applies.
+
+1. Rename each `.delete-pending` file back by removing that ending.
+2. Delete the character's live files in `players/<letters>/`, `plrobjs/<letters>/` and
+   `exploits/<letters>/` that are the same as those in the bundle. The restore put them there,
+   and the bundle keeps them. Leave a live `.obj` or `.exploits` file that differs and has no
+   `.replaced-pending` file beside it: it was never replaced. If any other file differs, stop
+   and find out where it came from.
+3. Rename each `.replaced-pending` file back by removing that ending.
+
+**No account lists it, and there is a restored live player file and a backup.** The character
+is off the account, so do not run the restore again.
+
+1. Check that the restored files are the same as those in the bundle.
+2. Check that each pending file is the same as the one in the newest backup, then delete the
+   pending file. If one has no match in the backup, move it out of `lib` and keep it.
+
+**No account lists it, and there is no live player file.** The restore never ran: the game
+was stopped while it deleted the character. Move the `.delete-pending` files out of `lib`,
+keep them, and run the restore. A backup the message names is from an earlier restore.
+
+A run stopped before it set anything aside leaves at most an extra backup. One stopped
+between two copies can leave no file under a temporary name. The next run then says that a
+live file already exists: do step 2 of the undo, then run it again.
 
 ## Export an offline object catalogue
 
@@ -574,20 +729,21 @@ Both commands stop, changing nothing, when an ID could be missed:
 | A legacy file with contents but no ID, in its name or inside | An empty file is accepted, and so is an ID of 0. A name such as `bob.bak` gives no ID, so such a file needs one inside. |
 | A file over 1 MiB, or one that cannot be read | |
 
-The restored character's archived copy may hold no ID. Then there is nothing to
-compare, and `legacy restore` checks only the account records.
+The restored character's archived copy may hold no ID, in its name or inside. Then there
+is nothing to compare, and `legacy restore` checks only the account records.
 
 An account may list a character whose file is missing. The commands then print a
 warning, and the name stays reserved.
 
 The commands still differ in a few cases:
 
-- `legacy restore` ignores other files of the character it is restoring, except a
-  link in `players/`.
+- When it looks for IDs, `legacy restore` ignores other files of the character it is
+  restoring, except a link in `players/`.
 - For a name with letters or gaps where its five numbers belong, such as
   `bob.x.y.42.z.w` or `bob..2.42.4.5`, and for a folder in `players/`,
   `fixtures write` counts the name and any ID it can read. `legacy restore`
-  ignores all of these, though the game does not.
+  ignores all of these for other characters, though the game does not. For the character
+  it is restoring, a name with gaps counts as a save, as in the game.
 - When an account gives a path that cannot be the character's, `legacy restore`
   stops. `fixtures write` reads the file the game would use.
 - When an account record lists characters but has no email, `fixtures write`

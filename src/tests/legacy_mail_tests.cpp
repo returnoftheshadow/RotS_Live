@@ -1,6 +1,7 @@
 #include "../db.h"
 #include "../mail.h"
 #include "operational_test_root.h"
+#include "rots/persistence_codec/mail_codec.h"
 
 #include <gtest/gtest.h>
 
@@ -25,6 +26,8 @@ extern void* create_pointer;
 char* read_delete(const char* recipient, const char* recipient_formatted, int is_good);
 
 namespace {
+
+namespace codec = rots::persistence_codec;
 
 // The 32-bit file uses byte offsets, including zero, for links to continuation blocks.
 constexpr std::size_t BLOCK_BYTES = 100;
@@ -259,6 +262,63 @@ TEST_F(LegacyMail, StoresAndReclaimsExactBlocksAcrossHeaderAndContinuationBounda
         SCOPED_TRACE(length);
         ASSERT_NO_FATAL_FAILURE(check_body_length(length));
         forget_mail_state();
+    }
+}
+
+TEST_F(LegacyMail, StoresLettersTheImporterDecodesFieldForField)
+{
+    // One letter as its sender writes it.
+    struct Letter {
+        std::string recipient; // Name as typed. The server saves it in lowercase.
+        std::string saved_recipient; // Name as saved, which is also the mailbox key.
+        std::string sender; // Name as saved and shown.
+        std::string body; // Complete text.
+    };
+    // Bodies that fill one block, just overflow it, and need three blocks. Recipients are in
+    // mailbox order.
+    const std::array<Letter, 3> letters { {
+        { "Arin", "arin", "Glorfindel", std::string(HEADER_PAYLOAD, 'a') },
+        { "bELE", "bele", "FifteenLetters!", std::string(HEADER_PAYLOAD, 'b') + "\n" },
+        { "Caro", "caro", "Al", std::string(HEADER_PAYLOAD + CONTINUATION_PAYLOAD, 'c') + "\xe9\r\nend" },
+    } };
+
+    // Deliver a long letter first, so the new ones reuse its blocks from the end of the file back.
+    ASSERT_NO_FATAL_FAILURE(write_mail_file({ }));
+    char first_recipient[] = "Sam";
+    std::string delivered_body(HEADER_PAYLOAD + 4 * CONTINUATION_PAYLOAD, 'd');
+    store_mail(first_recipient, "Glorfindel", delivered_body.data());
+    char* const delivered = read_delete("sam", "Sam", GOOD_ALIGNMENT);
+    const std::unique_ptr<char, decltype(&std::free)> consumed(delivered, &std::free);
+    ASSERT_NE(consumed, nullptr);
+
+    const std::time_t before = std::time(nullptr);
+    for (const Letter& letter : letters) {
+        std::string recipient = letter.recipient;
+        std::string body = letter.body;
+        const char* const sender = letter.sender.c_str();
+        store_mail(recipient.data(), sender, body.data());
+    }
+    const std::time_t after = std::time(nullptr);
+
+    const std::string bytes = mail_bytes();
+    const codec::Result<codec::LegacyMail> decoded = codec::decode_legacy_mail(bytes);
+    ASSERT_TRUE(decoded);
+    const codec::LegacyMail& mailboxes = *decoded.value();
+    ASSERT_EQ(mailboxes.size(), letters.size());
+    for (std::size_t index = 0; index < letters.size(); ++index) {
+        SCOPED_TRACE(index);
+        const Letter& letter = letters[index];
+        const std::pair<std::string, codec::MailRecords>& mailbox = mailboxes[index];
+        EXPECT_EQ(mailbox.first, letter.saved_recipient);
+        ASSERT_EQ(mailbox.second.entries.size(), 1u);
+        const rots::persistence_dto::MailMessage& message = mailbox.second.entries.front();
+        EXPECT_FALSE(message.sender);
+        EXPECT_FALSE(message.recipient);
+        EXPECT_EQ(message.sender_name, letter.sender);
+        EXPECT_EQ(message.recipient_name, letter.saved_recipient);
+        EXPECT_GE(message.sent_at, before);
+        EXPECT_LE(message.sent_at, after);
+        EXPECT_EQ(message.body, letter.body);
     }
 }
 

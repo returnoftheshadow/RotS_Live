@@ -1,7 +1,7 @@
 #include "document.h"
 #include "rots/json/json_text.h"
+#include "rots/json/json_utils.h"
 #include <algorithm>
-#include <charconv>
 #include <utility>
 
 namespace rots::persistence_codec::detail {
@@ -11,211 +11,145 @@ namespace {
     // Extra byte headroom reserved beyond source size when rewriting an edited document.
     constexpr std::size_t EDIT_OUTPUT_HEADROOM = 64;
 
-    // Recursive-descent JSON parser over a borrowed byte buffer.
-    struct FastParser {
-        const char* data; // Borrowed start pointer of the input JSON buffer.
-        std::size_t size; // Total byte length of the input JSON buffer.
-        std::size_t position; // Current read cursor offset within [0, size].
-
-        // Advances position past characters json::is_json_edge_whitespace() accepts.
-        void skip_edge_whitespace() noexcept
-        {
-            while (position < size && json::is_json_edge_whitespace(data[position])) {
-                ++position;
-            }
-        }
-
-        // Advances position past whitespace accepted by JsonReader.
-        void skip_whitespace() noexcept
-        {
-            while (position < size && json::is_json_whitespace(data[position])) {
-                ++position;
-            }
-        }
-
-        // Decodes one JSON string literal into out_text, keeping \u0000 to match JsonReader.
-        [[nodiscard]] bool parse_string(std::string& out_text)
-        {
-            return json::parse_json_string(
-                data, size, position, out_text, json::NullEscapePolicy::ALLOW);
-        }
-
-        // Reads one JSON value at nesting depth into out_value. Returns false on invalid syntax,
-        // a repeated object key, a leading zero on a number, or depth exceeding MAX_DEPTH.
-        [[nodiscard]] bool parse_value(unsigned depth, Value& out_value)
-        {
-            if (position >= size || depth > MAX_DEPTH) {
-                return false;
-            }
-
-            const std::size_t begin = position;
-            out_value.begin = begin;
-            bool valid = false;
-            const char first = data[position];
-            switch (first) {
-            case '{': {
-                out_value.kind = '{';
-                ++position;
-                bool first_member = true;
-                while (true) {
-                    skip_whitespace();
-                    if (position >= size) {
-                        return false;
-                    }
-
-                    if (data[position] == '}') {
-                        ++position;
-                        valid = out_value.fields.check_unique();
-                        break;
-                    }
-
-                    if (!first_member) {
-                        if (data[position] != ',') {
-                            return false;
-                        }
-
-                        ++position;
-                        skip_whitespace();
-                    }
-
-                    std::string member_key;
-                    if (!parse_string(member_key)) {
-                        return false;
-                    }
-
-                    skip_whitespace();
-                    if (position >= size || data[position] != ':') {
-                        return false;
-                    }
-
-                    ++position;
-                    skip_whitespace();
-                    Value& child = out_value.fields.push_unchecked(std::move(member_key));
-                    if (!parse_value(depth + 1, child)) {
-                        return false;
-                    }
-
-                    first_member = false;
-                }
-
-                break;
-            }
-
-            case '[': {
-                out_value.kind = '[';
-                ++position;
-                bool first_element = true;
-                while (true) {
-                    skip_whitespace();
-                    if (position >= size) {
-                        return false;
-                    }
-
-                    if (data[position] == ']') {
-                        ++position;
-                        valid = true;
-                        break;
-                    }
-
-                    if (!first_element) {
-                        if (data[position] != ',') {
-                            return false;
-                        }
-
-                        ++position;
-                        skip_whitespace();
-                    }
-
-                    Value& element = out_value.elements.emplace_back();
-                    if (!parse_value(depth + 1, element)) {
-                        return false;
-                    }
-
-                    first_element = false;
-                }
-
-                break;
-            }
-
-            case '"':
-                out_value.kind = '"';
-                valid = parse_string(out_value.text);
-                break;
-
-            case 't':
-                out_value.kind = 'b';
-                if (position + 4 <= size && std::string_view(data + position, 4) == "true") {
-                    position += 4;
-                    out_value.text.assign("true", 4);
-                    valid = true;
-                }
-
-                break;
-
-            case 'f':
-                out_value.kind = 'b';
-                if (position + 5 <= size && std::string_view(data + position, 5) == "false") {
-                    position += 5;
-                    out_value.text.assign("false", 5);
-                    valid = true;
-                }
-
-                break;
-
-            default: {
-                out_value.kind = 'n';
-                const bool negative = (first == '-');
-                std::size_t digit_start = position;
-                if (negative) {
-                    ++digit_start;
-                }
-
-                if (digit_start >= size || !json::is_ascii_digit(data[digit_start])) {
-                    return false;
-                }
-
-                std::size_t digit_end = digit_start;
-                while (digit_end < size && json::is_ascii_digit(data[digit_end])) {
-                    ++digit_end;
-                }
-
-                if (digit_end - digit_start > 1 && data[digit_start] == '0') {
-                    return false;
-                }
-
-                const char* const number_begin = data + position;
-                const char* const number_end = data + digit_end;
-                if (negative) {
-                    std::int64_t number = 0;
-                    const std::from_chars_result converted = std::from_chars(number_begin, number_end, number);
-                    if (converted.ec != std::errc() || converted.ptr != number_end) {
-                        return false;
-                    }
-
-                    assign_integer_text(out_value.text, number);
-                    valid = true;
-                } else {
-                    std::uint64_t number = 0;
-                    const std::from_chars_result converted = std::from_chars(number_begin, number_end, number);
-                    if (converted.ec != std::errc() || converted.ptr != number_end) {
-                        return false;
-                    }
-
-                    out_value.unclaimed_unsigned = number > static_cast<std::uint64_t>(INT64_MAX);
-                    assign_integer_text(out_value.text, number);
-                    valid = true;
-                }
-
-                position = digit_end;
-                break;
-            }
-            }
-
-            out_value.end = position;
-            out_value.source_element = std::string_view(data + begin, position - begin);
-            return valid;
-        }
+    // One value to read from the document. A callback captures only a reference to this, which
+    // std::function holds without allocating.
+    struct ValueRead {
+        std::string_view source; // The whole document, which token offsets count from.
+        unsigned depth; // Levels below the document's root object.
+        Value& value; // Empty value that receives the result.
     };
+
+    // Returns the offset in source of the reader's next byte. Precondition: the reader's input runs
+    // to the end of source.
+    [[nodiscard]] std::size_t next_offset(const json::JsonReader& reader, std::string_view source)
+    {
+        return source.size() - reader.remaining().size();
+    }
+
+    // Reads the value at the reader's cursor into read.value. Beyond what JsonReader refuses, fails
+    // on a repeated object key, a leading zero, or a value deeper than MAX_DEPTH.
+    [[nodiscard]] json::JsonStatus read_value(json::JsonReader& reader, const ValueRead& read);
+
+    // Reads an object and refuses a repeated key.
+    [[nodiscard]] json::JsonStatus read_object(json::JsonReader& reader, const ValueRead& read)
+    {
+        const auto read_member
+            = [&read](std::string_view key, json::JsonReader& member_reader) -> json::JsonStatus {
+            Value& member = read.value.fields.push_unchecked(std::string(key));
+            const ValueRead member_read { read.source, read.depth + 1, member };
+            return read_value(member_reader, member_read);
+        };
+        json::JsonStatus status = reader.parse_object(read_member);
+        if (status && !read.value.fields.check_unique()) {
+            return json::callback_failure("Object repeats a key.");
+        }
+
+        return status;
+    }
+
+    // Reads an array.
+    [[nodiscard]] json::JsonStatus read_array(json::JsonReader& reader, const ValueRead& read)
+    {
+        const auto read_element = [&read](json::JsonReader& element_reader) -> json::JsonStatus {
+            Value& element = read.value.elements.emplace_back();
+            const ValueRead element_read { read.source, read.depth + 1, element };
+            return read_value(element_reader, element_read);
+        };
+        return reader.parse_array(read_element);
+    }
+
+    // Reads a boolean and keeps it as text.
+    [[nodiscard]] json::JsonStatus read_boolean(json::JsonReader& reader, Value& out_value)
+    {
+        bool is_true = false;
+        json::JsonStatus status = json::assign_parsed(reader.parse_bool(), is_true);
+        if (is_true) {
+            out_value.text.assign("true");
+        } else {
+            out_value.text.assign("false");
+        }
+
+        return status;
+    }
+
+    // Reads an integer from INT64_MIN to UINT64_MAX and keeps it as its shortest text. Refuses a
+    // leading zero.
+    [[nodiscard]] json::JsonStatus read_integer(json::JsonReader& reader, Value& out_value)
+    {
+        std::string_view digits = reader.remaining();
+        const bool negative = digits.front() == '-';
+        if (negative) {
+            digits.remove_prefix(1);
+        }
+
+        if (digits.size() > 1 && digits[0] == '0' && json::is_ascii_digit(digits[1])) {
+            return json::callback_failure("Integer starts with a zero.");
+        }
+
+        if (negative) {
+            std::int64_t number = 0;
+            json::JsonStatus status = json::assign_parsed(reader.parse_int64(), number);
+            assign_integer_text(out_value.text, number);
+            return status;
+        }
+
+        std::uint64_t number = 0;
+        json::JsonStatus status = json::assign_parsed(reader.parse_uint64(), number);
+        out_value.unclaimed_unsigned = number > static_cast<std::uint64_t>(INT64_MAX);
+        assign_integer_text(out_value.text, number);
+        return status;
+    }
+
+    // Sets the value's kind from its first byte and reads it. Precondition: input remains.
+    [[nodiscard]] json::JsonStatus read_by_kind(json::JsonReader& reader, const ValueRead& read)
+    {
+        Value& value = read.value;
+        switch (reader.remaining().front()) {
+        case '{':
+            value.kind = '{';
+            return read_object(reader, read);
+        case '[':
+            value.kind = '[';
+            return read_array(reader, read);
+        case '"':
+            value.kind = '"';
+            return json::assign_parsed(reader.parse_string(), value.text);
+        case 't':
+        case 'f':
+            value.kind = 'b';
+            return read_boolean(reader, value);
+        default:
+            value.kind = 'n';
+            return read_integer(reader, value);
+        }
+    }
+
+    json::JsonStatus read_value(json::JsonReader& reader, const ValueRead& read)
+    {
+        if (reader.remaining().empty()) {
+            return json::callback_failure("Expected a value.");
+        }
+
+        if (read.depth > MAX_DEPTH) {
+            return json::callback_failure("Value is nested too deeply.");
+        }
+
+        Value& value = read.value;
+        value.begin = next_offset(reader, read.source);
+        json::JsonStatus status = read_by_kind(reader, read);
+        value.end = next_offset(reader, read.source);
+        value.source_element = read.source.substr(value.begin, value.end - value.begin);
+        return status;
+    }
+
+    // Returns text without the leading characters json::is_json_edge_whitespace() accepts.
+    [[nodiscard]] std::string_view skip_edge_whitespace(std::string_view text)
+    {
+        const auto first_kept
+            = std::find_if_not(text.begin(), text.end(), json::is_json_edge_whitespace);
+        const std::size_t skipped = static_cast<std::size_t>(first_kept - text.begin());
+        return text.substr(skipped);
+    }
 
     // True when kind, text, members, elements and source token all match.
     [[nodiscard]] bool equal(const Value& left, const Value& right)
@@ -662,18 +596,18 @@ namespace {
 
 bool parse_document(std::string_view source, Value& out_document)
 {
-    FastParser parser { source.data(), source.size(), 0 };
-    parser.skip_edge_whitespace();
-    if (parser.position >= parser.size || parser.data[parser.position] != '{') {
+    const std::string_view document = skip_edge_whitespace(source);
+    if (document.empty() || document.front() != '{') {
         return false;
     }
 
-    if (!parser.parse_value(0, out_document)) {
+    json::JsonReader reader(document);
+    const json::JsonStatus status = read_value(reader, ValueRead { source, 0, out_document });
+    if (!status) {
         return false;
     }
 
-    parser.skip_edge_whitespace();
-    return parser.position == parser.size;
+    return skip_edge_whitespace(reader.remaining()).empty();
 }
 
 // The server skips an unknown field as a signed 64-bit integer, so a larger one is unreadable.

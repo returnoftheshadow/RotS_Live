@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 namespace rots::persistence_codec {
@@ -34,13 +35,20 @@ namespace {
         return left.occurred_at < right.occurred_at;
     }
 
-    // True when every kill record's killer and victim levels fit an unsigned byte.
-    [[nodiscard]] bool valid_levels(const KillRecords& records)
+    // True when a record names neither player and its victim has no level. Every real victim is a
+    // player of level 1 or more, so such a record holds no kill.
+    [[nodiscard]] bool is_blank(const PkillRecord& record)
+    {
+        return !record.killer && !record.victim && record.victim_level == 0;
+    }
+
+    // True when no record is blank and every level fits an unsigned byte.
+    [[nodiscard]] bool valid_records(const KillRecords& records)
     {
         constexpr std::uint8_t MAX_LEVEL = std::numeric_limits<std::uint8_t>::max();
         for (const PkillRecord& entry : records.entries) {
             if (entry.killer_level < 0 || entry.killer_level > MAX_LEVEL
-                || entry.victim_level < 0 || entry.victim_level > MAX_LEVEL) {
+                || entry.victim_level < 0 || entry.victim_level > MAX_LEVEL || is_blank(entry)) {
                 return false;
             }
         }
@@ -48,8 +56,20 @@ namespace {
         return true;
     }
 
-    // Appends one decoded 24-byte row to out_records.entries, reporting any nonpositive IDs and
-    // counting wide IDs in in_out_issues when supplied.
+    // The player a nonnegative legacy ID names, or nothing for 0. The server stores 0 for an orc
+    // follower, which has no player ID, and older servers stored 0 for a player missing from their
+    // index.
+    [[nodiscard]] std::optional<domain_ids::PersistentId> player_reference(std::int32_t legacy_id)
+    {
+        if (legacy_id == 0) {
+            return std::nullopt;
+        }
+
+        return domain_ids::PersistentId { static_cast<std::uint32_t>(legacy_id) };
+    }
+
+    // Appends one decoded 24-byte row to out_records.entries, reporting negative IDs and a blank row,
+    // and counting wide IDs and absent players, in in_out_issues when supplied.
     [[nodiscard]] bool append_row(
         std::string_view row, std::size_t index, DecodeIssues* in_out_issues,
         KillRecords& out_records)
@@ -58,15 +78,15 @@ namespace {
         const std::optional<std::int32_t> victim_word = legacy_word(row, VICTIM_OFFSET);
         const std::int32_t killer = *killer_word;
         const std::int32_t victim = *victim_word;
-        if (killer <= 0 || victim <= 0) {
-            if (in_out_issues != nullptr && killer <= 0) {
+        if (killer < 0 || victim < 0) {
+            if (in_out_issues != nullptr && killer < 0) {
                 in_out_issues->report({ index + 1, index * ROW_BYTES + KILLER_OFFSET },
-                    DecodeField::KILLER, DecodeReason::NONPOSITIVE_ID);
+                    DecodeField::KILLER, DecodeReason::NEGATIVE_ID);
             }
 
-            if (in_out_issues != nullptr && victim <= 0) {
+            if (in_out_issues != nullptr && victim < 0) {
                 in_out_issues->report({ index + 1, index * ROW_BYTES + VICTIM_OFFSET },
-                    DecodeField::VICTIM, DecodeReason::NONPOSITIVE_ID);
+                    DecodeField::VICTIM, DecodeReason::NEGATIVE_ID);
             }
 
             return false;
@@ -82,13 +102,30 @@ namespace {
         const std::optional<std::int32_t> killer_points_word = legacy_word(row, KILLER_POINTS);
         const std::optional<std::int32_t> victim_points_word = legacy_word(row, VICTIM_POINTS);
         PkillRecord record;
-        record.killer = domain_ids::PersistentId { static_cast<std::uint32_t>(killer) };
-        record.victim = domain_ids::PersistentId { static_cast<std::uint32_t>(victim) };
+        record.killer = player_reference(killer);
+        record.victim = player_reference(victim);
         record.occurred_at = *occurred_word;
         record.killer_level = static_cast<unsigned char>(row[KILLER_LEVEL]);
         record.victim_level = static_cast<unsigned char>(row[VICTIM_LEVEL]);
         record.killer_points = *killer_points_word;
         record.victim_points = *victim_points_word;
+        if (is_blank(record)) {
+            if (in_out_issues != nullptr) {
+                in_out_issues->report({ index + 1, index * ROW_BYTES },
+                    DecodeField::RECORD, DecodeReason::INVALID_VALUE);
+            }
+
+            return false;
+        }
+
+        if (in_out_issues != nullptr && !record.killer) {
+            ++in_out_issues->kills_without_player_killer;
+        }
+
+        if (in_out_issues != nullptr && !record.victim) {
+            ++in_out_issues->kills_without_victim;
+        }
+
         out_records.entries.push_back(record);
         return true;
     }
@@ -173,7 +210,7 @@ Result<KillRecords> decode_kills(std::string_view bytes)
         return decoded;
     }
 
-    if (!valid_levels(*records)) {
+    if (!valid_records(*records)) {
         return Result<KillRecords>::failure(CodecError::INVALID_RECORD);
     }
 
@@ -194,7 +231,7 @@ Result<std::string> encode_kills(const KillRecords& records, std::size_t max_byt
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
-    if (!valid_levels(records)) {
+    if (!valid_records(records)) {
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
@@ -215,7 +252,7 @@ Result<std::size_t> measure_kills(const KillRecords& records, std::size_t max_by
         return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
     }
 
-    if (!valid_levels(records)) {
+    if (!valid_records(records)) {
         return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
     }
 

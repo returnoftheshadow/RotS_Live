@@ -19,11 +19,9 @@ rots_leaf(persistence_codec
         operational_json.cpp
         canonical_int_diff.cpp
         character.cpp
-        character_direct.cpp
         character_schema_rules.cpp
         claim.cpp
         document.cpp
-        inventory_direct.cpp
         legacy_binary.cpp
         legacy_password.cpp
         legacy_player.cpp
@@ -33,6 +31,7 @@ rots_leaf(persistence_codec
         old_enchantments.cpp
         player_codec.cpp
     TESTS
+        tests/document_tests.cpp
         tests/old_enchantments_tests.cpp
         tests/operational_contract_tests.cpp
         tests/board_codec_tests.cpp

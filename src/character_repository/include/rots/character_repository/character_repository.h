@@ -136,9 +136,9 @@ public:
     // Records that the character entered the game: it becomes its account's last played one.
     [[nodiscard]] storage_ports::StoreStatus record_last_played(storage_ports::CharacterKey key);
 
-    // Gives the character new_name, as spelled, and keeps its place on the roster, belongings and
-    // history. ALREADY_EXISTS when any account lists the name, this character included. NOT_FOUND
-    // also when the character was never saved.
+    // Gives the character new_name, as spelled, and keeps its place on the roster and everything
+    // saved for it, even files that cannot be read. ALREADY_EXISTS when any account lists the name,
+    // this character included. NOT_FOUND also when the character was never saved.
     [[nodiscard]] storage_ports::StoreStatus rename_character(
         storage_ports::CharacterKey key, std::string_view new_name, std::int64_t now);
     // Removes the character from the store and the roster. One with no saved records, even one that

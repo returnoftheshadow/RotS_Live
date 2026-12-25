@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rots::account_domain {
 namespace {
@@ -122,6 +125,30 @@ TEST(Sha512CryptHasher, MatchesLinuxLibxcryptBoundaryVectors)
     const std::optional<HashedSecret> hashed_max = hasher.hash(max_secret);
     ASSERT_TRUE(hashed_max.has_value());
     EXPECT_TRUE(hasher.matches(max_secret, hashed_max->hash));
+}
+
+// Vectors from Ubuntu 22.04 crypt(3) for passwords typed in Latin-1 or UTF-8.
+TEST(Sha512CryptHasher, MatchesLinuxLibxcryptForBytesAboveAscii)
+{
+    const std::string accented = "p\xC3\xA4ssw\xF6rd\xFF\x80";
+    const std::string all_ones(65, '\xFF');
+    // Password, salt and the verifier crypt(3) returns.
+    const std::vector<std::array<std::string, 3>> vectors {
+        { accented, "$6$saltstring",
+            "$6$saltstring$fcZw73KUPw55FGHi6k4WQttI5QVlUDFkfYjhN6T0g7mRaccOwZlwqH9c6N9asQvqx4vancoFCvHGfI2ymRLao1" },
+        { all_ones, "$6$rounds=1000$saltstring",
+            "$6$rounds=1000$saltstring$71PeuR7T1tj7UD8Nz/JWwc9ToLgVQeVJnNJtVHzRWW9sl22Aeff6KxMpqlzxrrbqSppaoOtBVmV1CH/kMoEmg1" },
+    };
+    Sha512CryptHasher hasher;
+    for (const std::array<std::string, 3>& entry : vectors) {
+        const std::optional<std::string> computed = Sha512CryptHasher::compute_verifier(entry[0], entry[1]);
+        ASSERT_TRUE(computed.has_value());
+        EXPECT_EQ(*computed, entry[2]);
+        EXPECT_TRUE(hasher.matches(entry[0], entry[2]));
+    }
+
+    // Clearing the high bit of each byte must give another password.
+    EXPECT_FALSE(hasher.matches(std::string(65, '\x7F'), vectors[1][2]));
 }
 
 TEST(Sha512CryptHasher, HandlesRawSaltEquivalence)

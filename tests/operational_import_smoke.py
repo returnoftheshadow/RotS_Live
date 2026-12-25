@@ -34,7 +34,8 @@ MAIL = (
     + HEADER.pack(-1, 0, b"Ada", b"Bob", -5, b"B")
     + CONTINUATION.pack(-3, b"PRIVATE_DELETED")
 )
-# Four historical rows with distinct levels, point changes and expiry dates.
+# Six historical rows with distinct levels, point changes and expiry dates. The last two store 0 for
+# the killer and for the victim, which names no player.
 KILL = struct.Struct("<iiiBB2xii")
 # Preserve all rows in chronological order even if gameplay would expire them.
 HISTORY = (
@@ -42,6 +43,8 @@ HISTORY = (
     + KILL.pack(0, 42, 513, 7, 1, 900, -200)
     + KILL.pack(345600, 42, 513, 0, 2, 300, -100)
     + KILL.pack(259200, 513, 42, 0, 2, 300, -100)
+    + KILL.pack(345601, 0, 42, 12, 30, 480, -480)
+    + KILL.pack(345602, 513, 0, 12, 30, 480, -480)
 )
 # Insert in reverse order on the second run to vary directory enumeration.
 SOURCES = {
@@ -95,7 +98,9 @@ EXPECTED = {
         b'{"killer":42,"victim":513,"occurred_at":0,"killer_level":7,"victim_level":1,"killer_points":900,"victim_points":-200},'
         b'{"killer":513,"victim":42,"occurred_at":86400,"killer_level":7,"victim_level":1,"killer_points":500,"victim_points":-100},'
         b'{"killer":513,"victim":42,"occurred_at":259200,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100},'
-        b'{"killer":42,"victim":513,"occurred_at":345600,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100}]}'
+        b'{"killer":42,"victim":513,"occurred_at":345600,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100},'
+        b'{"victim":42,"occurred_at":345601,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480},'
+        b'{"killer":513,"occurred_at":345602,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480}]}'
     ),
     "badsites.json": (
         b'{"schema_version":1,"entries":['
@@ -203,7 +208,7 @@ def mixed(tool: Path, root: Path) -> None:
             (source / "misc/crimelist").write_bytes(b"PRIVATE_UNUSED")
 
         report = invoke(tool, source, destination, 0)
-        assert b"posts=2 letters=3 kills=4 bans=3" in report, "wrong record counts"
+        assert b"posts=2 letters=3 kills=6 bans=3" in report, "wrong record counts"
         skips = b"".join(
             b"SKIP boards file=boards/" + name + b" reason=" + reason + b"\n"
             for name, reason in (
@@ -218,6 +223,7 @@ def mixed(tool: Path, root: Path) -> None:
         )
         assert skips in report, "wrong skipped board notices"
         assert b" drafts=0 ignored_blocks=0 skipped_files=4\n" in report, "wrong skipped file count"
+        assert b" kills_without_player_killer=1 kills_without_victim=1 " in report, "wrong count of absent players"
         assert report.count(b"reason=ABSENT") == 23, "wrong absent board count"
         actual = contents(destination)
         assert actual.keys() == EXPECTED.keys(), "wrong output inventory"
@@ -239,7 +245,7 @@ def mixed(tool: Path, root: Path) -> None:
         struct.pack_into("<i", history, 56, -1)
         (source / "misc/pklist").write_bytes(history)
         combined = invoke(tool, source, rejected, 1)
-        assert b"row=3 byte=56 field=victim reason=NONPOSITIVE_ID" in combined
+        assert b"row=3 byte=56 field=victim reason=NEGATIVE_ID" in combined
         assert b"group=4" in combined and b"UNKNOWN_BAN_LEVEL" in combined
 
         (source / "misc/badsites").write_bytes(b"all " + b"x" * 51 + b" 5 Ada\n")
@@ -326,17 +332,18 @@ def closed_pipe_players(tool: Path, root: Path) -> None:
         return
 
     source = root / "players-pipe-input"
+    for folder in ("players", "plrobjs"):
+        for letters in ("A-E", "F-J", "K-O", "P-T", "U-Z"):
+            (source / folder / letters).mkdir(parents=True)
     players = {
         "players/F-J/frodo.20.1.42.1700000000.0": (b"Frodo", b"42"),
         "players/A-E/bilbo.20.1.43.1700000000.0": (b"Bilbo", b"43"),
     }
     for name, (character, number) in players.items():
         path = source / name
-        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"#player\nversion     1\nname        " + character
                          + b"\nlevel       20\nidnum       " + number + b"\nend\n")
     damaged = source / "plrobjs/A-E/bilbo.obj"
-    damaged.parent.mkdir(parents=True)
     damaged.write_bytes(b"damaged")
     destination = root / "players-closed-pipe"
     destination.mkdir(mode=0o700)

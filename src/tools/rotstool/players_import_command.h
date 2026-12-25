@@ -12,7 +12,7 @@ namespace rotstool {
 inline constexpr std::string_view PLAYERS_IMPORT_USAGE
     = "usage: rotstool players import --source <snapshot> --destination <scratch>\n"
       "                               --producer jammy-i386 [--accept-held <count>]\n"
-      "                               [--without accounts|plrobjs|exploits]...\n"
+      "                               [--without <folder>]...\n"
       "\n"
       "Converts a frozen, offline copy of the game's lib directory. Use absolute, separate\n"
       "directories, and prepare an empty private destination. Confirm the 32-bit little-endian\n"
@@ -20,8 +20,10 @@ inline constexpr std::string_view PLAYERS_IMPORT_USAGE
       "Characters no account owns go to unclaimed/ with a hash of their old password.\n"
       "Damaged characters are held out and listed. Publishing without them needs --accept-held\n"
       "with their exact number.\n"
-      "A copy that leaves out a folder needs --without for it. Without accounts, characters that\n"
-      "belong to an account can be exported as unowned, so use that only for a rehearsal.";
+      "A copy that leaves out accounts, plrobjs, exploits or one of their letter folders needs one\n"
+      "--without for each, such as --without plrobjs or --without accounts/P-T. Without an accounts\n"
+      "folder, characters that belong to an account can be exported as unowned, so use that only\n"
+      "for a rehearsal.";
 
 // Converts one snapshot into a verified private copy. Returns a publication_exit code, or
 // EXIT_CODE_USAGE after printing the usage to err.
