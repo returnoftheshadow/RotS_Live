@@ -386,16 +386,50 @@ take one of their names.
 
 | Read from the snapshot | Notes |
 | --- | --- |
-| `players/` | Required. Current characters in the letter folders. |
-| `accounts/` | Required. A damaged account, a damaged vault or a folder without its `account.json` refuses the whole import, because its characters could look unowned. |
-| `plrobjs/`, `exploits/` | Required. Without them every character would lose its belongings or history. |
-| `players/ZZZ/`, `legacy_archive/` | Counted, never opened. |
+| `players/` | Required, with its letter folders `A-E`, `F-J`, `K-O`, `P-T` and `U-Z`. Current characters. |
+| `accounts/` | Required, with the same letter folders and `ZZZ`, which holds accounts whose email does not start with a letter. A damaged account, a damaged vault or an account folder without its `account.json`, even an empty one, refuses the whole import, because its characters could look unowned. |
+| `plrobjs/`, `exploits/` | Required, with the same letter folders as `players/`. Without them characters would lose their belongings or history. |
+| `players/ZZZ/`, `plrobjs/ZZZ/`, `exploits/ZZZ/`, `legacy_archive/` | Counted, never opened, and may be missing. |
 
-If the copy leaves out `accounts/`, `plrobjs/` or `exploits/` on purpose, confirm it
-with `--without accounts`, `--without plrobjs` or `--without exploits`, one flag per
-folder. The other folders have no such flag. **Use `--without accounts` only for a rehearsal.** Characters that belong
-to an account can then be exported as unowned, and anyone who knows such a
-character's old password could later claim it.
+#### Missing folders
+
+The run names every missing folder at once and publishes nothing:
+
+```text
+ERROR source players file=accounts/P-T reason=REQUIRED_SOURCE_DIRECTORY_MISSING
+```
+
+Look at the original first. A folder that exists there was lost while copying, so copy
+again. If the original has no such folder either, confirm it with `--without <folder>`,
+one flag per folder, such as `--without accounts/P-T` or `--without plrobjs`.
+Confirming a whole folder covers its letter folders. Confirming a folder that exists is
+refused.
+
+- **`accounts/`:** the game makes a letter folder when it first saves an account there, so
+  an original can lack one.
+- **`plrobjs/` and `exploits/`:** `make setup` makes these letter folders and the game never
+  does, so a missing one usually means an incomplete copy.
+- **`players/`:** there is no flag for it or its letter folders, because a copy that lacks
+  characters is of no use. The game never makes them either. If the original really lacks
+  one, make that folder, empty, in the copy.
+
+**Use `--without accounts`, or one of its letter folders, only for a rehearsal** unless the
+original lacks the folder too. Characters that belong to an account can otherwise be
+exported as unowned, and anyone who knows such a character's old password could later
+claim it.
+
+#### An account folder without its record
+
+```text
+ERROR validate players file=accounts/P-T/tester@example.com/ reason=MISSING_ACCOUNT
+```
+
+A name that ends in `/` is a folder that holds nothing. The copy may have lost its files,
+for example because the copying user could not read them. Compare it with the original:
+
+- If the original folder holds files, copy again as a user who can read them.
+- If the original folder is empty too, the game was stopped while it created the account.
+  Remove the folder from the copy only.
 
 Run the tool as the user who owns the destination, never as root.
 
@@ -424,21 +458,23 @@ HELD players file=plrobjs/A-E/bilbo.obj character=bilbo reason=INVALID_INVENTORY
 ```
 
 Inspect them, then repeat the run with `--accept-held` and the exact number
-from `held=` in the summary. Any other number is refused, so a new problem
-cannot pass unnoticed. Held characters exist only in the snapshot, so keep it. An
-account's published list still names its held characters.
+from `held=` in the summary. Any other number is refused. **The number belongs to
+this copy only.** Only the count is compared, so in a newer copy another character
+could take the place of one you reviewed. Review the list again for each copy. Held
+characters exist only in the snapshot, so keep it. An account's published list still
+names its held characters.
 
 | Reason | Meaning |
 | --- | --- |
 | `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file cannot be converted without loss. |
-| `AMBIGUOUS_VERSION` | Several versioned player files share the name. |
+| `AMBIGUOUS_VERSION` | Several versioned player files share the name, or a file in `players/` that was refused as `UNEXPECTED_FILE` has it. That file could be the character's latest save. |
 | `NAME_CONFLICT` | The file names another character. |
-| `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. |
+| `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. When the line names an older file in `players/`, that file has another ID, so it belongs to another player of the same name unless an immortal changed the ID. |
 | `MISSING_PLAYER` | An account lists a character with no player file. |
 | `POSSIBLY_OWNED` | No account lists the character, but a file in an account's folder has its name. Find its owner before anyone can claim it. |
 | `STRAY_FILE` | An account lists the character, and an unused file in an account's folder has its name. Its belongings may be in the wrong place. |
 | `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
-| `UNEXPECTED_FILE` | The game would not have written this file there. In an account's folder, it may be a character that lost its place on the list. |
+| `UNEXPECTED_FILE` | The game would not have written this file there. In `players/`, a character it names is held as well, unless its account has its own copy. In an account's folder, it may be a character that lost its place on the list. |
 
 A line that starts with `RESCUED` is a published character whose own items were
 complete but whose later data was cut off. `lost=` names what is missing:

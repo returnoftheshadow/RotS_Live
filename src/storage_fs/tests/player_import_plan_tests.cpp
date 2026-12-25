@@ -426,6 +426,28 @@ namespace {
             { frodo, { folder + "vault_light.json", "{}" } }, 2, Reason::MISSING_ACCOUNT);
     }
 
+    TEST(PlayerImportPlan, RefusesAnAccountFolderThatHoldsNoFileTheServerReads)
+    {
+        const SnapshotFile frodo { player_key("frodo", 42), player_text("Frodo", 42) };
+        const std::string folder(ACCOUNT_FOLDER);
+        for (const std::string& key : { folder, folder + "old/", folder + ".swp", folder + ".old/" }) {
+            SCOPED_TRACE(key);
+            expect_refused({ frodo, { key, "" } }, 2, Reason::MISSING_ACCOUNT);
+        }
+    }
+
+    TEST(PlayerImportPlan, IgnoresEmptyFoldersThatAreNotAccounts)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json("") },
+            { folder + "old/", "" }, { "accounts/A-E/", "" }, { "players/F-J/", "" },
+            { "players/F-J/frodo.bak/", "" }, { "plrobjs/ZZZ/", "" }, { "legacy_archive/", "" } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.unrelated, 0u);
+        EXPECT_EQ(plan.counts.archived, 0u);
+        EXPECT_EQ(plan.outputs.size(), 1u);
+    }
+
     TEST(PlayerImportPlan, NeverPublishesAConversionBackupThatMayHoldAPassword)
     {
         const std::string folder(ACCOUNT_FOLDER);
@@ -522,8 +544,10 @@ namespace {
 
     TEST(PlayerImportPlan, IgnoresHiddenFilesAsTheServerDoes)
     {
+        const std::string folder(ACCOUNT_FOLDER);
         const PlayerImportPlan plan = planned({ { "accounts/A-E/.DS_Store", "x" },
-            { std::string(ACCOUNT_FOLDER) + ".swp", "x" }, { "players/A-E/.DS_Store", "x" } });
+            { folder + "account.json", account_json("") }, { folder + ".swp", "x" },
+            { "players/A-E/.DS_Store", "x" } });
         EXPECT_TRUE(plan.held.empty());
         EXPECT_EQ(plan.counts.unrelated, 3u);
     }
@@ -536,6 +560,8 @@ namespace {
         EXPECT_FALSE(import_reads("players/ZZZ/gone"));
         EXPECT_FALSE(import_reads("players/temp"));
         EXPECT_FALSE(import_reads("legacy_archive/A-E/bilbo"));
+        EXPECT_FALSE(import_reads("players/A-E/"));
+        EXPECT_FALSE(import_reads("accounts/A-E/"));
     }
 
     TEST(PlayerImportPlan, RefusesDamagedAccountsBecauseTheirCharactersCouldLookUnowned)
@@ -609,6 +635,92 @@ namespace {
             const bool unexpected
                 = !plan.held.empty() && plan.held.front().reason == HoldReason::UNEXPECTED_FILE;
             EXPECT_EQ(!unexpected, name_case.taken) << name_case.file;
+        }
+    }
+
+    TEST(PlayerImportPlan, HoldsALegacyCharacterThatARefusedPlayerFileNames)
+    {
+        // Any of these could be a newer save than the file the import would convert.
+        const std::vector<std::string> refused_files {
+            "players/F-J/frodo..1.42.1700000000.0",
+            "players/F-J/frodo.20.1.0.1700000000.0",
+            "players/F-J/frodo.20.1.42.1700000000.-5",
+            "players/F-J/frodo.bak",
+            "players/F-J/Frodo.20.1.42.1700000000.0",
+            "players/A-E/frodo.20.1.42.1700000000.0",
+        };
+        const std::string folder(ACCOUNT_FOLDER);
+        for (const std::string& refused_file : refused_files) {
+            for (const std::string& legacy_file : { std::string("players/F-J/frodo"), player_key("frodo", 42) }) {
+                for (const std::string_view characters : { "", R"("frodo")" }) {
+                    SCOPED_TRACE(refused_file + " beside " + legacy_file);
+                    const PlayerImportPlan plan
+                        = planned({ { folder + "account.json", account_json(characters) },
+                            { legacy_file, player_text("Frodo", 42) },
+                            { refused_file, player_text("Frodo", 42) },
+                            { player_key("sam", 43), player_text("Sam", 43) } });
+                    ASSERT_EQ(plan.held.size(), 2u);
+                    EXPECT_EQ(plan.held[0].position, 3u);
+                    EXPECT_EQ(plan.held[0].reason, HoldReason::UNEXPECTED_FILE);
+                    EXPECT_EQ(plan.held[1].position, 3u);
+                    EXPECT_EQ(plan.held[1].reason, HoldReason::AMBIGUOUS_VERSION);
+                    EXPECT_EQ(plan.held[1].character, "frodo");
+                    EXPECT_EQ(plan.counts.owned, 0u);
+                    EXPECT_EQ(plan.counts.unclaimed, 1u);
+                }
+            }
+        }
+    }
+
+    TEST(PlayerImportPlan, PublishesACharacterFromItsAccountsCopyBesideARefusedPlayerFile)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { "players/F-J/frodo..1.42.1700000000.0", player_text("Frodo", 42) } });
+        expect_held(plan, 3, HoldReason::UNEXPECTED_FILE);
+        EXPECT_EQ(plan.counts.owned, 1u);
+    }
+
+    TEST(PlayerImportPlan, HoldsACharacterWhoseOlderLegacyFileIsAnotherPlayers)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const SnapshotFile account { folder + "account.json", account_json(R"("sam")") };
+        const SnapshotFile current { folder + "sam.character.json", character_json("Sam", 43) };
+        const SnapshotFile versioned { player_key("sam", 99), "unreadable" };
+        const SnapshotFile flat { "players/P-T/sam", player_text("Sam", 99) };
+        const std::vector<Snapshot> snapshots {
+            { account, current, versioned },
+            { account, current, flat },
+            { account, { player_key("sam", 43), player_text("Sam", 43) }, flat },
+        };
+        for (const Snapshot& snapshot : snapshots) {
+            SCOPED_TRACE(snapshot.back().key);
+            const PlayerImportPlan plan = planned(snapshot);
+            EXPECT_EQ(plan.counts.owned, 0u);
+            EXPECT_EQ(plan.counts.leftovers, 0u);
+            expect_held(plan, 3, HoldReason::ID_CONFLICT);
+        }
+    }
+
+    TEST(PlayerImportPlan, CountsOlderLegacyFilesOfTheSamePlayerAsLeftovers)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const std::string without_id = "#player\nversion     1\nname        Sam\nlevel       3\nend\n";
+        const std::vector<SnapshotFile> older_files {
+            { player_key("sam", 43), player_text("Sam", 43) },
+            { "players/P-T/sam", player_text("Sam", 43) },
+            { "players/P-T/sam", player_text("Sam", 0) },
+            { "players/P-T/sam", without_id },
+            { "players/P-T/sam", "" },
+        };
+        for (const SnapshotFile& older_file : older_files) {
+            SCOPED_TRACE(older_file.key + ": " + older_file.bytes);
+            const PlayerImportPlan plan = planned({ { folder + "account.json", account_json(R"("sam")") },
+                { folder + "sam.character.json", character_json("Sam", 43) }, older_file });
+            EXPECT_TRUE(plan.held.empty());
+            EXPECT_EQ(plan.counts.owned, 1u);
+            EXPECT_EQ(plan.counts.leftovers, 1u);
         }
     }
 

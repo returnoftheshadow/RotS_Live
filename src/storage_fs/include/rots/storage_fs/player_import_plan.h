@@ -21,9 +21,11 @@ enum class HoldReason {
     INVALID_PLAYER, // The player file cannot be converted without loss.
     INVALID_INVENTORY, // The object file cannot be converted or rescued.
     INVALID_EXPLOITS, // The exploit history cannot be converted without loss.
-    AMBIGUOUS_VERSION, // More than one versioned player file.
+    // More than one versioned player file, or a refused player file with the character's name.
+    AMBIGUOUS_VERSION,
     NAME_CONFLICT, // The player file names another character.
-    ID_CONFLICT, // Its player ID differs from the file name's or is another character's.
+    // Its player ID differs from the file name's or an older file's, or is another character's.
+    ID_CONFLICT,
     POSSIBLY_OWNED, // No account lists it, but a file in an account's folder has its name.
     STRAY_FILE, // An account lists it, and an unused file in an account's folder has its name.
     UNPORTABLE_NAME, // The name is reserved on some systems, so it cannot be published.
@@ -76,7 +78,7 @@ struct PlayerImportRefusal {
     enum class Reason {
         DUPLICATE_KEY, // A later input repeats a path.
         INVALID_ACCOUNT, // An account record is damaged, misplaced or lists an impossible path.
-        MISSING_ACCOUNT, // An account's folder has files but no account record.
+        MISSING_ACCOUNT, // An account's folder has no account record, whatever else it holds.
         SHARED_ACCOUNT, // Two records claim one account name or email.
         SHARED_CHARACTER, // Two accounts, or one twice, list the same character.
         INVALID_VAULT, // A vault cannot be read without loss.
@@ -91,15 +93,16 @@ struct PlayerImportRefusal {
 using ClaimHasher = std::function<std::optional<std::string>(std::string_view password)>;
 
 // True when the import needs the contents of the snapshot file at key. It only counts the rest,
-// such as deleted characters.
+// such as deleted characters. False for an empty folder.
 [[nodiscard]] bool import_reads(std::string_view key);
 
 // Plans the import of one complete, frozen copy of the game's player data into the folders the
 // game uses. Characters no account owns go to unclaimed/ with a claim file.
 //
 // A damaged character is held out whole and does not stop the others. A damaged or missing
-// account record refuses the plan. A whole missing folder cannot be noticed here, so the caller
-// must confirm that none is.
+// account record refuses the plan. The snapshot must list every empty folder below accounts/ (see
+// SnapshotFile::key), because an account folder that lost its files refuses the plan too. A missing
+// folder cannot be noticed here, so the caller must confirm that none is.
 [[nodiscard]] outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> plan_player_import(
     const std::vector<SnapshotFile>& snapshot, const ClaimHasher& hash_password);
 

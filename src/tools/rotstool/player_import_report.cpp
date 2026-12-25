@@ -95,11 +95,14 @@ void PlayerImportReport::reject(std::string_view reason) noexcept
     failures.append({ current, reason, { }, { }, 0 });
 }
 
-void PlayerImportReport::reject(const PlayerSnapshotReader::Problem& problem) noexcept
+void PlayerImportReport::reject(
+    const std::vector<PlayerSnapshotReader::Problem>& problems) noexcept
 {
-    InputName name;
-    name.assign(problem.file);
-    failures.append({ current, problem.reason, name, { }, problem.system });
+    for (const PlayerSnapshotReader::Problem& problem : problems) {
+        InputName name;
+        name.assign(problem.file);
+        failures.append({ current, problem.reason, name, { }, problem.system });
+    }
 }
 
 void PlayerImportReport::reject(
