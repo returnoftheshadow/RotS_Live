@@ -2,6 +2,9 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
 
 TEST(GetNumber, SplitsALeadingOrdinalFromTheKeywordInPlace)
 {
@@ -117,6 +120,51 @@ TEST(OneArgument, SkipsAllFillWordsAndReturnsTheOriginalDelimiter)
     char word[64];
     EXPECT_EQ(input + sizeof(input) - sizeof(" rest"), one_argument(input, word));
     EXPECT_STREQ("mix", word);
+}
+
+TEST(TakeNextWord, ReturnsEachWordInLowerCaseWithoutTheFillWords)
+{
+    std::string_view rest = "  Sword FROM the\tRack";
+
+    EXPECT_EQ("sword", take_next_word(rest));
+    EXPECT_EQ(" FROM the\tRack", rest) << "What is left starts at the delimiter.";
+    EXPECT_EQ("rack", take_next_word(rest));
+    EXPECT_EQ("", rest);
+    EXPECT_EQ("", take_next_word(rest)) << "There is no word at the end of the text.";
+}
+
+TEST(TakeNextWord, StopsAtTheEndOfAViewWithNoTerminator)
+{
+    const std::string_view line = "key lever";
+    std::string_view rest = line.substr(0, 5);
+
+    EXPECT_EQ("key", take_next_word(rest));
+    EXPECT_EQ("l", take_next_word(rest));
+    EXPECT_EQ("", rest);
+}
+
+TEST(TakeNextWord, GivesTheWordAndRestThatOneArgumentGives)
+{
+    std::vector<std::string> lines = { "", "   ", "sword", "  Sword shield", "in the bag", "IN from with the on at TO MiX rest",
+        "the", "to  ", "then the", "'bob' rest", "in 'bob' rest", "bob's sword", "sword 'shield", "'",
+        " \t\n\v\f\rSword\tshield", "2.sword all.shield", "caf\xE9 \xC9" };
+    // Every byte before, inside and after a word.
+    for (int value = 1; value <= 255; ++value) {
+        const std::string byte(1, static_cast<char>(value));
+        lines.push_back(byte + "Sword" + byte + "shield " + byte);
+    }
+
+    for (const std::string& line : lines) {
+        std::string argument = line;
+        std::vector<char> word(line.size() + 2, 'z');
+        const char* const expected_rest = one_argument(argument.data(), word.data());
+
+        std::string_view rest = line;
+        const std::string taken = take_next_word(rest);
+
+        EXPECT_EQ(word.data(), taken) << "line: " << testing::PrintToString(line);
+        EXPECT_EQ(expected_rest, rest) << "line: " << testing::PrintToString(line);
+    }
 }
 
 TEST(FillWord, MatchesInAnyCaseAndLowersTheWordInPlace)
