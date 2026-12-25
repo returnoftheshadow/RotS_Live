@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -733,4 +734,80 @@ TEST(JsonUtils, AssignParsedAndStatusHelpersPropagateSuccessAndFailure)
     EXPECT_EQ(preserved.error()->code, JsonErrorCode::TYPE_MISMATCH);
     EXPECT_EQ(preserved.error()->message, "not int");
     EXPECT_EQ(target, 42);
+}
+
+TEST(JsonUtils, ReportStatusGivesTheMessageOnFailureAndEmptiesItOnSuccess)
+{
+    std::string message = "earlier message";
+    EXPECT_TRUE(rots::json::report_status(rots::json::json_ok(), &message));
+    EXPECT_EQ(message, "");
+
+    const JsonStatus failed = rots::json::callback_failure("invalid slot");
+    EXPECT_FALSE(rots::json::report_status(failed, &message));
+    EXPECT_EQ(message, "invalid slot");
+
+    EXPECT_TRUE(rots::json::report_status(rots::json::json_ok(), nullptr));
+    EXPECT_FALSE(rots::json::report_status(failed, nullptr));
+}
+
+namespace {
+
+// Reads json as one Value into out_value and returns the status with the unread text.
+template <class Value>
+std::pair<JsonStatus, std::string> read_one(std::string_view json, Value& out_value)
+{
+    JsonReader reader(json);
+    JsonStatus status = reader.read_into(out_value);
+    return { std::move(status), std::string(reader.remaining()) };
+}
+
+} // namespace
+
+TEST(JsonUtils, ReadIntoUsesTheParserThatMatchesTheTargetType)
+{
+    std::string text;
+    EXPECT_TRUE(read_one(R"("a\"b")", text).first);
+    EXPECT_EQ(text, "a\"b");
+
+    bool flag = false;
+    EXPECT_TRUE(read_one("true", flag).first);
+    EXPECT_TRUE(flag);
+
+    int number = 0;
+    EXPECT_TRUE(read_one("-2147483648", number).first);
+    EXPECT_EQ(number, std::numeric_limits<int>::min());
+
+    long long_number = 0;
+    EXPECT_TRUE(read_one("-42", long_number).first);
+    EXPECT_EQ(long_number, -42);
+
+    std::int64_t signed_number = 0;
+    EXPECT_TRUE(read_one("-9223372036854775808", signed_number).first);
+    EXPECT_EQ(signed_number, std::numeric_limits<std::int64_t>::min());
+
+    std::uint64_t unsigned_number = 0;
+    EXPECT_TRUE(read_one("18446744073709551615", unsigned_number).first);
+    EXPECT_EQ(unsigned_number, std::numeric_limits<std::uint64_t>::max());
+
+    std::vector<std::string> names;
+    EXPECT_TRUE(read_one(R"(["one", "two"])", names).first);
+    EXPECT_EQ(names, (std::vector<std::string> { "one", "two" }));
+}
+
+TEST(JsonUtils, ReadIntoLeavesTheTargetUnchangedAndReturnsTheParseError)
+{
+    int number = 7;
+    const std::pair<JsonStatus, std::string> too_large = read_one("2147483648", number);
+    ASSERT_FALSE(too_large.first);
+    EXPECT_EQ(too_large.first.error()->code, JsonErrorCode::OVERFLOW_ERROR);
+    EXPECT_EQ(too_large.first.error()->message, "Integer value is out of range.");
+    EXPECT_EQ(too_large.second, "2147483648");
+    EXPECT_EQ(number, 7);
+
+    std::vector<std::string> names = { "kept" };
+    const std::pair<JsonStatus, std::string> wrong_element = read_one(R"(["one", 2])", names);
+    ASSERT_FALSE(wrong_element.first);
+    EXPECT_EQ(wrong_element.first.error()->code, JsonErrorCode::TYPE_MISMATCH);
+    EXPECT_EQ(wrong_element.first.error()->message, "Expected string value.");
+    EXPECT_EQ(names, std::vector<std::string> { "kept" });
 }

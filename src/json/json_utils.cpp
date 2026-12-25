@@ -315,6 +315,41 @@ JsonResult<std::vector<std::string>> JsonReader::parse_string_array()
     return JsonResult<std::vector<std::string>>::success(std::move(values));
 }
 
+JsonStatus JsonReader::read_into(std::string& out_value)
+{
+    return assign_parsed(parse_string(), out_value);
+}
+
+JsonStatus JsonReader::read_into(bool& out_value)
+{
+    return assign_parsed(parse_bool(), out_value);
+}
+
+JsonStatus JsonReader::read_into(int& out_value)
+{
+    return assign_parsed(parse_integer(), out_value);
+}
+
+JsonStatus JsonReader::read_into(long& out_value)
+{
+    return assign_parsed(parse_long(), out_value);
+}
+
+JsonStatus JsonReader::read_into(long long& out_value)
+{
+    return assign_parsed(parse_signed_token<long long>(input_text, position), out_value);
+}
+
+JsonStatus JsonReader::read_into(std::uint64_t& out_value)
+{
+    return assign_parsed(parse_uint64(), out_value);
+}
+
+JsonStatus JsonReader::read_into(std::vector<std::string>& out_value)
+{
+    return assign_parsed(parse_string_array(), out_value);
+}
+
 JsonStatus JsonReader::skip_value()
 {
     skip_whitespace();
