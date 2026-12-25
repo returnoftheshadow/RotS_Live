@@ -36,6 +36,9 @@ legacy warnings and reject ignored results in shared objects as well as test sou
 * GNU Make includes named `component.mk` fragments explicitly. A wildcard could pick
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.
+* GNU Make puts every component object in one archive, `src/libcomponents.a`, and links the older
+  server code's objects directly. As in the CMake build, component code the server never calls
+  stays out of `ageland`.
 
 ## Before moving code in any migration phase
 
@@ -575,9 +578,10 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   as `AccountService`, so a rule has one copy. The service reads and writes
   accounts through the storage interfaces. The host supplies random codes and
   mail through `SecretSource` and `EmailDelivery`, and may supply password
-  hashing through `PasswordHasher`; `account_domain` also ships the portable
-  `Sha512CryptHasher` (`$6$`) implementation so `rotstool` runs without
-  `<crypt.h>` or `libcrypt` and future server migration can share it.
+  hashing through `PasswordHasher`. `Sha512CryptHasher` (`$6$`) is for the
+  offline tool only: with it, `rotstool` runs without `<crypt.h>` or `libcrypt`.
+  The live server keeps the system's `crypt()`, so no password hashing of our own
+  runs there.
   Its errors distinguish cases a player must not see. To a caller who has not
   signed in, answer every error as for an unknown address. Only `authenticate`
   signs a player in: confirming a code or finishing a reset succeeds for a
