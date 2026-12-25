@@ -38,13 +38,14 @@ def optimization_level(words: Iterable[str]) -> str:
 def optimization_levels(commands: Iterable[str], sources: Iterable[str]) -> dict[str, str]:
     """Return the optimization option that commands compile each of sources with.
 
-    Raise ValueError when no command compiles a source.
+    Commands with -DTESTING compile a source again for its tests and do not count. Raise ValueError
+    when no other command compiles a source.
     """
     levels = {}
     remaining = set(sources)
     for command in commands:
         words = shlex.split(command)
-        if "-c" not in words:
+        if "-c" not in words or "-DTESTING" in words:
             continue
 
         level = optimization_level(words)

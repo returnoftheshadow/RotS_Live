@@ -185,7 +185,7 @@ def symbol_edges(objects: Mapping[Path, str]) -> set[tuple[str, str, str]]:
         symbol, kind, *_ = fields.split()
         if kind in ("U", "w", "v"):
             references.append((source, symbol))
-        elif kind in ("T", "B", "D", "R", "S", "G", "C", "W", "V"):
+        elif kind in ("T", "B", "D", "R", "S", "G", "C", "W", "V", "u"):
             providers[symbol].add(source)
 
     edges = set()

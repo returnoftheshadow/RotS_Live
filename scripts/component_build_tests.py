@@ -161,6 +161,15 @@ class ComponentBuildTest(unittest.TestCase):
                     self.assertEqual({"first": {"first.cpp -> second symbol call"}},
                                      graph.observe_dependencies(*arguments))
 
+    @mock.patch.object(graph.subprocess, "check_output")
+    def test_every_kind_of_global_definition_is_a_provider(self, listing: mock.Mock) -> None:
+        objects = {Path("first.o"): "first.cpp", Path("second.o"): "second.cpp"}
+        # GCC marks the static data of templates and inline functions "u", as GNU unique.
+        for kind in ("T", "B", "D", "R", "S", "G", "C", "W", "V", "u"):
+            with self.subTest(kind=kind):
+                listing.return_value = f"first.o: shared U\nsecond.o: shared {kind} 0 4\n"
+                self.assertEqual({("first.cpp", "second.cpp", "shared")}, graph.symbol_edges(objects))
+
     def test_only_public_headers_flow_through_a_dependency(self) -> None:
         components, owners, _ = self.manifest(
             "consumer|2|A|consumer.cpp|api||\napi|1|A|api.cpp|values,internal||values\n"
@@ -687,6 +696,17 @@ class ComponentBuildTest(unittest.TestCase):
         self.assertEqual({"json/json_reader.cpp": "-O2", "mob_progs/banker.cpp": "-O0"}, cmake_levels)
         # The last option wins, as it does in the compiler.
         self.assertEqual({"json/json_reader.cpp": "-O0", "mob_progs/banker.cpp": "-O2"}, make_levels)
+
+    def test_optimization_levels_ignore_the_copies_compiled_for_tests(self) -> None:
+        production = "g++ -O2 -g -o banker.o -c /work/src/mob_progs/banker.cpp"
+        for_tests = "g++ -DTESTING -g -o test_banker.o -c /work/src/mob_progs/banker.cpp"
+        sources = ["mob_progs/banker.cpp"]
+        for commands in ([production, for_tests], [for_tests, production]):
+            with self.subTest(commands=commands):
+                self.assertEqual({"mob_progs/banker.cpp": "-O2"},
+                                 parity.optimization_levels(commands, sources))
+        with self.assertRaisesRegex(ValueError, "banker.cpp"):
+            parity.optimization_levels([for_tests], sources)
 
     def test_optimization_levels_reject_a_source_that_no_command_compiles(self) -> None:
         with self.assertRaisesRegex(ValueError, "zone.cpp"):
