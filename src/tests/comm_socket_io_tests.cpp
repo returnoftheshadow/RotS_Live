@@ -381,6 +381,57 @@ TEST(ProcessInput, APasswordThatLooksLikeAHistorySubstitutionIsPassedOnUnchanged
     EXPECT_STREQ(connection.descriptor.output, "");
 }
 
+// Skipping the rest of a line that was too long used to run past the end of the new text into
+// what earlier input had left in the buffer, so an old command could run again.
+TEST(ProcessInput, AnUnfinishedLineThatIsTooLongDoesNotRunAnOldLineAgain)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string longest_kept_line(MAX_INPUT_LENGTH - 2, 'a');
+    socket.queue_input(std::string(300, 'a') + "\nsay ghost\n");
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    ASSERT_EQ(connection.next_queued_line(), longest_kept_line);
+    ASSERT_EQ(connection.next_queued_line(), "say ghost");
+
+    socket.queue_input("look\n" + std::string(280, 'b'));
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
+    EXPECT_EQ(connection.next_queued_line(), "") << "text left over from earlier input must not run";
+    EXPECT_STREQ(connection.descriptor.buf, "") << "no earlier input may be left waiting";
+}
+
+TEST(ProcessInput, TheRestOfAnUnfinishedLineThatIsTooLongRunsAsItsOwnLine)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look\n" + std::string(280, 'b'));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    ASSERT_EQ(connection.next_queued_line(), "look");
+    ASSERT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
+
+    socket.queue_input("north\nflee\n");
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "north");
+    EXPECT_EQ(connection.next_queued_line(), "flee");
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+TEST(ProcessInput, SkipsTheRestOfAFinishedLineThatIsTooLong)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input(std::string(280, 'b') + "\nnorth\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
+    EXPECT_EQ(connection.next_queued_line(), "north");
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)
 {
     ScriptedSocket socket;

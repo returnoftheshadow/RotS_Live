@@ -2258,13 +2258,11 @@ int process_input(struct descriptor_data* t)
                    t->output), so just drop the notice and keep processing --
                    EAGAIN must not disconnect the player. */
 
-                // Bug: when the overflow is an unfinished tail with no newline after it, this
-                // loop passes the terminating NUL (ISNEWL('\0') is false) and scans stale
-                // t->buf bytes, possibly past the end of t->buf; the squelch below then copies
-                // that text back in as input.
-                /* skip the rest of the line */
-                for (; !ISNEWL(*(t->buf + i)); i++)
-                    ;
+                // Skip the rest of the line. When its end has not arrived yet, stop at the NUL:
+                // what follows is left over from earlier input.
+                while (*(t->buf + i) && !ISNEWL(*(t->buf + i))) {
+                    i++;
+                }
             }
 
             /* find end of entry */
