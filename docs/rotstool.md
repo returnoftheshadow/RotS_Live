@@ -538,8 +538,8 @@ In the summary, `owned` and `unclaimed` count published characters, and
 `leftovers` are older files of a character published from newer ones, and old
 `.migration.json` backups, which are never published because they can hold a
 password. `orphans` are object or exploit files of
-no current character, and `unrelated` are hidden files and files outside the
-letter folders.
+no current character, and `unrelated` are hidden files, files in hidden folders
+under `accounts/`, and files outside the letter folders.
 `owned`, `unclaimed` and the held characters must add up to the characters in
 your snapshot.
 
@@ -615,9 +615,9 @@ is off the account, so do not run the restore again.
 2. Check that each pending file is the same as the one in the newest backup, then delete the
    pending file. If one has no match in the backup, move it out of `lib` and keep it.
 
-**No account lists it, and there is no live player file and no backup.** The restore never
-ran: the game was stopped while it deleted the character. Move the `.delete-pending` files
-out of `lib`, keep them, and run the restore.
+**No account lists it, and there is no live player file.** The restore never ran: the game
+was stopped while it deleted the character. Move the `.delete-pending` files out of `lib`,
+keep them, and run the restore. A backup the message names is from an earlier restore.
 
 A run stopped before it set anything aside leaves at most an extra backup. One stopped
 between two copies can leave no file under a temporary name. The next run then says that a
