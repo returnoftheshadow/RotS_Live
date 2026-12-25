@@ -403,8 +403,8 @@ the reasons on the others. If there are new links, it changes nothing until you
 pass `--reason`. See "Recording a new link between server files" above.
 `python3 scripts/component_graph.py --base <full-commit-sha>` checks that each line
 added since that commit has a reason or a migration, and that no reason was
-deleted. Standalone (Tier A), manifest, ownership, symlink and migration errors
-always fail.
+deleted. A link covered by a migration may lose its reason. Standalone (Tier A),
+manifest, ownership, symlink and migration errors always fail.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 
