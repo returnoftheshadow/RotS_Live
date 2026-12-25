@@ -759,7 +759,7 @@ protected:
     const std::string ARCHIVED_PLAYER = make_legacy_player_text("Pippin", 55); // To be restored.
     // The character's files in the account's folder, in the order they are set aside.
     const std::vector<std::string> ACCOUNT_FILES {
-        "pippin.character.json", "pippin.objects.json", "pippin.exploits.json"
+        "pippin.character.json", "pippin.objects.json", "pippin.exploits.json", "pippin.migration.json"
     };
 
     ScopedTempDir temp; // Holds the lib.
@@ -772,6 +772,23 @@ TEST_F(InterruptedRestore, IsRunAgainWithoutHelpWhenOnlyTheBackupWasWritten)
     const RestoreRun run = restore_pippin(lib, true);
     EXPECT_EQ(run.status, rotstool::EXIT_CODE_SUCCESS) << run.errors;
     EXPECT_EQ(read_file(lib / "plrobjs/P-T/pippin.obj"), "archived-objects");
+}
+
+TEST_F(InterruptedRestore, LeavesNoneOfTheCharactersFilesInTheAccountsFolderWhenNotInterrupted)
+{
+    const RestoreRun run = restore_pippin(lib, true);
+    ASSERT_EQ(run.status, rotstool::EXIT_CODE_SUCCESS) << run.errors;
+    const std::string backup_marker = "\tbackup=";
+    const std::size_t backup_position = run.output.find(backup_marker);
+    ASSERT_NE(backup_position, std::string::npos) << run.output;
+    std::string backup_id = run.output.substr(backup_position + backup_marker.size());
+    backup_id.pop_back(); // The end of the line.
+    for (const std::string& file : ACCOUNT_FILES) {
+        EXPECT_EQ(read_file(lib / ARCHIVE / backup_id / file), account_contents(file));
+    }
+    const std::map<std::string, std::string> left = read_tree(lib / ACCOUNT);
+    EXPECT_EQ(left.size(), 1u);
+    EXPECT_EQ(left.count("account.json"), 1u);
 }
 
 TEST_F(InterruptedRestore, IsRefusedWhileALiveFileIsSetAside)

@@ -438,6 +438,34 @@ namespace {
         EXPECT_EQ(plan.counts.without_inventory, 0u);
     }
 
+    TEST(PlayerImportPlan, HoldsCharactersWhoseInventoryFoldersDifferOnlyInCase)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const char* const record = R"({"version":1,"account_name":"tester","normalized_email":)"
+                                   R"("tester@example.com","characters":["frodo","sam","pippin","merry"],"character_links":)"
+                                   R"([{"character_name":"frodo","object_path":"Old/frodo.objects.json"},)"
+                                   R"({"character_name":"sam","object_path":"old/sam.objects.json"},)"
+                                   R"({"character_name":"pippin","object_path":"other/pippin.objects.json"},)"
+                                   R"({"character_name":"merry","object_path":"other/Old/merry.objects.json"}]})";
+        const PlayerImportPlan plan = planned({ { folder + "account.json", record },
+            { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", object_save(101) },
+            { player_key("sam", 43), player_text("Sam", 43) },
+            { player_key("pippin", 44), player_text("Pippin", 44) },
+            { player_key("merry", 45), player_text("Merry", 45) } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        // Frodo's object file, and Sam's player file because he has none.
+        EXPECT_EQ(plan.held[0].character, "frodo");
+        EXPECT_EQ(plan.held[0].position, 3u);
+        EXPECT_EQ(plan.held[0].reason, HoldReason::UNPORTABLE_NAME);
+        EXPECT_EQ(plan.held[1].character, "sam");
+        EXPECT_EQ(plan.held[1].position, 4u);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::UNPORTABLE_NAME);
+        EXPECT_EQ(plan.counts.owned, 2u);
+        EXPECT_EQ(plan.outputs.count(folder + "other/pippin.objects.json"), 1u);
+        EXPECT_EQ(plan.outputs.count(folder + "other/Old/merry.objects.json"), 1u);
+    }
+
     TEST(PlayerImportPlan, RefusesAnAccountFolderWithoutItsRecord)
     {
         const SnapshotFile frodo { player_key("frodo", 42), player_text("Frodo", 42) };
@@ -631,6 +659,14 @@ namespace {
         EXPECT_FALSE(import_reads("legacy_archive/A-E/bilbo"));
         EXPECT_FALSE(import_reads("players/A-E/"));
         EXPECT_FALSE(import_reads("accounts/A-E/"));
+
+        // An account can name a hidden folder for a character's inventory.
+        EXPECT_TRUE(import_reads("accounts/P-T/tester@example.com/.old/frodo.objects.json"));
+        for (const std::string_view hidden_file : { "accounts/.DS_Store", "accounts/P-T/.DS_Store", "accounts/P-T/tester@example.com/.swp",
+                 "accounts/P-T/.trash/backup.tar", "accounts/P-T/.trash/old/account.json", "accounts/.trash/backup.json",
+                 "players/A-E/.DS_Store", "plrobjs/A-E/.bilbo.obj", "exploits/A-E/.bilbo.exploits" }) {
+            EXPECT_FALSE(import_reads(hidden_file)) << hidden_file;
+        }
     }
 
     TEST(PlayerImportPlan, RefusesDamagedAccountsBecauseTheirCharactersCouldLookUnowned)

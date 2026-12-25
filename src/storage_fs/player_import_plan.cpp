@@ -6,6 +6,7 @@
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
+#include "rots/text_formatting/ascii.h"
 #include "storage_paths.h"
 #include <algorithm>
 #include <array>
@@ -310,9 +311,32 @@ namespace {
             return true;
         }
 
+        // Find the folders for the inventories of an account's characters whose names differ only in
+        // case. Some systems cannot keep such folders apart.
+        void find_ambiguous_folders(const AccountRecord& account)
+        {
+            const std::string account_folder = game_account_folder(account.normalized_email);
+            std::map<std::string, std::string> first_spellings; // By the name in lower case.
+            for (const AccountRecord::Link& link : account.character_links) {
+                const std::string& inventory = link.object_path;
+                for (std::size_t slash = inventory.find('/'); slash != inventory.npos;
+                    slash = inventory.find('/', slash + 1)) {
+                    const std::string folder = account_folder + inventory.substr(0, slash);
+                    std::string lower_case = folder;
+                    ascii::to_lower_in_place(lower_case);
+                    const auto first = first_spellings.emplace(std::move(lower_case), folder).first;
+                    if (first->second != folder) {
+                        ambiguous_folders.insert(first->second);
+                        ambiguous_folders.insert(folder);
+                    }
+                }
+            }
+        }
+
         // Convert or copy everyone on one account's list.
         bool owned_characters(const AccountRecord& account, std::size_t position)
         {
+            find_ambiguous_folders(account);
             const std::string folder = game_account_folder(account.normalized_email);
             for (const AccountRecord::Link& link : account.character_links) {
                 Candidate character;
@@ -525,10 +549,16 @@ namespace {
 
         // Add one converted or copied file to the character. Holds it when the name cannot be
         // published everywhere.
-        static void publish(Candidate& in_out_character, const std::filesystem::path& destination,
+        void publish(Candidate& in_out_character, const std::filesystem::path& destination,
             const Input& source, std::string bytes)
         {
-            if (!detail::valid_key(destination)) {
+            bool portable = detail::valid_key(destination);
+            for (std::filesystem::path folder = destination.parent_path(); portable && !folder.empty();
+                folder = folder.parent_path()) {
+                portable = ambiguous_folders.count(folder) == 0;
+            }
+
+            if (!portable) {
                 hold(in_out_character, source.position, HoldReason::UNPORTABLE_NAME);
                 return;
             }
@@ -679,7 +709,7 @@ namespace {
 
         // Publish a JSON file unchanged once its record encodes back to the same bytes.
         template <class Record>
-        static void copy(Candidate& in_out_character, std::string_view destination,
+        void copy(Candidate& in_out_character, std::string_view destination,
             const Input& input, const Result<Record>& parsed,
             Result<std::string> (*encode)(const Record&), HoldReason reason)
         {
@@ -853,6 +883,8 @@ namespace {
         std::vector<Candidate> characters; // Every character found, held or not.
         std::set<std::string> owned; // Names on any account's list.
         std::set<std::string> account_folders; // Folders of the accounts read.
+        // Inventory folders of one account that differ only in case.
+        std::set<std::filesystem::path> ambiguous_folders;
         std::map<std::string, std::size_t> strays; // Unused account files by character name.
         // First refused file in the player folders by the character name it starts with.
         std::map<std::string, std::size_t> refused_players;
@@ -868,6 +900,10 @@ bool import_reads(std::string_view key)
     }
 
     const std::vector<std::string> components = parts(key);
+    if (hidden(components.back()) || in_hidden_account_folder(components)) {
+        return false;
+    }
+
     const std::string& top = components.front();
     if (top == "accounts") {
         return true;

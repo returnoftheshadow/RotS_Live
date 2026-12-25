@@ -246,6 +246,51 @@ TEST(LegacyCharacterArchive, FindsTheNewestAccountBackupInEitherFolderByTheNumbe
     }
 }
 
+TEST(LegacyCharacterArchive, BreaksATieBetweenAccountBackupsTheSameWayEverywhere)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path bucket = root / "legacy_archive/A-E";
+    constexpr int LARGEST_ID = 20;
+    for (int player_id = 1; player_id <= LARGEST_ID; ++player_id) {
+        write_file(bucket / "com0" / ("replaced-account-1000-" + std::to_string(player_id)) / "com0.obj", "items");
+    }
+    const legacy_archive::ArchiveOutcome<fs::path> largest_id
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(largest_id) << largest_id.error()->message;
+    EXPECT_EQ(*largest_id.value(), bucket / "com0/replaced-account-1000-20");
+
+    // The same name in both folders leaves only the path to decide.
+    write_file(bucket / "u-com0/replaced-account-1000-20/u-com0.obj", "items");
+    const legacy_archive::ArchiveOutcome<fs::path> later_path
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(later_path) << later_path.error()->message;
+    EXPECT_EQ(*later_path.value(), bucket / "u-com0/replaced-account-1000-20");
+}
+
+TEST(LegacyCharacterArchive, CountsOnlyRealFoldersAsAccountBackups)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path folder = root / "legacy_archive/P-T/pippin";
+    write_file(folder / "replaced-account-1000-42/pippin.obj", "items");
+    write_file(folder / "replaced-account-2000-42", "a file");
+    const legacy_archive::ArchiveOutcome<fs::path> beside_file
+        = legacy_archive::find_newest_account_backup(root, "pippin");
+    ASSERT_TRUE(beside_file) << beside_file.error()->message;
+    EXPECT_EQ(*beside_file.value(), folder / "replaced-account-1000-42");
+
+    std::error_code error;
+    fs::create_directory_symlink(folder / "replaced-account-1000-42", folder / "replaced-account-3000-42", error);
+    if (error) {
+        GTEST_SKIP() << "This host does not allow links: " << error.message();
+    }
+    const legacy_archive::ArchiveOutcome<fs::path> beside_link
+        = legacy_archive::find_newest_account_backup(root, "pippin");
+    ASSERT_TRUE(beside_link) << beside_link.error()->message;
+    EXPECT_EQ(*beside_link.value(), folder / "replaced-account-1000-42");
+}
+
 TEST(LegacyCharacterArchive, RefusesABundleIdFoundInBothFoldersOfACharacter)
 {
     ScopedTempDir temp;
@@ -854,6 +899,79 @@ TEST(LegacyCharacterArchive, FindsAndKeepsTheCopiesAStoppedRestoreLeft)
         = legacy_archive::find_unfinished_copies(root, "bob");
     ASSERT_TRUE(after);
     EXPECT_TRUE(after.value()->empty());
+}
+
+TEST(LegacyCharacterArchive, RestoreNeverWritesThroughWhatStandsInPlaceOfAnUnfinishedCopy)
+{
+    // What the test puts where the restore makes its unfinished copy.
+    enum class Obstacle {
+        FOLDER, // An empty folder.
+        DANGLING_LINK, // A link to a file that does not exist.
+        LINK_TO_FILE // A link to an existing file.
+    };
+    for (const Obstacle obstacle : { Obstacle::FOLDER, Obstacle::DANGLING_LINK, Obstacle::LINK_TO_FILE }) {
+        SCOPED_TRACE(static_cast<int>(obstacle));
+        ScopedTempDir temp;
+        const fs::path root = temp.path() / "lib";
+        const fs::path outside = temp.path() / "outside";
+        write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob", "player");
+        const fs::path unfinished = root / "players/A-E/.bob.restore-pending";
+        std::error_code error;
+        fs::create_directories(unfinished.parent_path(), error);
+        ASSERT_FALSE(error) << error.message();
+        if (obstacle == Obstacle::FOLDER) {
+            ASSERT_TRUE(fs::create_directory(unfinished, error)) << error.message();
+        } else {
+            if (obstacle == Obstacle::LINK_TO_FILE) {
+                write_file(outside, "someone else's");
+            }
+            fs::create_symlink(outside, unfinished, error);
+            if (error) {
+                GTEST_SKIP() << "This host does not allow links: " << error.message();
+            }
+        }
+
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "bob", "1000-1");
+        EXPECT_FALSE(path_exists(root / "players/A-E/bob"));
+        EXPECT_TRUE(path_exists(unfinished));
+        if (obstacle == Obstacle::LINK_TO_FILE) {
+            EXPECT_EQ(read_file(outside), "someone else's");
+        } else {
+            EXPECT_FALSE(path_exists(outside));
+        }
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::UNSAFE_PATH) << refused.error()->message;
+    }
+}
+
+TEST(LegacyCharacterArchive, LooksForNoUnfinishedCopiesBehindALink)
+{
+    for (const std::string linked : { "players", "players/A-E" }) {
+        SCOPED_TRACE(linked);
+        ScopedTempDir temp;
+        const fs::path root = temp.path() / "lib";
+        write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob", "player");
+        const fs::path elsewhere = temp.path() / "elsewhere" / linked;
+        write_file(temp.path() / "elsewhere/players/A-E/.bob.restore-pending", "pl");
+        const fs::path link = root / linked;
+        std::error_code error;
+        fs::create_directories(link.parent_path(), error);
+        ASSERT_FALSE(error) << error.message();
+        fs::create_directory_symlink(elsewhere, link, error);
+        if (error) {
+            GTEST_SKIP() << "This host does not allow links: " << error.message();
+        }
+
+        const legacy_archive::ArchiveOutcome<std::vector<fs::path>> found
+            = legacy_archive::find_unfinished_copies(root, "bob");
+        ASSERT_TRUE(found) << found.error()->message;
+        EXPECT_TRUE(found.value()->empty());
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "bob", "1000-1");
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::UNSAFE_PATH);
+    }
 }
 
 TEST(LegacyCharacterArchive, FilesEachNameUnderItsFirstLetter)

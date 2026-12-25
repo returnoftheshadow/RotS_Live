@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <system_error>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -506,7 +507,8 @@ namespace {
 
     // Copies source to destination, which must not exist, so that destination is never seen with only
     // part of its bytes. Returns any non-fatal metadata warning. A failure leaves neither
-    // destination nor the temporary copy.
+    // destination nor the temporary copy. Refuses, leaving it alone, whatever already has the
+    // temporary copy's name.
     ArchiveOutcome<std::string> copy_file_complete(
         const std::filesystem::path& source, const std::filesystem::path& destination)
     {
@@ -514,6 +516,28 @@ namespace {
         const std::string unfinished_name
             = "." + filename.string() + std::string(RESTORE_PENDING_SUFFIX);
         const std::filesystem::path unfinished = destination.parent_path() / unfinished_name;
+        // On some systems copy_file() would write through a link to a file that does not exist.
+        const ArchiveOutcome<std::filesystem::file_status> unfinished_status
+            = inspect_symlink_status(unfinished);
+        if (!unfinished_status) {
+            return ArchiveOutcome<std::string>::failure(*unfinished_status.error());
+        }
+
+        const std::filesystem::file_type unfinished_type = unfinished_status.value()->type();
+        if (unfinished_type == std::filesystem::file_type::regular) {
+            const std::string unfinished_text = unfinished.string();
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Refusing to overwrite the unfinished copy '" + unfinished_text + "'."));
+        }
+
+        if (unfinished_type != std::filesystem::file_type::not_found) {
+            const std::string unfinished_text = unfinished.string();
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Path '" + unfinished_text + "' exists and is not a regular file."));
+        }
+
         ArchiveOutcome<std::string> copied = copy_file_private_preserving_mtime(source, unfinished);
         if (!copied) {
             return copied;
@@ -1800,14 +1824,24 @@ ArchiveOutcome<std::vector<std::filesystem::path>> find_unfinished_copies(
     const std::string prefix = "." + normalized_name + ".";
     std::vector<std::filesystem::path> unfinished;
     for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
-        const std::filesystem::path folder = root_directory / subdir / keys::player_folder(normalized_name);
-        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(folder);
-        if (!status) {
-            return Found::failure(*status.error());
+        const std::filesystem::path subdir_path = root_directory / subdir;
+        const std::filesystem::path folder = subdir_path / keys::player_folder(normalized_name);
+        const std::array<std::filesystem::path, 2> directories { subdir_path, folder };
+        bool searchable = true;
+        for (const std::filesystem::path& directory : directories) {
+            const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(directory);
+            if (!status) {
+                return Found::failure(*status.error());
+            }
+
+            if (status.value()->type() != std::filesystem::file_type::directory) {
+                searchable = false;
+                break;
+            }
         }
 
-        if (status.value()->type() != std::filesystem::file_type::directory) {
-            continue; // restore_bundle() refuses anything else in its place.
+        if (!searchable) {
+            continue; // restore_bundle() refuses a link or a file in place of either directory.
         }
 
         std::error_code error;
@@ -1867,10 +1901,26 @@ ArchiveOutcome<std::filesystem::path> find_newest_account_backup(
             const std::string_view id_text
                 = std::string_view(entry_name).substr(REPLACED_ACCOUNT_PREFIX.size());
             const ParsedBundleId parsed = parse_bundle_id(id_text);
-            const bool newer = parsed.migrated_at > newest_id.migrated_at
-                || (parsed.migrated_at == newest_id.migrated_at && parsed.sequence > newest_id.sequence);
-            if (parsed.valid && (newest.empty() || newer)) {
-                newest = iterator->path();
+            if (!parsed.valid) {
+                continue;
+            }
+
+            const std::filesystem::path& entry_path = iterator->path();
+            const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(entry_path);
+            if (!status) {
+                return Found::failure(*status.error());
+            }
+
+            if (status.value()->type() != std::filesystem::file_type::directory) {
+                continue;
+            }
+
+            // Neither the ID nor the path tells which is newer. They keep the choice the same in
+            // whatever order the system lists the entries.
+            const bool newer = std::tie(newest_id.migrated_at, newest_id.sequence, newest_id.idnum, newest)
+                < std::tie(parsed.migrated_at, parsed.sequence, parsed.idnum, entry_path);
+            if (newest.empty() || newer) {
+                newest = entry_path;
                 newest_id = parsed;
             }
         }

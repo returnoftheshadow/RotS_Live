@@ -319,6 +319,27 @@ TEST_F(PlayerRosterTest, NeverFollowsALink)
     }
 }
 
+TEST_F(PlayerRosterTest, NeverFollowsALinkedLetterFolderThatARecordOutsideItPointsInto)
+{
+    write("accounts/A-E/other.json", account_json({ { "bob", "bob.character.json" } }));
+    write("elsewhere/other@example.com/bob.character.json", character_json(7));
+    std::error_code error;
+    disk::create_directory_symlink(root / "elsewhere", root / "accounts/K-O", error);
+    if (error) {
+        GTEST_SKIP() << "This host does not allow links: " << error.message();
+    }
+
+    const PlayerRoster roster = scan_player_roster(root);
+    EXPECT_EQ(taken(roster), (std::set<std::string> { "bob 0" }));
+    // The scan reports the folder for Bob, and again when it comes to the folder itself.
+    ASSERT_EQ(roster.problems.size(), 2u);
+    EXPECT_EQ(roster.problems[0].name, "bob");
+    for (const RosterProblem& problem : roster.problems) {
+        EXPECT_EQ(problem.kind, Kind::LINK);
+        EXPECT_EQ(problem.path, disk::path("accounts/K-O"));
+    }
+}
+
 TEST_F(PlayerRosterTest, ReadsNoFileOverTheLimit)
 {
     constexpr std::array<std::pair<int, Kind>, 2> SIZE_CASES { {

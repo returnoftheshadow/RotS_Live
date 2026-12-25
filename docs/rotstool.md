@@ -494,7 +494,7 @@ names its held characters.
 | `MISSING_PLAYER` | An account lists a character with no player file. |
 | `POSSIBLY_OWNED` | No account lists the character, but a file in an account's folder has its name. Find its owner before anyone can claim it. |
 | `STRAY_FILE` | An account lists the character, and an unused file in an account's folder has its name. Its belongings may be in the wrong place. |
-| `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
+| `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`, or two of an account's characters keep their belongings in folders whose names differ only in case. See [Folders that differ only in case](#folders-that-differ-only-in-case). |
 | `UNEXPECTED_FILE` | The game would not have written this file there. In `players/`, a character it names is held as well, unless its account has its own copy. In an account's folder, it may be a character that lost its place on the list. |
 
 #### Lost belongings or history
@@ -526,6 +526,14 @@ complete but whose later data was cut off. `lost=` names what is missing:
 ```text
 RESCUED players file=plrobjs/F-J/frodo.obj lost=followers
 ```
+
+#### Folders that differ only in case
+
+An account's record can name a folder for a character's belongings, such as
+`Old/frodo.objects.json`. When another of its characters uses `old/`, some systems cannot keep
+the two folders apart, so both characters are held as `UNPORTABLE_NAME`. To import them, move the
+files into one folder in a new copy, change each `object_path` in the account's `account.json` to
+match, and run again.
 
 ### Check the result
 
@@ -577,6 +585,10 @@ and any `plrobjs/` and `exploits/` files later saves left, to
 `legacy_archive/<letters>/<name>/replaced-account-<time>-<id>/`, then takes the character
 off the account. With several archived bundles, choose one with `--bundle <id>`.
 
+The account's copy includes `<name>.migration.json`, a backup that an early conversion could
+leave. It can hold the character's old password, so keep the `replaced-account-` folder as
+private as the player files.
+
 On success it prints one line, separated by tabs: the character, the bundle, `unlinked` or
 `none`, the number of files copied and, after `--unlink`, `backup=` with the backup's name.
 `none` means that no account listed the character.
@@ -596,10 +608,10 @@ names them and names the newest account backup, if there is one:
   copies under this hidden name first, so a live file is never cut short;
 - `plrobjs/<letters>/<name>.obj.replaced-pending` and
   `exploits/<letters>/<name>.exploits.replaced-pending`: files that `--unlink` replaces;
-- `<name>.character.json.delete-pending`, and the same for `objects` and `exploits`, in the
-  account's folder. The message leaves out the folder, because it is an email address. Find
-  it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game uses these names
-  too while it deletes a character.
+- `<name>.character.json.delete-pending`, and the same for `objects`, `exploits` and
+  `migration`, in the account's folder. The message leaves out the folder, because it is an
+  email address. Find it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game
+  uses the first three names too while it deletes a character.
 
 Keep the game stopped and copy the `lib` directory before you start. Delete each
 `.restore-pending` file, because the bundle still holds the whole one. Then look at the
@@ -675,8 +687,9 @@ the output directly on a web server or open it with scripting enabled.
    verifies the closed file against the rendered bytes, and publishes with a
    hard link (never overwriting an existing file or symlink).
 4. World loading and compilation use the null diagnostic logger, so error
-   output never echoes world text or source paths. Symlinks inside `--lib`
-   itself are followed when reading world files; supply a trusted offline copy.
+   output never echoes world text or source paths. A symlink inside `--lib`
+   at a world file, or at a folder on the way to one, is refused with
+   `reason=WORLD_LOAD_FAILED`; put the real files in the offline copy.
 
 ### Rehearse against the synthetic world
 

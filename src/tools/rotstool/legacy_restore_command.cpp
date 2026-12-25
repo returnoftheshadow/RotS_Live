@@ -421,7 +421,9 @@ namespace {
         return true;
     }
 
-    // Resolves and validates owned character, object, and exploits JSON paths under accounts_dir.
+    // Resolves and validates the paths of the character's files under accounts_dir: its own, its
+    // objects, its exploits and the backup an early conversion could leave. A later import would
+    // take any of them for a sign that an account owns the restored character.
     bool resolve_owned_asset_paths(const std::filesystem::path& accounts_dir,
         const FiledAccount& owner, std::string_view normalized_char_name,
         std::vector<std::filesystem::path>& out_paths, std::string& out_error_message)
@@ -465,10 +467,11 @@ namespace {
             return false;
         }
 
-        const std::array<std::filesystem::path, 3> candidates = {
+        const std::array<std::filesystem::path, 4> candidates = {
             owner.folder / character_rel,
             owner.folder / object_rel,
-            owner.folder / exploits_rel
+            owner.folder / exploits_rel,
+            owner.folder / (std::string(normalized_char_name) + keys::MIGRATION_SUFFIX)
         };
         out_paths.reserve(candidates.size());
         for (const std::filesystem::path& candidate : candidates) {
@@ -1027,10 +1030,11 @@ namespace {
 
         const std::string name(normalized_char_name);
         const std::string pending(DELETE_PENDING_SUFFIX);
-        const std::array<std::string, 3> pending_names {
+        const std::array<std::string, 4> pending_names {
             name + keys::CHARACTER_SUFFIX + pending,
             name + keys::INVENTORY_SUFFIX + pending,
-            name + keys::EXPLOITS_SUFFIX + pending
+            name + keys::EXPLOITS_SUFFIX + pending,
+            name + keys::MIGRATION_SUFFIX + pending
         };
         const std::filesystem::recursive_directory_iterator end;
         std::filesystem::recursive_directory_iterator entry(accounts_dir, error);

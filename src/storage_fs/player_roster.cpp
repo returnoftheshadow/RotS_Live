@@ -321,13 +321,14 @@ namespace {
             }
         }
 
-        // Like inspect(), but first reports a link or a file that stands where folder, or a folder
-        // between it and subject's path, belongs.
+        // Like inspect(), but first reports a link or a file that stands where the letter folder
+        // around an account's folder, that folder, or one between it and subject's path, belongs.
         std::optional<fs::file_type> inspect_below(
             const RosterProblem& subject, const fs::path& folder)
         {
             RosterProblem parent = subject;
-            parent.path = folder.parent_path();
+            const fs::path letter_folder = folder.parent_path();
+            parent.path = letter_folder.parent_path();
             const fs::path subject_parent = subject.path.parent_path();
             const fs::path below = subject_parent.lexically_relative(parent.path);
             for (const fs::path& part : below) {

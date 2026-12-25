@@ -7,6 +7,9 @@
 #include <array>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 namespace disk = std::filesystem;
@@ -653,6 +656,39 @@ TEST_F(StorageFs, RejectsCaseAliasesAndNestedTargetsInEitherReservationOrder)
     ASSERT_TRUE(store.stage(guard, "archive/gear.json", "data", NEW_WITH_PARENTS));
     ASSERT_TRUE(guard.commit());
     EXPECT_EQ(bytes("archive/gear.json"), "data");
+}
+
+TEST_F(StorageFs, RejectsTargetsInFoldersWhoseNamesDifferOnlyInCase)
+{
+    AtomicFileStore store(root, *this);
+    const std::vector<std::pair<std::string, std::string>> cases {
+        { "Sub/a.json", "sub/b.json" },
+        { "sub/b.json", "Sub/a.json" },
+        { "top/Sub/a.json", "top/sub/deeper/b.json" },
+        { "Top/sub/a.json", "top/other/b.json" }
+    };
+    for (const std::pair<std::string, std::string>& keys : cases) {
+        SCOPED_TRACE(keys.first + " and " + keys.second);
+        const GuardResult batch = store.begin_write();
+        ASSERT_TRUE(batch);
+        TransactionGuard& guard = **batch.value();
+        ASSERT_TRUE(store.stage(guard, keys.first, "data", NEW_WITH_PARENTS));
+        const StoreStatus rejected = store.stage(guard, keys.second, "data", NEW_WITH_PARENTS);
+        ASSERT_FALSE(rejected);
+        EXPECT_EQ(*rejected.error(), StoreError::CONFLICT);
+        EXPECT_FALSE(guard.commit());
+        EXPECT_FALSE(present(keys.first));
+        EXPECT_FALSE(present(keys.second));
+    }
+
+    const GuardResult same_folder = store.begin_write();
+    ASSERT_TRUE(same_folder);
+    TransactionGuard& guard = **same_folder.value();
+    ASSERT_TRUE(store.stage(guard, "Sub/a.json", "data", NEW_WITH_PARENTS));
+    ASSERT_TRUE(store.stage(guard, "Sub/deeper/b.json", "data", NEW_WITH_PARENTS));
+    ASSERT_TRUE(store.stage(guard, "Sub/c.json", "data", NEW_WITH_PARENTS));
+    ASSERT_TRUE(guard.commit());
+    EXPECT_EQ(bytes("Sub/c.json"), "data");
 }
 
 TEST_F(StorageFs, RejectsDuplicateTargetsAndCrossStoreTransactionsBeforePublishing)
