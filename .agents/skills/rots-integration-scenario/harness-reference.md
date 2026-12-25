@@ -210,7 +210,8 @@ leave them; other kept directories are someone else's evidence.
 sanitizer marker, `Error: signal`, any `SYSERR` line (none is allowed today), the server exiting
 during the test, and after the stop a non-zero status or a status 0 without the
 `Received SIGHUP, SIGINT, or SIGTERM` line. A session that does not answer `quit` also fails the
-test. `server.restart()` checks the stop it makes the same way, and fails the test at that point.
+test. `server.stop()` and `server.restart()` check the stop they make the same way, and fail the
+test at that point.
 
 A program that is missing, or older than the newest `.cpp` or `.h` file it is built from, stops
 each test that runs it at setup with the build command (`ServerLauncher.require_program` and
@@ -438,7 +439,8 @@ What an observer reads for a character is `PERS` (`utility.cpp`): the name, a st
 | `advance_hours(n)` | runs `n` game hours on a schedule server and returns when the server acknowledges them; fails the test without `@pytest.mark.schedule`, including on the real-time schedule |
 | `relog(session)` | quits the session's character, logs it in again as the same client and returns the new session; rebind your name to it |
 | `text_after_hours(session, hours, expected_marker, settle=)` | runs the hours and returns what the session read, up to `expected_marker` when given, then settles |
-| `restart()` | stops the server with SIGTERM while every session is still logged in, as a service stop does, closes the sessions without quitting them, and boots a new server of the same binary and schedule on the same lib; log in again with `login`, which takes the new server's entry token. Fails the test when the stop shows problems |
+| `stop()` | the stop half of `restart()`: the test can then change or import the lib, and may end with the server stopped |
+| `restart()` | unless `stop()` already did, stops the server with SIGTERM while every session is still logged in, as a service stop does, closes the sessions without quitting them, and boots a new server of the same binary and schedule on the same lib; log in again with `login`, which takes the new server's entry token. Fails the test when the stop shows problems |
 | `run_dir`, `lib_dir` | the run directory and the test's lib |
 
 `GameSession` (`rots_harness/session.py`):
