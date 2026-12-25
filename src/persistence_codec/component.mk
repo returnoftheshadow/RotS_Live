@@ -8,11 +8,9 @@ SOURCES += \
     persistence_codec/operational_json.cpp \
     persistence_codec/canonical_int_diff.cpp \
     persistence_codec/character.cpp \
-    persistence_codec/character_direct.cpp \
     persistence_codec/character_schema_rules.cpp \
     persistence_codec/claim.cpp \
     persistence_codec/document.cpp \
-    persistence_codec/inventory_direct.cpp \
     persistence_codec/legacy_binary.cpp \
     persistence_codec/legacy_password.cpp \
     persistence_codec/legacy_player.cpp \

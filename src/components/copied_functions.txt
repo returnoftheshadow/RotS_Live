@@ -7,9 +7,6 @@
 385b1e3de8bf objects_json.cpp set_error
 44162c71e142 bit_flags/include/rots/bit_flags/base_utils.h is_set
 44162c71e142 room_exits.h has
-0f47e44a5879 catalog_exporters/object_catalog.cpp ascii_lower
-0f47e44a5879 text_formatting/include/rots/text_formatting/ascii.h to_lower
-0f47e44a5879 world_catalog/world_compiler.cpp lowercase
 3eb763d86832 character_json.cpp normalize_casting_value
 3eb763d86832 db.cpp normalize_casting_value
 a07735f9c054 character_json.cpp normalize_shooting_value
@@ -28,11 +25,9 @@ a07aa788ae69 tools/rotstool/legacy_list_command.cpp sanitize_tsv_field
 a07aa788ae69 tools/rotstool/legacy_restore_command.cpp sanitize_diagnostic_text
 cefcf0e1f962 mob_progs/banker.cpp parse_number
 cefcf0e1f962 mob_progs/shopkeeper.cpp parse_int
-e11fce189132 persistence_codec/document.cpp FastParser::skip_edge_whitespace
-e11fce189132 persistence_codec/json_stream_reader.h JsonStreamReader::skip_edge_whitespace
-eebd6f354a1b persistence_codec/document.cpp FastParser::skip_whitespace
-eebd6f354a1b persistence_codec/json_stream_reader.h JsonStreamReader::skip_whitespace
 0b7137d24a81 storage_fs/player_files.cpp reject
 0b7137d24a81 storage_fs/world_files.cpp abort_edit
+0f47e44a5879 text_formatting/include/rots/text_formatting/ascii.h to_lower
+0f47e44a5879 world_catalog/world_compiler.cpp lowercase
 c7cfd66c1743 tools/rotstool/legacy_list_command.cpp split_option
 c7cfd66c1743 tools/rotstool/legacy_restore_command.cpp split_option

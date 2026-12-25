@@ -82,8 +82,15 @@ private:
     // Threshold below which pairwise key comparison beats sorting a temporary view vector.
     static constexpr std::size_t UNIQUE_LINEAR_THRESHOLD = 24;
 
+    // Room made for the first member. Growing an object one member at a time moves every Value
+    // several times.
+    static constexpr std::size_t INITIAL_CAPACITY = 8;
+
     // Returns the index of key in entries, or entries.size() if absent.
     [[nodiscard]] std::size_t find_index(std::string_view key) const noexcept;
+
+    // Appends a member named key with a default Value. Precondition: caller keeps keys unique.
+    void append(std::string key);
 
     std::vector<FieldEntry> entries; // Contiguous insertion-ordered object members.
     bool needs_unique_check = false; // Set by push_unchecked(), cleared by check_unique().
@@ -110,10 +117,9 @@ struct Value {
 // One JSON object member with a caller-immutable key name and mutable child Value.
 class FieldEntry {
 public:
-    // Constructs a member bound to member_key and member_data.
-    FieldEntry(std::string member_key, Value member_data)
+    // Constructs a member named member_key with a default Value.
+    explicit FieldEntry(std::string member_key)
         : key_name(std::move(member_key))
-        , member_value(std::move(member_data))
     {
     }
 
@@ -222,6 +228,15 @@ inline const Value& FieldMap::at(std::string_view key) const
     return found->value();
 }
 
+inline void FieldMap::append(std::string key)
+{
+    if (entries.empty()) {
+        entries.reserve(INITIAL_CAPACITY);
+    }
+
+    entries.emplace_back(std::move(key));
+}
+
 inline std::pair<FieldMap::iterator, bool> FieldMap::try_emplace(std::string_view key)
 {
     const auto found = find(key);
@@ -229,15 +244,14 @@ inline std::pair<FieldMap::iterator, bool> FieldMap::try_emplace(std::string_vie
         return { found, false };
     }
 
-    std::string owned_key(key);
-    entries.emplace_back(std::move(owned_key), Value { });
+    append(std::string(key));
     return { entries.end() - 1, true };
 }
 
 inline Value& FieldMap::push_unchecked(std::string&& member_key)
 {
     needs_unique_check = true;
-    entries.emplace_back(std::move(member_key), Value { });
+    append(std::move(member_key));
     return entries.back().value();
 }
 

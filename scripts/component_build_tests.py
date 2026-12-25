@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -246,12 +247,15 @@ class ComponentBuildTest(unittest.TestCase):
 
     @staticmethod
     def catalogue() -> tuple[list[str], list[list[str]]]:
-        """Return the component names and the four cells of every CATALOG.md table row."""
+        """Return the component names and the four cells of every component's CATALOG.md row.
+
+        Only those rows start with a name in backquotes; the table of copied game rules has none.
+        """
         folder = Path(__file__).resolve().parents[1] / "src/components"
         names = (folder / "standalone.txt").read_text(encoding="utf-8").splitlines()
         lines = (folder / "CATALOG.md").read_text(encoding="utf-8").splitlines()
         rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines
-            if line.startswith("|") and not line.startswith(("| Component ", "| --- "))]
+            if line.startswith("| `")]
         return names, [[row[0].strip("`"), *row[1:]] for row in rows]
 
     def test_header_only_dependencies_cannot_escape_standalone_checks(self) -> None:
@@ -478,6 +482,33 @@ class ComponentBuildTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             parity.inventory("SOURCES = $(NOT_EXPANDED)")
+
+    def test_make_links_the_components_only_through_a_fresh_archive(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        output = subprocess.check_output(["make", "-C", source, "-Bn", "all"], text=True)
+        commands = [shlex.split(line) for line in output.splitlines()]
+        archive = "libcomponents.a"
+        removal = commands.index(["rm", "-f", archive])
+        creation = commands[removal + 1]
+        self.assertEqual(["ar", "qcs", archive], creation[:3])
+        component_objects = set(creation[3:])
+        self.assertIn("json/json_utils.o", component_objects)
+        [link] = [command for command in commands if "-rdynamic" in command]
+        self.assertIn("comm.o", link)
+        self.assertIn(archive, link)
+        self.assertEqual(set(), component_objects.intersection(link))
+
+    def test_make_rebuilds_the_archive_when_a_component_list_changes(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        database = subprocess.check_output(["make", "-C", source, "-pn", "all"], text=True)
+        lines = database.splitlines()
+        [rule] = [line for line in lines if line.startswith("libcomponents.a:")]
+        prerequisites = set(rule.split()[1:])
+        component_lists = {
+            str(path.relative_to(source)) for path in source.glob("*/component.mk")}
+        self.assertIn("json/component.mk", component_lists)
+        self.assertEqual(set(), component_lists - prerequisites)
+        self.assertIn("Makefile", prerequisites)
 
     def test_optimization_levels_name_every_source_that_the_builds_treat_differently(self) -> None:
         cmake_commands = [

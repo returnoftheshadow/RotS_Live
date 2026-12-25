@@ -9,7 +9,7 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(catalog_exporters
     LAYER 2
     PUBLIC_DEPENDS outcome domain_ids persistence_dto
-    PRIVATE_DEPENDS equipment_ratings
+    PRIVATE_DEPENDS equipment_ratings text_formatting
     SOURCES object_catalog.cpp
     TESTS tests/object_catalog_tests.cpp
 )

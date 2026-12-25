@@ -17,7 +17,7 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
+| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, the next word of a line, fill words, ordinals, the `time` report | Yes |
 | `typed_commands` | Decides how a typed line becomes a command number and the text its handler gets. | The game's command names, splitting a typed line, the `'` `;` `,` `/` shortcuts, the word a social is looked up by | Yes |
 | `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonWriter`, escaping, hex digits | Yes |
 | `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
@@ -64,11 +64,10 @@ dependencies.
 
 ## Easily confused
 
-- **Rules the game still runs itself:** skills (`skills[]` in `consts.cpp`), level gains
-  (`profs.cpp`, `limits.cpp`), new-character setup (`db.cpp`, `limits.cpp`) and boards
-  (`boards.cpp`). `skill_catalog.h`, `character_progression.h`, `character_initializer.h` and
-  `board_catalog()` are copies, so change the server and the copy together. A new skill also needs
-  its saved name in `persistence_codec`.
+- **Rules the game still runs itself:** the skill table, level gains, new-character setup and the
+  board list each have a copy in a component. Change the server and the copy together, until
+  [the step that removes one](#copied-game-rules) is done. A new skill also needs its saved name in
+  `persistence_codec`.
 - **Commands:** a new command needs its name in `typed_commands/input_command_list.h` and its
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
@@ -99,3 +98,33 @@ dependencies.
   own rules.
 - **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and
   operational codecs a `CodecError`, and `world_codecs` a `Problem` with a byte offset.
+
+## Copied game rules
+
+Players get the server's version of each rule below. Only `rotstool`, the offline libraries and
+tests use the copy, apart from a few skill numbers and level limits in `skill_catalog.h` that the
+shared functions below read.
+
+| Rule | What players get today | The copy | What must happen before one goes |
+| --- | --- | --- | --- |
+| Skill table: names, professions, levels, difficulty, and the specialization names | `skills[]` and `specialize_name[]` in `consts.cpp`. `recalc_skills()` in `spec_pro.cpp` reads `skills[]`. | `skill_catalog.h` | The server reads those values from `skill_catalog.h`. `skills[]` then keeps only what the catalogue lacks: the spell functions and the casting settings, such as mana cost and targets. |
+| Level gains: the order of the steps, and what each one changes | `gain_exp_regardless()` and `advance_mini_level()` in `limits.cpp`; `advance_level()`, `advance_level_prof()` and `recalc_abilities()` in `profs.cpp` | `advance_to_level()` and the functions beside it in `character_progression.h` | The component offers one step that works on plain values and reports what was gained. The server calls it and keeps the messages, exploit records and saves. `advance_to_level()` repeats the same step. |
+| New characters: starting pools, gold, conditions, preferences and titles | `init_char()` in `db.cpp`; `do_start()` and `finalize_new_character_start_state()` in `limits.cpp` | `CharacterInitializer` in `character_initializer.h` | The server creates characters through `CharacterInitializer` and copies the record into its own structs. The rule for the first player ever stays in the server. `do_start()` also starts existing level 0 characters, at login and in `do_advance()`, so those need the new path too. |
+| Board list: object numbers, file names, titles and sizes | `init_boards()` in `boards.cpp` | `board_catalog()` in `board_codec.h` | `init_boards()` builds its boards from `board_catalog()` and adds the read, write and remove levels, which only the server has. |
+
+The server already shares part of these rules. It includes neither `character_progression.h` nor
+`character_initializer.h`, but both sides call the same functions for experience per level, ability
+rolls and rises, maximum pools, practice sessions and skill knowledge. The server passes those
+functions its own readings, including the skill values from `skills[]`.
+
+These tests fail when a pair drifts apart:
+
+- **Skill table:** `RotstoolFixtureMaker.MatchesLegacySkillAndSpecializationTablesCompletely`.
+  `SavedNames.EverySkillSlotHasTheSameNameInTheCodecAndTheServer` covers the saved names.
+- **Level gains:** `RotstoolFixtureMaker.MatchesLegacyProgressionAcrossSeedsRacesAndHighLevels`, and
+  `MatchesLegacyRecalcSkillsAcrossAll256Slots` for the knowledge that follows.
+- **New characters:** the `CharacterCreationParity` and `IntroducedCharacterParity` suites.
+- **Board list:** no test compares the two lists.
+  `LegacyBoard.RegistersAllBoardNamesTitlesAndCapacitiesInCursorOrder` and
+  `BoardCodec.MatchesAllLegacyBoardIdentitiesAndCapacities` each check one side against a list
+  written in the test, so a board changed on one side, with its test, goes unnoticed.
