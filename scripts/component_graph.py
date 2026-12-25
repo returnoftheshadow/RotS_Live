@@ -1,8 +1,14 @@
 """Checks component ownership against compiler depfiles and object symbol references.
 
-Standalone (Tier A), manifest, ownership, and object checks always fail on violations.
-Legacy-to-legacy (Tier B) baseline drift and --base growth are reported as advisory by default
-and fail when --strict-legacy is passed.
+An undeclared link between two legacy (Tier B) groups must be recorded in
+src/components/baselines, one per line, with a short reason:
+
+    act_comm.cpp -> legacy_session_and_transport include comm.h # reason
+
+The build check fails on a link that is not recorded, and warns about a recorded link that is
+gone or recorded twice. The --base check fails on a line without a reason, unless the base
+revision has the same link without one. Undeclared links to or from standalone (Tier A)
+components always fail.
 """
 
 import argparse
@@ -16,6 +22,16 @@ from dataclasses import dataclass
 from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
+
+# Where the recorded links are, from the repository root. Each legacy group has one file.
+BASELINE_DIRECTORY = Path("src/components/baselines")
+
+# Stands in for the reason in the lines the checks print. It is not accepted as a reason.
+REASON_PLACEHOLDER = "<reason>"
+
+# One recorded link, which the part before " # " identifies, and its optional reason.
+BASELINE_LINE = re.compile(
+    r"(?P<link>[^\s#]+ -> [^\s#]+ (?:include|symbol) [^\s#]+)(?: # (?P<reason>.*))?")
 
 
 @dataclass(frozen=True)
@@ -180,33 +196,210 @@ def symbol_edges(objects: Mapping[Path, str]) -> set[tuple[str, str, str]]:
     return edges
 
 
-def check_baseline(path: Path, observed: set[str], *, update: bool) -> int:
-    """Print each difference between observed and the baseline, and return how many there are.
+def is_valid_reason(reason: str) -> bool:
+    """Return whether reason is one line of text other than the placeholder."""
+    return reason.splitlines() == [reason] and reason.strip() not in ("", REASON_PLACEHOLDER)
 
-    With update, rewrite the baseline from observed and return 0. Raise ValueError when the
-    path is redirected through a symbolic link.
+
+def nonblank_lines(content: str) -> dict[int, str]:
+    """Return content's lines by number from 1, without blank lines and trailing spaces."""
+    lines = content.splitlines()
+    return {number: line.rstrip() for number, line in enumerate(lines, start=1) if line.strip()}
+
+
+def parse_baseline(path: Path, content: str, base_content: str = "") -> dict[str, str]:
+    """Return the reason for each link recorded in content, the text of the baseline at path.
+
+    The reason is empty for a link recorded without one. A link recorded twice has its first
+    nonempty reason. Raise SystemExit, naming each faulty line, when a line is malformed or still
+    has the placeholder. A faulty line that base_content, the file's text in the base revision,
+    already has is passed over.
     """
+    lines = nonblank_lines(content)
+    base_lines = nonblank_lines(base_content)
+    known_lines = set(base_lines.values())
+    reasons = {}
+    faults = []
+    for number, line in lines.items():
+        place = f"{BASELINE_DIRECTORY / path.name}:{number}: {line}"
+        match = BASELINE_LINE.fullmatch(line)
+        if match is None:
+            if line not in known_lines:
+                faults.append(
+                    f"{place}\n  Write the line as: file.cpp -> group include header.h # reason\n"
+                    "  or: file.cpp -> group symbol name # reason")
+
+            continue
+
+        link = match["link"]
+        reason = (match["reason"] or "").strip()
+        if reason == REASON_PLACEHOLDER:
+            if line not in known_lines:
+                faults.append(f"{place}\n  Replace {REASON_PLACEHOLDER} with a short reason.")
+
+            reason = ""
+
+        reasons[link] = reasons.get(link) or reason
+
+    if faults:
+        raise SystemExit("\n".join(faults))
+
+    return reasons
+
+
+def print_repeated_links(path: Path, content: str) -> int:
+    """Print each line of the baseline at path that records an earlier line's link again.
+
+    Return how many there are. The content must have passed parse_baseline.
+    """
+    first_numbers = {}
+    repeated_count = 0
+    lines = nonblank_lines(content)
+    for number, line in lines.items():
+        link, _, _ = line.partition(" # ")
+        first_number = first_numbers.setdefault(link, number)
+        if first_number != number:
+            repeated_count += 1
+            print(
+                f"{BASELINE_DIRECTORY / path.name}:{number}: {line}\n"
+                f"  Line {first_number} records the same link. Delete one of the two lines.")
+
+    return repeated_count
+
+
+def read_base_reasons(content: str) -> dict[str, str]:
+    """Return the reason for each link in a base revision's baseline, whatever faults it has.
+
+    A change must be able to repair a fault that is already in the base, so nothing is rejected.
+    """
+    reasons = {}
+    lines = nonblank_lines(content)
+    for line in lines.values():
+        link, _, comment = line.partition("#")
+        link = link.strip()
+        reason = comment.strip()
+        if reason == REASON_PLACEHOLDER:
+            reason = ""
+
+        reasons[link] = reasons.get(link) or reason
+
+    return reasons
+
+
+def format_baseline_line(link: str, reason: str) -> str:
+    """Return the baseline line that records link, with reason unless it is empty."""
+    if not reason:
+        return link
+
+    return f"{link} # {reason}"
+
+
+def refuse_redirected_baseline(path: Path) -> None:
+    """Raise ValueError when the baseline file at path is reached through a symbolic link."""
     if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
         raise ValueError(f"Refusing redirected baseline: {path}")
 
-    if update:
-        path.parent.mkdir(exist_ok=True)
-        edges = sorted(observed)
-        content = "".join(f"{edge}\n" for edge in edges)
-        path.write_text(content, encoding="utf-8")
-        return 0
 
-    lines = path.read_text(encoding="utf-8").splitlines()
-    expected = set(lines)
-    new_edges = sorted(observed - expected)
-    for edge in new_edges:
-        print(f"{path.name}: new {edge}")
+def print_lines_to_record(links_by_group: Mapping[str, set[str]]) -> None:
+    """Print the line that records each link, under the baseline file it belongs in."""
+    groups = sorted(links_by_group)
+    for group in groups:
+        print(f"\n{BASELINE_DIRECTORY / group}.txt:")
+        links = sorted(links_by_group[group])
+        for link in links:
+            line = format_baseline_line(link, REASON_PLACEHOLDER)
+            print(line)
 
-    stale_edges = sorted(expected - observed)
-    for edge in stale_edges:
-        print(f"{path.name}: stale {edge}")
+    print()
 
-    return len(expected ^ observed)
+
+def update_baselines(directory: Path, observed: Mapping[str, set[str]], reason: str | None) -> None:
+    """Rewrite each group's baseline in directory to record exactly its observed links.
+
+    Recorded links keep their reasons and new links get reason. Raise SystemExit, before writing
+    anything, when a baseline is faulty, or there are new links and reason is None. Raise
+    ValueError when a baseline is redirected through a symbolic link.
+    """
+    recorded = {}
+    unrecorded = {}
+    for group, links in observed.items():
+        path = directory / f"{group}.txt"
+        refuse_redirected_baseline(path)
+        recorded[group] = {}
+        if path.exists():
+            content = path.read_text(encoding="utf-8")
+            recorded[group] = parse_baseline(path, content)
+
+        new_links = links - recorded[group].keys()
+        if new_links:
+            unrecorded[group] = new_links
+
+    if unrecorded and reason is None:
+        print_lines_to_record(unrecorded)
+        raise SystemExit("--update found the new links above. Pass --reason to record them.")
+
+    directory.mkdir(exist_ok=True)
+    for group, links in observed.items():
+        lines = [
+            format_baseline_line(link, recorded[group].get(link, reason)) for link in sorted(links)]
+        content = "".join(f"{line}\n" for line in lines)
+        (directory / f"{group}.txt").write_text(content, encoding="utf-8")
+
+
+def check_baselines(directory: Path, observed: Mapping[str, set[str]], *, annotate: bool) -> None:
+    """Compare each group's observed links with its baseline in directory.
+
+    Warn about recorded links that are gone and links recorded twice. Raise SystemExit when an
+    observed link is not recorded, after printing the lines to add, or when a baseline is faulty.
+    With annotate, also report surplus lines and unrecorded links to GitHub. Raise ValueError when
+    a baseline is redirected through a symbolic link.
+    """
+    unrecorded = {}
+    unrecorded_count = 0
+    surplus_count = 0
+    for group, links in observed.items():
+        path = directory / f"{group}.txt"
+        refuse_redirected_baseline(path)
+        content = path.read_text(encoding="utf-8")
+        recorded = parse_baseline(path, content)
+        new_links = links - recorded.keys()
+        if new_links:
+            unrecorded[group] = new_links
+            unrecorded_count += len(new_links)
+
+        stale_links = sorted(recorded.keys() - links)
+        surplus_count += len(stale_links)
+        for link in stale_links:
+            print(f"{path.name}: stale {link}")
+
+        surplus_count += print_repeated_links(path, content)
+
+    if surplus_count:
+        print(
+            f"warning: {surplus_count} lines above can be deleted. "
+            "Their links are gone or recorded twice.")
+        if annotate:
+            # GitHub shows this on the pull request. The log of a passing job is rarely read.
+            print(
+                f"::warning title=Legacy component links::{surplus_count} lines in "
+                f"{BASELINE_DIRECTORY} can be deleted. Their links are gone or recorded twice. "
+                "This step's log lists them.")
+
+    if not unrecorded:
+        return
+
+    print_lines_to_record(unrecorded)
+    print(
+        "Insert each line above in the file named over it, in sorted order, with a short reason in "
+        f"place of {REASON_PLACEHOLDER}.\n"
+        "Or, with a build from the development image, record them all with one reason:\n"
+        f"python3 scripts/component_graph.py build --update --reason \"{REASON_PLACEHOLDER}\"")
+    if annotate:
+        print(
+            f"::error title=Legacy component links::{unrecorded_count} new links are not recorded "
+            f"in {BASELINE_DIRECTORY}. This step's log has the lines to add.")
+
+    raise SystemExit(f"{unrecorded_count} new legacy links are not recorded")
 
 
 def observe_dependencies(root: Path, components: Mapping[str, Component], owners: Mapping[str, str],
@@ -279,7 +472,7 @@ def renamed_files(root: Path, revision: str) -> set[tuple[str, str]]:
     """Return the (old, new) path of each file under src that Git reports renamed since revision."""
     listing = subprocess.check_output(
         ["git", "-C", root, "diff", "--find-renames", "--diff-filter=R", "--name-status", "-z",
-         revision, "--", "src"], text=True)
+         revision, "--", "src"], encoding="utf-8")
     fields = listing.split("\0")
     renames = zip(fields[1::3], fields[2::3])
     return set(renames)
@@ -358,31 +551,37 @@ def apply_migrations(root: Path, revision: str, previous: set[str], current: set
     return added
 
 
-def baseline_growth(root: Path, revision: str) -> set[str]:
-    """Return the baseline edges that revision and its migrations do not account for.
+def baseline_growth(root: Path, revision: str) -> dict[str, set[str]]:
+    """Return, by group, the links without a reason that are new or had one in revision.
 
-    Raise ValueError when revision is invalid, a baseline or migration path is redirected through
-    a symbolic link, or a migration file is malformed.
+    Links that revision's migration file accounts for are left out. Raise SystemExit when a
+    baseline has a fault that revision does not. Raise ValueError when revision is invalid, a
+    baseline or migration path is redirected through a symbolic link, or a migration file is
+    malformed.
     """
     if not re.fullmatch(r"[a-fA-F0-9]{40}", revision) or not int(revision, 16):
         raise ValueError("Expected a nonzero base commit SHA")
 
-    directory = Path("src/components/baselines")
+    directory = BASELINE_DIRECTORY
     listing = subprocess.check_output(
-        ["git", "-C", root, "ls-tree", "-r", "--name-only", revision, "--", directory], text=True)
+        ["git", "-C", root, "ls-tree", "-r", "--name-only", revision, "--", directory],
+        encoding="utf-8")
     names = listing.splitlines()
     candidates = [Path(name) for name in names]
     paths = [path for path in candidates if path.name.endswith(".txt") and path.parent == directory]
     if not paths:
         # A base revision without baselines has nothing to compare against.
-        return set()
+        return {}
 
-    previous = set()
+    previous = {}
+    base_contents = {}
     for path in paths:
         content = subprocess.check_output(
-            ["git", "-C", root, "show", f"{revision}:{path}"], text=True)
-        edges = content.splitlines()
-        previous.update(f"{path.stem} {edge}" for edge in edges)
+            ["git", "-C", root, "show", f"{revision}:{path}"], encoding="utf-8", errors="replace")
+        base_contents[path.name] = content
+        base_reasons = read_base_reasons(content)
+        for link, reason in base_reasons.items():
+            previous[f"{path.stem} {link}"] = reason
 
     baseline_directory = root / directory
     if baseline_directory.is_symlink() or baseline_directory.parent.is_symlink():
@@ -390,27 +589,41 @@ def baseline_growth(root: Path, revision: str) -> set[str]:
 
     baseline_files = baseline_directory.glob("*.txt")
     baselines = list(baseline_files)
-    current = set()
+    current = {}
     for path in baselines:
         if path.is_symlink():
             raise ValueError(f"Refusing redirected baseline: {path}")
 
         content = path.read_text(encoding="utf-8")
-        edges = content.splitlines()
-        current.update(f"{path.stem} {edge}" for edge in edges)
+        reasons = parse_baseline(path, content, base_contents.get(path.name, ""))
+        for link, reason in reasons.items():
+            current[f"{path.stem} {link}"] = reason
 
     old_groups = {path.stem for path in paths}
     new_groups = {path.stem for path in baselines}
-    return apply_migrations(root, revision, previous, current, old_groups, new_groups)
+    added = apply_migrations(root, revision, set(previous), set(current), old_groups, new_groups)
+    growth = defaultdict(set)
+    for exception, reason in current.items():
+        # A link that had no reason in the base may stay without one.
+        if not reason and (exception in added or previous.get(exception)):
+            group, link = exception.split(" ", 1)
+            growth[group].add(link)
+
+    return dict(growth)
 
 
 def compare_revision(root: Path, revision: str) -> None:
-    """Raise ValueError when a baseline has an edge that revision and its migrations do not."""
-    added = baseline_growth(root, revision)
-    if added:
-        count = len(added)
-        first_edge = min(added)
-        raise ValueError(f"{count} new exceptions against {revision}: {first_edge}")
+    """Raise SystemExit, after printing the lines to correct, when baseline_growth finds any."""
+    growth = baseline_growth(root, revision)
+    if not growth:
+        return
+
+    print_lines_to_record(growth)
+    print(
+        "The lines above have no reason: they are new, or their reason was deleted. In the file "
+        f"named over each one, give it a short reason in place of {REASON_PLACEHOLDER}.")
+    count = sum(len(links) for links in growth.values())
+    raise SystemExit(f"{count} legacy links need a reason, compared with {revision}")
 
 
 def check_baseline_owners(directory: Path, components: Mapping[str, Component]) -> None:
@@ -424,83 +637,60 @@ def check_baseline_owners(directory: Path, components: Mapping[str, Component]) 
             raise ValueError(f"Inactive legacy baseline: {path}")
 
 
-def _check_base_revision(root: Path, revision: str, *, strict_legacy: bool) -> None:
-    """Report legacy baseline growth against revision.
-
-    Raise ValueError on growth only when strict_legacy is set.
-    """
-    if strict_legacy:
-        compare_revision(root, revision)
-        return
-
-    added = baseline_growth(root, revision)
-    if not added:
-        return
-
-    sorted_edges = sorted(added)
-    for edge in sorted_edges:
-        print(f"advisory: new legacy exception against {revision}: {edge}")
-
-    print(
-        f"advisory: {len(added)} new legacy exceptions against {revision} "
-        "(rerun with --strict-legacy to fail)")
-
-
-def _check_build(build: Path, root: Path, *, update: bool, strict_legacy: bool,
+def _check_build(build: Path, root: Path, *, update: bool, reason: str | None,
                  annotate: bool) -> None:
-    """Verify build dependencies, failing on standalone errors and reporting legacy drift.
+    """Verify the build's dependencies, then check or update the legacy baselines.
 
-    Rewrite legacy baselines when update is set, or raise SystemExit on legacy drift when
-    strict_legacy is set. With annotate, also report advisory drift as a GitHub warning.
+    Raise ValueError on a standalone, manifest, ownership or object error. See check_baselines for
+    annotate and update_baselines for reason.
     """
     components, owners, compiled = read_manifest(build)
     objects, directories, probes = read_objects(build, root, compiled)
     exceptions = observe_dependencies(root, components, owners, objects, directories, probes)
 
-    check_baseline_owners(root / "components" / "baselines", components)
-    failures = 0
-    for name, component in components.items():
-        if component.tier == "B":
-            path = root / "components" / "baselines" / f"{name}.txt"
-            failures += check_baseline(path, exceptions[name], update=update)
-
-    exception_count = sum(len(edges) for edges in exceptions.values())
+    directory = root / "components" / "baselines"
+    check_baseline_owners(directory, components)
+    observed = {
+        name: exceptions[name] for name, component in components.items() if component.tier == "B"}
+    exception_count = sum(len(links) for links in observed.values())
     print(f"{len(objects)} production objects, {exception_count} legacy exceptions")
-    if failures:
-        if strict_legacy:
-            raise SystemExit(f"{failures} component baseline differences")
-
-        print(
-            f"advisory: {failures} legacy baseline differences "
-            "(rerun with --strict-legacy to fail)")
-        if annotate:
-            # GitHub shows this on the pull request. The log of a passing job is rarely read.
-            print(
-                f"::warning title=Legacy component links::{failures} differences from "
-                "src/components/baselines. This step's log lists them.")
+    if update:
+        update_baselines(directory, observed, reason)
+    else:
+        check_baselines(directory, observed, annotate=annotate)
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse and validate command-line options for the component dependency checker."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, nargs="?")
-    parser.add_argument("--update", action="store_true", help="rewrite legacy baselines for review")
-    parser.add_argument("--base", help="base revision for checking legacy baseline growth")
     parser.add_argument(
-        "--strict-legacy",
+        "--update",
         action="store_true",
-        help="fail on legacy-to-legacy baseline differences or growth since --base",
+        help="rewrite the legacy baselines for review, keeping existing reasons",
+    )
+    parser.add_argument("--reason", help="the reason --update writes on each new link")
+    parser.add_argument(
+        "--base",
+        help="base revision; fail on links recorded since then without a reason",
     )
     parser.add_argument(
         "--annotate",
         action="store_true",
-        help="also report advisory build differences as a GitHub Actions warning",
+        help="also report build differences as a GitHub Actions error or warning",
     )
     arguments = parser.parse_args(argv)
-    if arguments.update and (
-            arguments.base is not None or arguments.strict_legacy or arguments.build is None):
-        parser.error(
-            "--update requires a build tree and cannot be combined with --base or --strict-legacy")
+    if arguments.update and (arguments.base is not None or arguments.build is None):
+        parser.error("--update requires a build tree and cannot be combined with --base")
+
+    if arguments.reason is not None:
+        if not arguments.update:
+            parser.error("--reason requires --update")
+
+        if not is_valid_reason(arguments.reason):
+            parser.error("--reason must be one line of text that says why the link is needed")
+
+        arguments.reason = arguments.reason.strip()
 
     if arguments.build is None and arguments.base is None:
         parser.error("provide a build directory or --base")
@@ -509,18 +699,18 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Run the requested base and build checks, enforcing standalone rules strictly."""
+    """Run the requested base and build checks."""
     arguments = _parse_args(argv)
     root = Path(__file__).resolve().parents[1] / "src"
     if arguments.base is not None:
-        _check_base_revision(root.parent, arguments.base, strict_legacy=arguments.strict_legacy)
+        compare_revision(root.parent, arguments.base)
 
     if arguments.build is not None:
         _check_build(
             arguments.build,
             root,
             update=arguments.update,
-            strict_legacy=arguments.strict_legacy,
+            reason=arguments.reason,
             annotate=arguments.annotate,
         )
 
