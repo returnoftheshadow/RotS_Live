@@ -253,20 +253,132 @@ TEST(ProcessInput, HistorySubstitutionRefusesALineOneCharacterTooLong)
 }
 
 // Each correction used to add to a previous line that was already too long, writing over the
-// rest of the connection's data until the server crashed. No login was needed.
+// rest of the connection's data until the server crashed. It worked at the first prompt, so no
+// login was needed.
 TEST(ProcessInput, RepeatedHistorySubstitutionsCannotGrowThePreviousLinePastItsBuffer)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
-    const std::string previous_line(240, 'a');
-    const std::string growing_correction = "^a^" + std::string(120, 'b') + std::string(120, 'a') + "\n";
-    socket.queue_input(previous_line + "\n" + growing_correction + growing_correction);
+    connection.descriptor.connected = CON_NME;
+    const std::string previous_line(100, 'a');
+    const std::string added_text(100, 'b');
+    const std::string growing_correction = "^a^" + added_text + "a\n";
+    socket.queue_input(previous_line + "\n" + growing_correction + growing_correction + growing_correction);
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
 
     EXPECT_EQ(connection.next_queued_line(), previous_line);
+    EXPECT_EQ(connection.next_queued_line(), added_text + previous_line) << "the first correction still fits";
+    EXPECT_EQ(connection.next_queued_line(), "") << "the later corrections no longer fit";
+    EXPECT_EQ(connection.descriptor.last_input, added_text + previous_line);
+    EXPECT_STREQ(connection.descriptor.output,
+        "That would make the line too long.\n\rThat would make the line too long.\n\r");
+}
+
+TEST(ProcessInput, RunsTheLinesThatArriveWithARefusedHistorySubstitution)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look\n^bob^frodo\nnorth\nflee\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), "north") << "only the refused correction must be dropped";
+    EXPECT_EQ(connection.next_queued_line(), "flee");
     EXPECT_EQ(connection.next_queued_line(), "");
-    EXPECT_EQ(connection.descriptor.last_input, previous_line);
+    EXPECT_STREQ(connection.descriptor.last_input, "flee");
+}
+
+TEST(ProcessInput, RunsTheLinesThatArriveWithAHistorySubstitutionThatIsTooLong)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string previous_line(LONGEST_HISTORY_LINE - 50, 'a');
+    socket.queue_input(previous_line + "\n^a^" + std::string(100, 'b') + "\nnorth\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), previous_line);
+    EXPECT_EQ(connection.next_queued_line(), "north") << "only the refused correction must be dropped";
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+TEST(ProcessInput, RepeatsThePreviousLineAfterARefusedHistorySubstitution)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look\n^bob^frodo\n!\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+TEST(ProcessInput, HistorySubstitutionWithoutASecondCaretIsRefused)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look\n^look\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_STREQ(connection.descriptor.output, "Invalid substitution.\n\r");
+}
+
+TEST(ProcessInput, HistorySubstitutionWithNoOldTextAddsToTheStart)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("bob hello\n^^tell \n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "bob hello");
+    EXPECT_EQ(connection.next_queued_line(), "tell bob hello");
+}
+
+TEST(ProcessInput, HistorySubstitutionWithNoNewTextRemovesTheOldText)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look north\n^ north^\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look north");
+    EXPECT_EQ(connection.next_queued_line(), "look");
+}
+
+TEST(ProcessInput, HistorySubstitutionKeepsLaterCaretsAsPartOfTheNewText)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("say bob\n^bob^one^two^\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "say bob");
+    EXPECT_EQ(connection.next_queued_line(), "say one^two^");
+}
+
+TEST(ProcessInput, APasswordThatLooksLikeAHistorySubstitutionIsPassedOnUnchanged)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PWDNRM;
+    std::snprintf(connection.descriptor.last_input, sizeof(connection.descriptor.last_input), "%s", "look");
+    socket.queue_input("^look^secret\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "^look^secret");
+    EXPECT_STREQ(connection.descriptor.last_input, "look") << "a password must not be kept as the previous line";
+    EXPECT_STREQ(connection.descriptor.output, "");
 }
 
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)

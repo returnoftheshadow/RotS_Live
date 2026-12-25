@@ -2105,7 +2105,7 @@ char process_input_buffer[MAX_INPUT_LENGTH + 60];
 // Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF or read error.
 int process_input(struct descriptor_data* t)
 {
-    int sofar, thisround, begin, squelch, i, k, flag, failed_subst = 0;
+    int sofar, thisround, begin, squelch, i, k, flag;
     char* tmp = process_input_tmp;
     char* buffer = process_input_buffer;
 
@@ -2212,13 +2212,16 @@ int process_input(struct descriptor_data* t)
             t->last_input_time = time(0);
 
             const bool secret_input = is_secret_input_state(t->connected);
+            bool correction_refused = false;
 
             /* if they input !, then we repeat the last input */
             if (!secret_input && *tmp == '!')
                 strcpy(tmp, t->last_input);
             else if (!secret_input && *tmp == '^') {
-                if (!(failed_subst = perform_subst(t, t->last_input, tmp)))
+                correction_refused = perform_subst(t, t->last_input, tmp) != 0;
+                if (!correction_refused) {
                     strcpy(t->last_input, tmp);
+                }
             } else if (!secret_input && *tmp > ' ')
                 strcpy(t->last_input, tmp);
 
@@ -2235,8 +2238,9 @@ int process_input(struct descriptor_data* t)
             iCommands++;
             fflush(fpCommand);
 
-            if (!failed_subst)
+            if (!correction_refused) {
                 write_to_q(tmp, &t->input);
+            }
 
             if (t->snoop.snoop_by && !secret_input) {
                 SEND_TO_Q("% ", t->snoop.snoop_by->desc);
