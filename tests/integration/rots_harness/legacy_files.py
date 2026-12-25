@@ -37,14 +37,25 @@ RENT_HEADER_FORMAT = "<5i3h2x5i"
 # weight, timer, bitvector, two affects of a location and a modifier, wear position, loader and
 # number.
 OBJECT_FORMAT = "<h5hiiiiB3xiB3xih2xii"
-# The board points after the objects (MAX_MAXBOARD numbers, src/structs.h).
-BOARD_POINTS_FORMAT = "<22h"
+# How many numbers keep a character's place on the boards (MAX_MAXBOARD, src/structs.h).
+MAX_MAXBOARD = 22
+# The board points after the objects.
+BOARD_POINTS_FORMAT = f"<{MAX_MAXBOARD}h"
 # The bytes an alias's keyword fills; an empty keyword ends the aliases (Crash_alias_save,
 # src/objsave.cpp).
 ALIAS_KEYWORD_LENGTH = 20
+# One follower (struct follower_file_elem, src/structs.h): vnum, mount's vnum, wimpy, experience,
+# role and two spare numbers. Its objects follow, ended as the character's own are.
+FOLLOWER_FORMAT = "<7i"
+# The follower vnum that ends the followers, and the file (Crash_follower_save, src/objsave.cpp).
+END_OF_FOLLOWERS_VNUM = -17
+# The role of a tamed follower (FOL_TAMED, src/handler.h).
+FOL_TAMED = 2
 # One history entry (struct exploit_record, src/db.h): kind, time, victim's ID, victim's name,
 # victim's level, killer's level and detail.
 EXPLOIT_FORMAT = "<i30sh30s2xiii"
+# The kind of a history entry for killing another player (EXPLOIT_PK, src/db.h).
+EXPLOIT_PK = 1
 # The kind of a history entry for gaining a level (EXPLOIT_LEVEL, src/db.h).
 EXPLOIT_LEVEL = 3
 # The kind of a history entry for a death to a mob (EXPLOIT_MOBDEATH, src/db.h).
@@ -68,25 +79,63 @@ class LegacyItem:
     values: tuple[int, int, int, int, int] = (0, 0, 0, 0, 0)
     # The hours until the object decays, or -1 for never.
     timer: int = -1
+    # The extra flags, as bits (ITEM_*, src/structs.h).
+    extra_flags: int = 0
+    # The affect flags it gives, as bits (AFF_*).
+    bitvector: int = 0
+    # Its two affects, each a location (APPLY_*, src/structs.h) and a modifier.
+    affects: tuple[tuple[int, int], tuple[int, int]] = ((0, 0), (0, 0))
+    # The player ID of the immortal who loaded it, or 0.
+    loaded_by: int = 0
 
     def to_bytes(self) -> bytes:
-        """Return the object's record, without flags, affects or a loader."""
+        """Return the object's record, the one the server writes for an object without a version."""
+        first_affect, second_affect = self.affects
         return struct.pack(
             OBJECT_FORMAT,
             DEPRECATED_ID_VALUE,
             *self.values,
-            0,
+            self.extra_flags,
             self.weight,
             self.timer,
-            0,
-            0,
-            0,
-            0,
-            0,
+            self.bitvector,
+            *first_affect,
+            *second_affect,
             self.wear_position,
-            0,
+            self.loaded_by,
             self.vnum,
         )
+
+
+# The record that ends a list of objects.
+END_OF_OBJECTS = LegacyItem(SENTINEL_ITEM_ID_VALUE, weight=0, wear_position=0, timer=0)
+
+
+@dataclass(frozen=True)
+class LegacyFollower:
+    """One follower in an old object save, with what it wears."""
+
+    # The mob's vnum.
+    vnum: int
+    # What makes it follow, such as FOL_TAMED.
+    role: int
+    # The vnum of the mob it rides, or 0.
+    mount_vnum: int = 0
+    # The hit points below which it flees.
+    wimpy: int = 0
+    # Its experience points.
+    experience: int = 0
+    # Two numbers the server keeps but does not use.
+    spares: tuple[int, int] = (0, 0)
+    # What it wears.
+    items: tuple[LegacyItem, ...] = ()
+
+    def to_bytes(self) -> bytes:
+        """Return the follower's record and its objects."""
+        record = struct.pack(
+            FOLLOWER_FORMAT, self.vnum, self.mount_vnum, self.wimpy, self.experience, self.role, *self.spares
+        )
+        return record + objects_bytes(self.items)
 
 
 @dataclass(frozen=True)
@@ -103,12 +152,25 @@ class LegacyExploit:
     victim_level: int = 0
     # The kind's own number, such as the level gained.
     detail: int = 0
+    # The victim's player ID, up to 32767.
+    victim_idnum: int = 0
+    # The killer's level.
+    killer_level: int = 0
 
     def to_bytes(self) -> bytes:
-        """Return the entry's record, without a victim's ID or a killer's level."""
+        """Return the entry's record."""
         encoded_time = self.time_text.encode("ascii")
         encoded_name = self.victim_name.encode("ascii")
-        return struct.pack(EXPLOIT_FORMAT, self.kind, encoded_time, 0, encoded_name, self.victim_level, 0, self.detail)
+        return struct.pack(
+            EXPLOIT_FORMAT,
+            self.kind,
+            encoded_time,
+            self.victim_idnum,
+            encoded_name,
+            self.victim_level,
+            self.killer_level,
+            self.detail,
+        )
 
 
 @dataclass(frozen=True)
@@ -136,12 +198,38 @@ class LegacyCharacter:
     description: str
     # The race's number; 1 is human.
     race: int = 1
+    # The sex's number; 1 is male.
+    sex: int = 1
+    # The body type's number; 1 is a person's.
+    bodytype: int = 1
+    # The skill number of the language spoken.
+    language: int = 1
+    # The hometown's number.
+    hometown: int = 1
+    # When the character was created, as a Unix time.
+    birth: int = 1700000000
+    # Seconds played.
+    played: int = 3600
+    # The weight, in hundredths of a pound. The game replaces one of 200 or less.
+    weight: int = 180
+    # The height, in the game's own unit.
+    height: int = 70
     # When the character last played, as a Unix time.
     last_logon: int = 1700000500
     # Further lines of the player file, each a field name padded to 12 columns and its value.
     further_lines: tuple[str, ...] = ()
     # The objects worn and carried, in the order the save lists them.
     items: tuple[LegacyItem, ...] = ()
+    # The rent header's cost per hour, which a save made while playing never charges.
+    rent_cost_per_hour: int = 0
+    # The rent header's count of items.
+    rent_item_count: int = 0
+    # The rent header's eight spare numbers, the first three up to 32767.
+    rent_spares: tuple[int, ...] = (0,) * 8
+    # The numbers that keep the character's place on the boards.
+    board_points: tuple[int, ...] = (0,) * MAX_MAXBOARD
+    # The followers, in the order the save lists them.
+    followers: tuple[LegacyFollower, ...] = ()
     # Each alias's keyword and command.
     aliases: tuple[tuple[str, str], ...] = ()
     # The exploit history, newest first.
@@ -157,18 +245,18 @@ class LegacyCharacter:
             "#player",
             f"version     {SAVE_VERSION}",
             f"name        {self.name}",
-            "sex         1",
+            f"sex         {self.sex}",
             "prof        0",
             f"race        {self.race}",
-            "bodytype    1",
+            f"bodytype    {self.bodytype}",
             f"level       {self.level}",
-            "language    1",
-            "birth       1700000000",
-            "played      3600",
-            "weight      180",
-            "height      70",
+            f"language    {self.language}",
+            f"birth       {self.birth}",
+            f"played      {self.played}",
+            f"weight      {self.weight}",
+            f"height      {self.height}",
             f"title       {self.title}",
-            "hometown    1",
+            f"hometown    {self.hometown}",
             "description ",
             f"{self.description}~",
             f"last_logon  {self.last_logon}",
@@ -190,11 +278,17 @@ class LegacyCharacter:
         return text_before.encode("ascii") + obfuscated_password(self.password) + text_after.encode("ascii")
 
     def object_bytes(self) -> bytes:
-        """Return the binary object save, which ends after the aliases, with no followers."""
-        rent_header = struct.pack(RENT_HEADER_FORMAT, self.last_logon, RENT_CRASH, 0, self.gold, *([0] * 9))
-        objects = b"".join(item.to_bytes() for item in self.items)
-        end_of_objects = LegacyItem(SENTINEL_ITEM_ID_VALUE, weight=0, wear_position=0, timer=0).to_bytes()
-        board_points = struct.pack(BOARD_POINTS_FORMAT, *([0] * 22))
+        """Return the binary object save (Crash_crashsave, src/objsave.cpp)."""
+        rent_header = struct.pack(
+            RENT_HEADER_FORMAT,
+            self.last_logon,
+            RENT_CRASH,
+            self.rent_cost_per_hour,
+            self.gold,
+            self.rent_item_count,
+            *self.rent_spares,
+        )
+        board_points = struct.pack(BOARD_POINTS_FORMAT, *self.board_points)
         aliases = b""
         for keyword, command in self.aliases:
             encoded_command = command.encode("ascii")
@@ -202,11 +296,20 @@ class LegacyCharacter:
             aliases += struct.pack("<i", len(encoded_command)) + encoded_command
 
         end_of_aliases = b"\0" * ALIAS_KEYWORD_LENGTH
-        return rent_header + objects + end_of_objects + board_points + aliases + end_of_aliases
+        followers = b"".join(follower.to_bytes() for follower in self.followers)
+        end_of_followers = struct.pack(FOLLOWER_FORMAT, END_OF_FOLLOWERS_VNUM, 0, 0, 0, 0, 0, 0)
+        belongings = rent_header + objects_bytes(self.items)
+        return belongings + board_points + aliases + end_of_aliases + followers + end_of_followers
 
     def exploit_bytes(self) -> bytes:
         """Return the binary exploit history."""
         return b"".join(exploit.to_bytes() for exploit in self.exploits)
+
+
+def objects_bytes(items: tuple[LegacyItem, ...]) -> bytes:
+    """Return the records of items and the one that ends them."""
+    records = b"".join(item.to_bytes() for item in items)
+    return records + END_OF_OBJECTS.to_bytes()
 
 
 def obfuscated_password(password: str) -> bytes:

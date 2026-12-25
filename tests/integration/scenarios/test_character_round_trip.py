@@ -146,9 +146,7 @@ RECRUIT_KEYWORD = "gashface"
 RECRUIT_SHORT_DESCRIPTION = "a gash-faced recruit"
 # The armour the recruit wears (obj/27.obj): an iron ring, a bone ring and a tooth necklace.
 RECRUIT_ARMOUR_VNUMS = (2700, 2701, 2702)
-# The warg the traveller leads (mob/27.mob).
-WARG_VNUM = 2706
-# The keyword the traveller's lead command names the warg by.
+# The keyword the traveller's lead command names the tawny warg by.
 WARG_KEYWORD = "tawny"
 # What the traveller reads as the recruit joins it (do_recruit, act_othe.cpp).
 JOINS_COMPANY_REPLY = f"{capitalised(RECRUIT_SHORT_DESCRIPTION)} joins the company of {TRAVELLER.name}."
@@ -208,7 +206,7 @@ def give_gear(implementor: GameSession, traveller: GameSession) -> None:
 def gather_followers(implementor: GameSession, traveller: GameSession) -> None:
     """Have the traveller recruit an orc wearing three pieces of armour and lead a warg."""
     load_mob(implementor, RECRUIT_VNUM, RECRUIT_SHORT_DESCRIPTION)
-    load_mob(implementor, WARG_VNUM)
+    load_mob(implementor, world.MOB_TAWNY_WARG)
     checked_command(traveller, f"recruit {RECRUIT_KEYWORD}", JOINS_COMPANY_REPLY)
     checked_command(traveller, f"lead {WARG_KEYWORD}", LEADS_WARG_REPLY)
     for vnum in RECRUIT_ARMOUR_VNUMS:
@@ -297,7 +295,7 @@ def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> N
         )
         assert saved_vnums == expected_vnums, saved.objects["objects"]
         followers = {follower["fol_vnum"]: follower for follower in saved.objects["followers"]}
-        assert sorted(followers) == [RECRUIT_VNUM, WARG_VNUM], saved.objects["followers"]
+        assert sorted(followers) == [RECRUIT_VNUM, world.MOB_TAWNY_WARG], saved.objects["followers"]
         recruit_gear = sorted(entry["item_number"] for entry in followers[RECRUIT_VNUM]["objects"])
         assert recruit_gear == list(RECRUIT_ARMOUR_VNUMS), followers[RECRUIT_VNUM]
 

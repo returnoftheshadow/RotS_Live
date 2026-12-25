@@ -115,13 +115,15 @@ class RecordingSession:
         self.entry_token = entry_token
         # Whether login() was called.
         self.logged_in = False
+        # Whether close() was called.
+        self.closed = False
         RecordingSession.created.append(self)
 
     def login(self) -> None:
         self.logged_in = True
 
     def close(self) -> None:
-        pass
+        self.closed = True
 
 
 def harness_server(
@@ -213,11 +215,12 @@ def test_a_stop_closes_the_sessions_and_a_restart_after_it_stops_nothing_more(mo
     launcher = StoppingLauncher()
     server = harness_server(None, None, launcher=launcher)
     server.handle = "old handle"  # type: ignore[assignment]
-    server.login(IMPLEMENTOR.name)
+    game_session = server.login(IMPLEMENTOR.name)
 
     server.stop()
     server.stop()
     assert server.stopped
+    assert game_session.closed
     assert server.sessions == []
 
     server.restart()

@@ -113,7 +113,7 @@ RECRUITS = (
     ),
 )
 # The two wargs.
-WARGS = (Warg(2706, "tawny", "a tawny warg"), Warg(2707, "brindled", "a brindled warg"))
+WARGS = (Warg(world.MOB_TAWNY_WARG, "tawny", "a tawny warg"), Warg(2707, "brindled", "a brindled warg"))
 # The armour each recruit is given (obj/27.obj 2700 to 2714), one item for each slot it fills.
 ARMOUR_VNUMS = range(2700, 2715)
 # The leader's armband (2718), so rent has something to store (zone-27.md).

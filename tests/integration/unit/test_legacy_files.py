@@ -10,15 +10,17 @@ import pytest
 from rots_harness import legacy_files, world
 from rots_harness.legacy_files import (
     EXPLOIT_NOTE,
+    FOL_TAMED,
     LEGACY_FILE_MTIME,
     LegacyCharacter,
     LegacyExploit,
+    LegacyFollower,
     LegacyItem,
     letter_folder,
     obfuscated_password,
     write_legacy_character,
 )
-from rots_harness.saved_files import CARRIED_WEAR_POSITION
+from rots_harness.saved_files import CARRIED_WEAR_POSITION, HEAD_WEAR_POSITION
 
 # Where the repository keeps the game's headers.
 SOURCE_DIRECTORY = Path(__file__).resolve().parents[3] / "src"
@@ -28,7 +30,9 @@ RENT_HEADER_SIZE = 48
 OBJECT_SIZE = 56
 # The bytes of the server's 32-bit struct exploit_record.
 EXPLOIT_SIZE = 80
-# A character with one object, one alias and one history entry.
+# The bytes of the server's 32-bit struct follower_file_elem.
+FOLLOWER_SIZE = 28
+# A character with one object, one alias, one follower and one history entry.
 PACKER = LegacyCharacter(
     name="Testpacker",
     password="OldPw11",
@@ -41,6 +45,15 @@ PACKER = LegacyCharacter(
     description="A packer.",
     further_lines=("alignment   350",),
     items=(LegacyItem(world.OBJECT_LEATHER_BAG, weight=30, values=(3000, 0, -1, 0, 0)),),
+    followers=(
+        LegacyFollower(
+            world.MOB_PORTER,
+            FOL_TAMED,
+            wimpy=11,
+            experience=4321,
+            items=(LegacyItem(world.OBJECT_LEATHER_CAP, weight=45, wear_position=HEAD_WEAR_POSITION),),
+        ),
+    ),
     aliases=(("greet", "say hail"),),
     exploits=(LegacyExploit(EXPLOIT_NOTE, "Mon Jan  1 00:00:00 2024", victim_name="packed", victim_level=20),),
 )
@@ -50,6 +63,7 @@ def test_the_records_have_the_servers_sizes() -> None:
     assert struct.calcsize(legacy_files.RENT_HEADER_FORMAT) == RENT_HEADER_SIZE
     assert struct.calcsize(legacy_files.OBJECT_FORMAT) == OBJECT_SIZE
     assert struct.calcsize(legacy_files.EXPLOIT_FORMAT) == EXPLOIT_SIZE
+    assert struct.calcsize(legacy_files.FOLLOWER_FORMAT) == FOLLOWER_SIZE
 
 
 @pytest.mark.parametrize(
@@ -60,6 +74,9 @@ def test_the_records_have_the_servers_sizes() -> None:
         ("structs.h", "DEPRECATED_ID_VALUE"),
         ("structs.h", "SENTINEL_ITEM_ID_VALUE"),
         ("db.h", "SAVE_VERSION"),
+        ("structs.h", "MAX_MAXBOARD"),
+        ("handler.h", "FOL_TAMED"),
+        ("db.h", "EXPLOIT_PK"),
         ("db.h", "EXPLOIT_LEVEL"),
         ("db.h", "EXPLOIT_MOBDEATH"),
         ("db.h", "EXPLOIT_NOTE"),
@@ -79,8 +96,15 @@ def test_the_object_save_holds_the_header_objects_board_points_and_aliases_in_or
     assert (bag[-3], bag[-1]) == (CARRIED_WEAR_POSITION, world.OBJECT_LEATHER_BAG)
     end = struct.unpack_from(legacy_files.OBJECT_FORMAT, saved, RENT_HEADER_SIZE + OBJECT_SIZE)
     assert end[-1] == legacy_files.SENTINEL_ITEM_ID_VALUE
-    aliases = saved[RENT_HEADER_SIZE + 2 * OBJECT_SIZE + struct.calcsize(legacy_files.BOARD_POINTS_FORMAT):]
-    assert aliases == b"greet".ljust(20, b"\0") + struct.pack("<i", 8) + b"say hail" + b"\0" * 20
+    aliases_start = RENT_HEADER_SIZE + 2 * OBJECT_SIZE + struct.calcsize(legacy_files.BOARD_POINTS_FORMAT)
+    aliases = b"greet".ljust(20, b"\0") + struct.pack("<i", 8) + b"say hail" + b"\0" * 20
+    followers_start = aliases_start + len(aliases)
+    assert saved[aliases_start:followers_start] == aliases
+    follower = struct.unpack_from(legacy_files.FOLLOWER_FORMAT, saved, followers_start)
+    assert follower == (world.MOB_PORTER, 0, 11, 4321, FOL_TAMED, 0, 0)
+    end_of_followers = saved[-FOLLOWER_SIZE:]
+    assert end_of_followers == struct.pack(legacy_files.FOLLOWER_FORMAT, -17, 0, 0, 0, 0, 0, 0)
+    assert len(saved) == followers_start + FOLLOWER_SIZE + 2 * OBJECT_SIZE + FOLLOWER_SIZE
 
 
 def test_the_player_file_ends_after_the_further_lines_and_hides_the_password() -> None:
