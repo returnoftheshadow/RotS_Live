@@ -262,32 +262,73 @@ class ComponentBuildTest(unittest.TestCase):
             graph.observe_dependencies(
                 self.source, components, owners, {}, {probe: self.build}, {probe: "first"})
 
-    def test_detects_both_growth_and_stale_allowances_and_rejects_redirection(self) -> None:
-        baseline = self.root / "baselines" / "first.txt"
-        self.assertEqual(0, graph.check_baseline(baseline, {"old"}, update=True))
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(2, graph.check_baseline(baseline, {"new"}, update=False))
+    def test_a_redirected_baseline_is_never_read_or_rewritten(self) -> None:
+        directory = self.source / "components" / "baselines"
+        directory.mkdir(parents=True)
+        link = "first.cpp -> second include second.h"
+        write_lines(directory / "first.txt", [link])
+        redirected = directory / "second.txt"
+        redirected.symlink_to(directory / "first.txt")
+        observed = {"first": set(), "second": set()}
+        with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+            graph.update_baselines(directory, observed, None)
 
-        link = baseline.with_name("second.txt")
-        link.symlink_to(baseline)
-        with self.assertRaises(ValueError):
-            graph.check_baseline(link, {"new"}, update=True)
-        self.assertEqual("old\n", baseline.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+            graph.check_baselines(directory, {"second": set()}, annotate=False)
+
+        self.assertEqual(f"{link}\n", (directory / "first.txt").read_text(encoding="utf-8"))
+
+    def test_baseline_lines_have_an_optional_reason(self) -> None:
+        plain = "first.cpp -> second include second.h"
+        explained = "first.cpp -> second symbol _Z4readi"
+        content = f"{plain}\n{explained} # reads the header, see issue #12\n"
+        self.assertEqual(
+            {plain: "", explained: "reads the header, see issue #12"},
+            graph.parse_baseline(content))
+
+    def test_rejects_malformed_baseline_lines(self) -> None:
+        link = "first.cpp -> second include second.h"
+        for line in (
+            f"{link} #",
+            f"{link} # ",
+            f"{link} #   ",
+            f"{link} # {graph.REASON_PLACEHOLDER}",
+            f"{link}# no space before the mark",
+            f"{link} #no space after the mark",
+            f"{link}  # two spaces before the mark",
+            f"{link} reason without a mark",
+            f" {link}",
+            "first.cpp second include second.h",
+            "first.cpp -> second call second_fn",
+            "# only a reason",
+            "",
+            f"{link}\n{link} # recorded twice",
+        ):
+            with self.subTest(line=line):
+                with self.assertRaises(ValueError):
+                    graph.parse_baseline(f"{line}\n")
 
     @mock.patch.object(graph.subprocess, "check_output")
     def test_regenerating_or_renaming_a_baseline_does_not_allow_growth(
             self, listing: mock.Mock) -> None:
+        old_link = "first.cpp -> second include old.h"
+        new_link = "first.cpp -> second include new.h"
+        base_answers = ["src/components/baselines/first.txt\n", f"{old_link}\n"]
         directory = self.source / "components" / "baselines"
         directory.mkdir(parents=True)
         original = directory / "first.txt"
-        original.write_text("old\nnew\n", encoding="utf-8")
-        listing.side_effect = ["src/components/baselines/first.txt\n", "old\n"]
-        with self.assertRaisesRegex(ValueError, "new exceptions"):
-            graph.compare_revision(self.root, "a" * 40)
+        write_lines(original, [old_link, new_link])
+        listing.side_effect = base_answers
+        self.assert_base_check_fails("a" * 40)
         original.rename(directory / "second.txt")
-        listing.side_effect = ["src/components/baselines/first.txt\n", "old\n"]
-        with self.assertRaisesRegex(ValueError, "new exceptions"):
-            graph.compare_revision(self.root, "a" * 40)
+        listing.side_effect = base_answers
+        self.assert_base_check_fails("a" * 40)
+
+    def assert_base_check_fails(self, revision: str) -> None:
+        """Fail the test unless the base check finds a link recorded without a reason."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "new legacy links without a reason"):
+                graph.compare_revision(self.root, revision)
 
     def prepare_revision(self, entries: dict[str, list[str]]) -> str:
         """Commit entries as baselines in a real Git repository and return the commit ID."""
@@ -337,8 +378,7 @@ class ComponentBuildTest(unittest.TestCase):
         (self.baselines / "session.txt").write_text(f"{changed}\n{after}\n", encoding="utf-8")
         (self.baselines / "output.txt").write_text(moved + "\n", encoding="utf-8")
         (self.baselines / "storage.txt").write_text(split + "\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "new exceptions"):
-            graph.compare_revision(self.root, revision)
+        self.assert_base_check_fails(revision)
 
         pairs = [
             f"session {original} => session {changed}",
@@ -387,11 +427,11 @@ class ComponentBuildTest(unittest.TestCase):
     def test_nested_backups_never_authorize_active_exceptions(self, listing: mock.Mock) -> None:
         directory = self.source / "components" / "baselines"
         directory.mkdir(parents=True)
-        (directory / "session.txt").write_text("unapproved\n", encoding="utf-8")
+        unapproved = "caller.cpp -> storage include disk.h\n"
+        (directory / "session.txt").write_text(unapproved, encoding="utf-8")
         listing.side_effect = ["src/components/baselines/session.txt\n"
-                               "src/components/baselines/archive/session.txt\n", "", "unapproved\n"]
-        with self.assertRaisesRegex(ValueError, "new exceptions"):
-            graph.compare_revision(self.root, "a" * 40)
+                               "src/components/baselines/archive/session.txt\n", "", unapproved]
+        self.assert_base_check_fails("a" * 40)
 
     def test_data_members_cannot_replace_method_dependencies(self) -> None:
         self.assertFalse(graph.same_function("_ZN3Foo4readEi", "_ZN3Foo4readE"))
@@ -417,7 +457,6 @@ class ComponentBuildTest(unittest.TestCase):
         for entries, pairs in (
             ([original, changed], [pair]),
             ([changed, another], [pair, f"session {original} => session {another}"]),
-            ([changed, unrelated], [pair]),
             ([unrelated], [f"session {original} => session {unrelated}"]),
             ([changed], [f"session {another} => session {changed}"]),
             ([changed], ["malformed"]),
@@ -428,6 +467,32 @@ class ComponentBuildTest(unittest.TestCase):
                 self.write_migrations(revision, *pairs)
                 with self.assertRaises(ValueError):
                     graph.compare_revision(self.root, revision)
+
+        write_lines(self.baselines / "session.txt", [changed, unrelated])
+        self.write_migrations(revision, pair)
+        self.assert_base_check_fails(revision)
+
+    def test_migrations_match_links_whatever_their_reasons(self) -> None:
+        original = "caller.cpp -> storage symbol _Z4readi"
+        changed = "caller.cpp -> storage symbol _Z4readl"
+        revision = self.prepare_revision({"session": [f"{original} # reads the save"]})
+        write_lines(self.baselines / "session.txt", [changed])
+        self.assert_base_check_fails(revision)
+
+        self.write_migrations(revision, f"session {original} => session {changed}")
+        for recorded in (changed, f"{changed} # reads the save"):
+            with self.subTest(recorded=recorded):
+                write_lines(self.baselines / "session.txt", [recorded])
+                graph.compare_revision(self.root, revision)
+
+    def test_editing_a_reason_is_not_growth(self) -> None:
+        link = "caller.cpp -> storage include disk.h"
+        other = "caller.cpp -> storage symbol _Z4readi"
+        revision = self.prepare_revision({"session": [link, f"{other} # reads the save"]})
+        write_lines(
+            self.baselines / "session.txt",
+            [f"{link} # needs the disk types", f"{other} # reads the player's save"])
+        self.assertEqual({}, graph.baseline_growth(self.root, revision))
 
     def test_cmake_rejects_a_forbidden_source_in_a_nested_object_library(self) -> None:
         guards = Path(__file__).resolve().parents[1] / "src/cmake/RotsGuards.cmake"
@@ -593,13 +658,16 @@ class ComponentBuildTest(unittest.TestCase):
         sha = "a" * 40
         cases = (
             ([], "provide a build directory or --base"),
-            (["--strict-legacy"], "provide a build directory or --base"),
             (["--update"], "--update requires a build tree"),
-            (["--update", "--strict-legacy"], "--update requires a build tree"),
-            (["--update", "--strict-legacy", build_arg], "--strict-legacy"),
             (["--update", "--base", sha, build_arg], "--base"),
             (["--update", "--base", "", build_arg], "--base"),
-            (["--update", "--base", sha, "--strict-legacy", build_arg], "--strict-legacy"),
+            (["--reason", "times the pulse", build_arg], "--reason requires --update"),
+            (["--reason", "times the pulse", "--base", sha], "--reason requires --update"),
+            (["--update", "--reason", "", build_arg], "--reason must be"),
+            (["--update", "--reason", "   ", build_arg], "--reason must be"),
+            (["--update", "--reason", "first\nsecond", build_arg], "--reason must be"),
+            (["--update", "--reason", "one line\n", build_arg], "--reason must be"),
+            (["--update", "--reason", graph.REASON_PLACEHOLDER, build_arg], "--reason must be"),
         )
         empty_symbols: set[tuple[str, str, str]] = set()
         with mock.patch.object(graph, "symbol_edges", return_value=empty_symbols):
@@ -611,121 +679,134 @@ class ComponentBuildTest(unittest.TestCase):
 
         self.assertEqual("preserved\n", baseline_file.read_text(encoding="utf-8"))
 
-    @mock.patch.object(graph, "symbol_edges")
-    def test_build_mode_treats_tier_b_drift_as_advisory_by_default_and_fails_with_strict_legacy(
-            self, symbol_edges_mock: mock.Mock) -> None:
+    def write_two_groups(self, first: Iterable[str], second: Iterable[str]) -> str:
+        """Write a build of two legacy groups with these baselines and return its path."""
         manifest_text = (
             "first|1|B|first.cpp|||\n"
             "second|1|B|second.cpp|||\n"
         )
-        build_arg = str(self.build)
-        cases = (
-            ("new_only", {"first": [], "second": []},
-             {("first.cpp", "second.cpp", "added_fn")}, 1,
-             ["first.txt: new first.cpp -> second symbol added_fn"]),
-            ("stale_only", {"first": ["first.cpp -> second symbol old_fn"], "second": []},
-             set(), 1,
-             ["first.txt: stale first.cpp -> second symbol old_fn"]),
-            ("mixed", {"first": ["first.cpp -> second symbol old_fn"], "second": []},
-             {("first.cpp", "second.cpp", "added_fn")}, 2,
-             ["first.txt: new first.cpp -> second symbol added_fn",
-              "first.txt: stale first.cpp -> second symbol old_fn"]),
-            ("multi_component",
-             {"first": [], "second": ["second.cpp -> first symbol gone_fn"]},
-             {("first.cpp", "second.cpp", "added_fn")}, 2,
-             ["first.txt: new first.cpp -> second symbol added_fn",
-              "second.txt: stale second.cpp -> first symbol gone_fn"]),
-        )
-        for case_name, baseline_map, observed_symbols, expected_diffs, expected_lines in cases:
-            with self.subTest(case=case_name):
-                self._write_build_fixture(
-                    manifest_text, ("first.cpp", "second.cpp"), baseline_map)
-                symbol_edges_mock.return_value = observed_symbols
-
-                stdout, _ = self._run_main([build_arg])
-                for line in expected_lines:
-                    self.assertIn(line, stdout)
-
-                self.assertIn("2 production objects", stdout)
-                self.assertIn(f"advisory: {expected_diffs} legacy baseline differences", stdout)
-                self.assertIn("--strict-legacy", stdout)
-
-                caught, captured, _ = self._run_main_expecting_exit(
-                    [build_arg, "--strict-legacy"])
-                self.assertEqual(
-                    f"{expected_diffs} component baseline differences", str(caught))
-                for line in expected_lines:
-                    self.assertIn(line, captured)
-
-                self.assertNotIn("advisory", captured.lower())
-
-    @mock.patch.object(graph, "symbol_edges")
-    def test_annotate_adds_one_github_warning_only_for_advisory_drift(
-            self, symbol_edges_mock: mock.Mock) -> None:
-        manifest_text = (
-            "first|1|B|first.cpp|||\n"
-            "second|1|B|second.cpp|||\n"
-        )
-        build_arg = str(self.build)
         self._write_build_fixture(
-            manifest_text, ("first.cpp", "second.cpp"), {"first": [], "second": []})
+            manifest_text, ("first.cpp", "second.cpp"), {"first": first, "second": second})
+        return str(self.build)
 
-        symbol_edges_mock.return_value = set()
-        clean_stdout, _ = self._run_main([build_arg, "--annotate"])
-        self.assertNotIn("::warning", clean_stdout)
+    def read_baseline_file(self, group: str) -> str:
+        """Return the text of group's baseline."""
+        path = self.source / "components" / "baselines" / f"{group}.txt"
+        return path.read_text(encoding="utf-8")
 
+    @mock.patch.object(graph, "symbol_edges")
+    def test_an_unrecorded_link_fails_and_prints_the_line_to_add(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        build_arg = self.write_two_groups(["first.cpp -> second symbol kept_fn"], [])
         symbol_edges_mock.return_value = {
-            ("first.cpp", "second.cpp", "a_fn"),
+            ("first.cpp", "second.cpp", "kept_fn"),
             ("first.cpp", "second.cpp", "b_fn"),
+            ("first.cpp", "second.cpp", "a_fn"),
+            ("second.cpp", "first.cpp", "c_fn"),
         }
-        plain_stdout, _ = self._run_main([build_arg])
-        self.assertNotIn("::warning", plain_stdout)
-
-        annotated_stdout, _ = self._run_main([build_arg, "--annotate"])
-        # GitHub reads a workflow command only at the start of a line.
-        lines = annotated_stdout.splitlines()
-        warnings = [line for line in lines if line.startswith("::warning ")]
-        self.assertEqual(1, len(warnings))
-        self.assertIn("::2 differences from src/components/baselines", warnings[0])
-
-        _, strict_stdout, _ = self._run_main_expecting_exit(
-            [build_arg, "--annotate", "--strict-legacy"])
-        self.assertNotIn("::warning", strict_stdout)
+        caught, stdout, _ = self._run_main_expecting_exit([build_arg])
+        self.assertEqual("3 new legacy links are not recorded", str(caught))
+        self.assertIn(
+            "src/components/baselines/first.txt:\n"
+            "first.cpp -> second symbol a_fn # <reason>\n"
+            "first.cpp -> second symbol b_fn # <reason>\n"
+            "\n"
+            "src/components/baselines/second.txt:\n"
+            "second.cpp -> first symbol c_fn # <reason>\n",
+            stdout)
+        self.assertIn("--update --reason", stdout)
+        self.assertNotIn("kept_fn", stdout)
 
     @mock.patch.object(graph, "symbol_edges")
-    def test_build_mode_prints_no_advisory_when_clean_or_updating(
+    def test_a_link_recorded_with_a_reason_passes_both_checks(
             self, symbol_edges_mock: mock.Mock) -> None:
-        manifest_text = (
-            "first|1|B|first.cpp|||\n"
-            "second|1|B|second.cpp|||\n"
-        )
-        build_arg = str(self.build)
-        self._write_build_fixture(
-            manifest_text,
-            ("first.cpp", "second.cpp"),
-            {"first": ["first.cpp -> second symbol kept_fn"], "second": []},
-        )
-        symbol_edges_mock.return_value = {("first.cpp", "second.cpp", "kept_fn")}
+        link = "first.cpp -> second symbol added_fn"
+        revision = self.prepare_revision({"first": [], "second": []})
+        symbol_edges_mock.return_value = {("first.cpp", "second.cpp", "added_fn")}
 
-        clean_stdout, _ = self._run_main([build_arg])
-        self.assertIn("2 production objects, 1 legacy exceptions", clean_stdout)
-        self.assertNotIn("advisory", clean_stdout.lower())
-        self.assertNotIn("--strict-legacy", clean_stdout)
+        build_arg = self.write_two_groups([f"{link} # times the pulse"], [])
+        stdout, _ = self._run_main([build_arg, "--base", revision, "--annotate"])
+        self.assertEqual("2 production objects, 1 legacy exceptions\n", stdout)
 
-        symbol_edges_mock.return_value = {
-            ("first.cpp", "second.cpp", "z_fn"),
-            ("first.cpp", "second.cpp", "a_fn"),
-        }
-        update_stdout, _ = self._run_main([build_arg, "--update"])
-        self.assertIn("2 production objects, 2 legacy exceptions", update_stdout)
-        self.assertNotIn("advisory", update_stdout.lower())
-        self.assertNotIn("--strict-legacy", update_stdout)
-        updated_text = (self.source / "components" / "baselines" / "first.txt").read_text(
-            encoding="utf-8")
+        self.write_two_groups([link], [])
+        self._run_main([build_arg])
+        caught, stdout, _ = self._run_main_expecting_exit([build_arg, "--base", revision])
+        self.assertIn("1 new legacy links without a reason", str(caught))
+        self.assertIn(f"src/components/baselines/first.txt:\n{link} # <reason>\n", stdout)
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_a_recorded_link_that_is_gone_only_warns(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        build_arg = self.write_two_groups(
+            ["first.cpp -> second symbol old_fn # times the pulse"],
+            ["second.cpp -> first symbol gone_fn"])
+        symbol_edges_mock.return_value = set()
+        stdout, _ = self._run_main([build_arg])
+        self.assertIn("first.txt: stale first.cpp -> second symbol old_fn\n", stdout)
+        self.assertIn("second.txt: stale second.cpp -> first symbol gone_fn\n", stdout)
+        self.assertIn("warning: 2 recorded legacy links no longer exist", stdout)
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_annotate_reports_new_links_as_an_error_and_stale_ones_as_a_warning(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        kept = "first.cpp -> second symbol kept_fn"
+        stale = "first.cpp -> second symbol old_fn"
+        kept_symbol = ("first.cpp", "second.cpp", "kept_fn")
+        new_symbols = {("first.cpp", "second.cpp", "a_fn"), ("second.cpp", "first.cpp", "b_fn")}
+        warning = (
+            "::warning title=Legacy component links::1 links recorded in "
+            "src/components/baselines no longer exist. This step's log lists them.")
+        error = (
+            "::error title=Legacy component links::2 new links are not recorded in "
+            "src/components/baselines. This step's log has the lines to add.")
+        for case_name, recorded, symbols, expected in (
+            ("clean", [kept], {kept_symbol}, []),
+            ("stale", [kept, stale], {kept_symbol}, [warning]),
+            ("new", [kept], {kept_symbol} | new_symbols, [error]),
+            ("both", [kept, stale], {kept_symbol} | new_symbols, [warning, error]),
+        ):
+            with self.subTest(case=case_name):
+                build_arg = self.write_two_groups(recorded, [])
+                symbol_edges_mock.return_value = symbols
+                run = self._run_main
+                if error in expected:
+                    run = self._run_main_expecting_exit
+
+                # Both end with stdout and stderr. A failing run puts its exit before them.
+                *_, plain_stdout, _ = run([build_arg])
+                self.assertNotIn("::", plain_stdout)
+                *_, annotated_stdout, _ = run([build_arg, "--annotate"])
+                # GitHub reads a workflow command only at the start of a line.
+                lines = annotated_stdout.splitlines()
+                self.assertEqual(expected, [line for line in lines if line.startswith("::")])
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_update_keeps_reasons_and_needs_one_for_new_links(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        plain = "first.cpp -> second symbol plain_fn"
+        explained = "first.cpp -> second symbol kept_fn # reads the clock"
+        gone = "second.cpp -> first symbol gone_fn # prints the prompt"
+        build_arg = self.write_two_groups([explained, plain], [gone])
+        original = self.read_baseline_file("first")
+        kept_symbols = {
+            ("first.cpp", "second.cpp", "plain_fn"), ("first.cpp", "second.cpp", "kept_fn")}
+
+        symbol_edges_mock.return_value = kept_symbols | {("first.cpp", "second.cpp", "added_fn")}
+        caught, stdout, _ = self._run_main_expecting_exit([build_arg, "--update"])
+        self.assertIn("--reason", str(caught))
+        self.assertIn("first.cpp -> second symbol added_fn # <reason>\n", stdout)
+        self.assertEqual(original, self.read_baseline_file("first"))
+        self.assertEqual(f"{gone}\n", self.read_baseline_file("second"))
+
+        self._run_main([build_arg, "--update", "--reason", " times the pulse "])
         self.assertEqual(
-            "first.cpp -> second symbol a_fn\nfirst.cpp -> second symbol z_fn\n",
-            updated_text,
-        )
+            f"first.cpp -> second symbol added_fn # times the pulse\n{original}",
+            self.read_baseline_file("first"))
+        self.assertEqual("", self.read_baseline_file("second"))
+
+        symbol_edges_mock.return_value = kept_symbols
+        self._run_main([build_arg, "--update"])
+        self.assertEqual(original, self.read_baseline_file("first"))
 
     @mock.patch.object(graph, "symbol_edges")
     def test_default_build_mode_still_hard_fails_on_tier_a_structural_and_security_violations(
@@ -859,43 +940,36 @@ class ComponentBuildTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 self._run_main([build_arg])
 
-    def test_baseline_growth_and_base_mode_advisory_vs_strict(self) -> None:
+    def test_base_mode_lists_every_new_link_without_a_reason(self) -> None:
         migrated_before = "reader.cpp -> storage symbol _Z4readi"
         migrated_after = "reader.cpp -> storage symbol _Z4readl"
+        explained = "b.cpp -> storage include disk.h"
         extra_late = "z.cpp -> storage include disk.h"
         extra_early = "a.cpp -> storage include disk.h"
         revision = self.prepare_revision({"session": [migrated_before]})
 
         with mock.patch.object(graph.subprocess, "check_output", return_value=""):
-            self.assertEqual(set(), graph.baseline_growth(self.root, revision))
-            no_baseline_stdout, _ = self._run_main(["--base", revision])
-            self.assertNotIn("advisory", no_baseline_stdout.lower())
-            self.assertNotIn("--strict-legacy", no_baseline_stdout)
+            self.assertEqual({}, graph.baseline_growth(self.root, revision))
 
-        self.assertEqual(set(), graph.baseline_growth(self.root, revision))
+        self.assertEqual({}, graph.baseline_growth(self.root, revision))
         clean_stdout, _ = self._run_main(["--base", revision])
-        self.assertNotIn("advisory", clean_stdout.lower())
-        self.assertNotIn("--strict-legacy", clean_stdout)
+        self.assertEqual("", clean_stdout)
 
-        write_lines(self.baselines / "session.txt", [migrated_after, extra_late, extra_early])
+        write_lines(
+            self.baselines / "session.txt",
+            [migrated_after, extra_late, f"{explained} # reads the save", extra_early])
         self.write_migrations(
             revision, f"session {migrated_before} => session {migrated_after}")
-        expected_growth = {f"session {extra_early}", f"session {extra_late}"}
-        self.assertEqual(expected_growth, graph.baseline_growth(self.root, revision))
+        self.assertEqual(
+            {"session": {extra_early, extra_late}}, graph.baseline_growth(self.root, revision))
 
-        advisory_stdout, _ = self._run_main(["--base", revision])
-        first_line = f"advisory: new legacy exception against {revision}: session {extra_early}"
-        second_line = f"advisory: new legacy exception against {revision}: session {extra_late}"
-        self.assertIn(first_line, advisory_stdout)
-        self.assertIn(second_line, advisory_stdout)
-        self.assertLess(advisory_stdout.index(first_line), advisory_stdout.index(second_line))
-        self.assertNotIn(migrated_after, advisory_stdout)
+        caught, stdout, _ = self._run_main_expecting_exit(["--base", revision])
+        self.assertEqual(f"2 new legacy links without a reason since {revision}", str(caught))
         self.assertIn(
-            f"advisory: 2 new legacy exceptions against {revision}", advisory_stdout)
-        self.assertIn("--strict-legacy", advisory_stdout)
-
-        with self.assertRaisesRegex(ValueError, rf"2 new exceptions against {revision}"):
-            self._run_main(["--base", revision, "--strict-legacy"])
+            "src/components/baselines/session.txt:\n"
+            f"{extra_early} # <reason>\n"
+            f"{extra_late} # <reason>\n\n",
+            stdout)
 
     def test_default_base_mode_still_hard_fails_on_invalid_sha_migrations_and_symlinks(
             self) -> None:
@@ -982,7 +1056,7 @@ class ComponentBuildTest(unittest.TestCase):
                 self._run_main(["--base", revision])
 
     @mock.patch.object(graph, "symbol_edges")
-    def test_combined_build_and_base_flags_keep_tier_a_hard_fail_after_advisory_base_growth(
+    def test_combined_build_and_base_flags_run_both_checks(
             self, symbol_edges_mock: mock.Mock) -> None:
         revision = self.prepare_revision({"first": []})
         build_arg = str(self.build)
@@ -994,27 +1068,20 @@ class ComponentBuildTest(unittest.TestCase):
         self._write_build_fixture(
             manifest_text,
             ("standalone/api.cpp", "first.cpp", "second.cpp"),
-            {"first": ["first.cpp -> second symbol baseline_growth"], "second": []},
+            {"first": ["first.cpp -> second symbol added_fn # times the pulse"], "second": []},
         )
 
-        with self.subTest(case="advisory_base_does_not_mask_tier_a_failure"):
+        with self.subTest(case="explained_growth_does_not_mask_tier_a_failure"):
             symbol_edges_mock.return_value = {
                 ("first.cpp", "standalone/api.cpp", "undeclared_standalone"),
             }
             with self.assertRaisesRegex(ValueError, "Undeclared dependency"):
                 self._run_main([build_arg, "--base", revision])
 
-        with self.subTest(case="advisory_both_base_and_build_drift"):
-            symbol_edges_mock.return_value = {
-                ("first.cpp", "second.cpp", "other_legacy_drift"),
-            }
-            stdout, _ = self._run_main([build_arg, "--base", revision])
-            self.assertIn(f"advisory: 1 new legacy exceptions against {revision}", stdout)
-            self.assertIn("advisory: 2 legacy baseline differences", stdout)
-
-        with self.subTest(case="strict_legacy_fails_on_base_growth"):
-            with self.assertRaisesRegex(ValueError, rf"1 new exceptions against {revision}"):
-                self._run_main([build_arg, "--base", revision, "--strict-legacy"])
+        with self.subTest(case="explained_growth_does_not_mask_an_unrecorded_link"):
+            symbol_edges_mock.return_value = {("first.cpp", "second.cpp", "other_fn")}
+            caught, _, _ = self._run_main_expecting_exit([build_arg, "--base", revision])
+            self.assertIn("1 new legacy links are not recorded", str(caught))
 
 
 if __name__ == "__main__":

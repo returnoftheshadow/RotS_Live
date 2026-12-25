@@ -79,10 +79,10 @@ jobs:
           python3 scripts/makefile_parity.py build
           python3 scripts/component_build_tests.py
           python3 scripts/world_corpus_tests.py
-          # The recorded legacy links may only shrink. Changes that add a link without recording it
-          # pass here, and the build check below warns about them.
+          # Each legacy link recorded since the base needs a reason. The build check below finds
+          # links that are not recorded.
           if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
-            python3 scripts/component_graph.py --base "$BASE_REVISION" --strict-legacy
+            python3 scripts/component_graph.py --base "$BASE_REVISION"
           fi
           make -C src clean
           make -C src all -j2 BIN_DIR=../build/make-bin
@@ -135,8 +135,8 @@ jobs:
           rots-dev:ci cmake --build build --target check_components --parallel 2
 
       # Measure object symbols on the same GCC and standard library used for the baseline.
-      # Hard-fail on standalone (Tier A), manifest, ownership, and object errors; report
-      # legacy-to-legacy (Tier B) baseline drift as a warning on the pull request.
+      # A legacy-to-legacy (Tier B) link that is not recorded fails, and the log has the line to
+      # add. A recorded link that is gone is a warning on the pull request.
       - name: Check component dependencies
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots

@@ -92,17 +92,38 @@ Compiler-generated symbols vary with the toolchain, so CI measures them on the
 Ubuntu 22.04 development image. Git compares baseline contents on the checkout
 runner, where the base commit is available.
 
-The initial inventory had 1,522 legacy exceptions. After Layer 0 it had 1,470. It has 1,299
-since `legacy_olc_authoring` declares the game and session groups it edits through, and
+The initial inventory had 1,522 legacy exceptions. After Layer 0 it had 1,470. It fell to
+1,299 when `legacy_olc_authoring` declared the game and session groups it edits through, and
 `professions.h` belongs to the group that owns `structs.h`, which includes it.
 The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
 declaration and always fails the check. Only legacy-to-legacy exceptions can have
-a baseline. A gameplay change may add a legacy-to-legacy link without recording
-it: CI shows a warning on the pull request and passes. CI still fails when a
-baseline file itself grows, because it runs the `--base` check with
-`--strict-legacy`. Without that option, both checks only report.
+a baseline.
+
+### Recording a new link between server files
+
+The server's own files are divided into the five legacy groups. When a change
+makes a file use a header or function of another group that its group does not
+declare as a dependency, record the link in the group's file under
+`src/components/baselines/`, with a short reason after ` # `:
+
+```text
+act_comm.cpp -> legacy_session_and_transport include comm.h # sends the message to other players
+```
+
+CI fails on a link that is not recorded, and its log shows each missing line and
+the file it belongs in. Paste the lines and replace `<reason>`. You do not need a
+local build for this. With a 32-bit build from the development image, this command
+adds them all with one reason:
+
+```sh
+python3 scripts/component_graph.py build --update --reason "sends the message to other players"
+```
+
+CI also fails on a new line without a reason. Lines that were already there may
+stay without one. A recorded link that no longer exists gives a warning; delete
+its line.
 
 ### Adding a standalone component
 
@@ -122,11 +143,13 @@ linker wrappers in the owning legacy component instead.
 
 ### Moving existing exceptions
 
-Keep exact matches for normal edits. When a refactor changes an exception's
-identity, regenerate the baselines, stage any file moves and add one line per
-replacement to `src/components/migrations/<base-sha>.txt`. Use the full 40-digit
-target commit ID. Prefix each original and replacement baseline line with its
-component name, omitting the `.txt` suffix. For example,
+When a refactor changes a recorded link, for example by renaming a file, the
+changed line counts as new and needs a reason. To keep lines without a reason,
+pair each old line with its replacement instead: change the baselines, stage any
+file moves and add one line per replacement to
+`src/components/migrations/<base-sha>.txt`. Use the full 40-digit target commit
+ID. Write each link without its reason, after its component name without the
+`.txt` suffix. For example,
 
 ```text
 session old.cpp -> storage include disk.h => session new.cpp -> storage include disk.h
@@ -142,12 +165,10 @@ Previously internal edges exposed by a split need a declared dependency or
 further extraction.
 
 Review each pair for semantic equivalence, especially overloads. Check the
-migration with `python3 scripts/component_graph.py --base <base-sha> --strict-legacy`. If the
+migration with `python3 scripts/component_graph.py --base <base-sha>`. If the
 target advances before merge, verify the pairs against the new base and rename
 the migration file accordingly. Old files grant no future allowances. CI still
-checks actual dependencies against the complete current inventory (hard-failing
-on standalone, manifest and ownership errors, and reporting legacy-to-legacy
-baseline drift as advisory).
+checks actual dependencies against the complete current inventory.
 
 ## Layer 0 — compatibility decisions
 
@@ -373,16 +394,12 @@ cmake --build build-native/boot_options
 
 When removing legacy edges, inspect the reported differences, run
 `python3 scripts/component_graph.py build --update` in the same image and review
-the baseline diff. `--update` records every current link, including those that
-gameplay changes added without recording, and the strict `--base` check in CI
-fails on those. Remove each such link from the code or declare the dependency.
-To leave one for later, delete its line from the refreshed baseline, and CI keeps
-warning about it. Use `python3 scripts/component_graph.py build --strict-legacy`
-and `python3 scripts/component_graph.py --base <full-commit-sha> --strict-legacy`
-when you want hard enforcement of legacy baselines and no-growth checks (including
-renamed baseline files). Default invocations without `--strict-legacy` still fail
-on standalone (Tier A), manifest, ownership, symlink and migration errors while
-reporting legacy-to-legacy baseline drift as advisory.
+the baseline diff. `--update` deletes the lines of links that are gone and keeps
+the reasons on the others. If there are new links, it changes nothing until you
+pass `--reason`. See "Recording a new link between server files" above.
+`python3 scripts/component_graph.py --base <full-commit-sha>` checks that each line
+added since that commit has a reason or a migration. Standalone (Tier A),
+manifest, ownership, symlink and migration errors always fail.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 
