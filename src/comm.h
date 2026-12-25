@@ -129,6 +129,9 @@ int write_to_descriptor(SocketType desc, const char* text, std::size_t length);
 int write_to_descriptor(SocketType desc, const char* txt);
 // Appends txt to queue, truncating txt in place at 255 bytes if longer.
 void write_to_q(char* txt, struct txt_q* queue);
+// How many typed lines may wait on a connection that has not entered the game. process_input()
+// closes the connection when that many are waiting, so a stranger cannot fill the server's memory.
+inline constexpr int MAX_LINES_WAITING_BEFORE_GAME = 25;
 // Appends txt to d's output buffer, marking overflow if the output limit is exceeded.
 void write_to_output(const char* txt, struct descriptor_data* d);
 // Returns writable bytes left before write_to_output enters overflow (0 if already overflowed).

@@ -4,6 +4,7 @@
 #include "../structs.h"
 
 #include "scripted_socket.h"
+#include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,7 @@
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
 void flush_queues(struct descriptor_data* descriptor);
+extern int iCommands;
 
 namespace {
 
@@ -430,6 +432,105 @@ TEST(ProcessInput, SkipsTheRestOfAFinishedLineThatIsTooLong)
     EXPECT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
     EXPECT_EQ(connection.next_queued_line(), "north");
     EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+// Tests that send many lines: process_input() reopens its command log every 200 lines, so these
+// tests give it one in a temporary folder.
+class ProcessInputLineLimit : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        m_previous_command_log = fpCommand;
+        m_previous_command_count = iCommands;
+        fpCommand = std::fopen("last_cmds", "w");
+        ASSERT_NE(fpCommand, nullptr);
+        iCommands = 0;
+    }
+
+    void TearDown() override
+    {
+        if (fpCommand != nullptr) {
+            std::fclose(fpCommand);
+        }
+        fpCommand = m_previous_command_log;
+        iCommands = m_previous_command_count;
+    }
+
+private:
+    rots_tests::TemporaryWorkingDirectory m_folder;
+    FILE* m_previous_command_log = nullptr;
+    int m_previous_command_count = 0;
+};
+
+// <line_count> one-letter lines, as a client sends them.
+std::string short_lines(int line_count)
+{
+    std::string lines;
+    for (int line_number = 0; line_number < line_count; ++line_number) {
+        lines += "a\n";
+    }
+    return lines;
+}
+
+TEST_F(ProcessInputLineLimit, KeepsAConnectionOneLineShortOfTheLimitBeforeTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_NME;
+    socket.queue_input(short_lines(MAX_LINES_WAITING_BEFORE_GAME - 1));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(socket.written(), "");
+}
+
+TEST_F(ProcessInputLineLimit, ClosesAConnectionWithTooManyLinesWaitingBeforeTheGame)
+{
+    for (const int connection_state : { CON_NME, CON_ACCTPWD, CON_ACCTMENU, CON_SLCT }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.descriptor.connected = connection_state;
+        socket.queue_input(short_lines(MAX_LINES_WAITING_BEFORE_GAME - 1));
+        ASSERT_EQ(process_input(&connection.descriptor), 1) << "connection state " << connection_state;
+
+        socket.queue_input("a\n");
+        EXPECT_EQ(process_input(&connection.descriptor), -1) << "connection state " << connection_state;
+
+        EXPECT_EQ(socket.written(), "Too many lines waiting. Closing the connection.\n\r");
+    }
+}
+
+TEST_F(ProcessInputLineLimit, CountsOnlyTheLinesStillWaitingBeforeTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    for (int round = 0; round < 5; ++round) {
+        socket.queue_input(short_lines(MAX_LINES_WAITING_BEFORE_GAME - 1));
+        ASSERT_EQ(process_input(&connection.descriptor), 1) << "round " << round;
+        while (!connection.next_queued_line().empty()) {
+        }
+    }
+
+    EXPECT_EQ(socket.written(), "");
+}
+
+TEST_F(ProcessInputLineLimit, DoesNotLimitTheLinesWaitingInTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    constexpr int LINES_PER_ROUND = 1000;
+    int lines_queued = 0;
+    for (int round = 0; round < 3; ++round) {
+        socket.queue_input(short_lines(LINES_PER_ROUND));
+        ASSERT_EQ(process_input(&connection.descriptor), 1) << "round " << round;
+    }
+
+    while (!connection.next_queued_line().empty()) {
+        ++lines_queued;
+    }
+    EXPECT_EQ(lines_queued, 3 * LINES_PER_ROUND);
+    EXPECT_EQ(socket.written(), "");
 }
 
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)

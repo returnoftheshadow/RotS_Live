@@ -1535,6 +1535,7 @@ int get_from_q(struct txt_q* queue, char* dest)
     tmp = queue->head;
     strcpy(dest, queue->head->text);
     queue->head = queue->head->next;
+    --queue->line_count;
 
     //   RELEASE(tmp->text);
     //   RELEASE(tmp);
@@ -1657,6 +1658,7 @@ void write_to_q(char* txt, struct txt_q* queue)
         queue->tail = pnew;
         pnew->next = NULL;
     }
+    ++queue->line_count;
 }
 
 // Returns any large_outbuf to bufpool and drains d->input before closing a connection.
@@ -1867,6 +1869,7 @@ SocketType pnew_descriptor(SocketType s)
     pnewd->bufspace = SMALL_BUFSIZE - 1;
     pnewd->large_outbuf = NULL;
     pnewd->input.head = NULL;
+    pnewd->input.line_count = 0;
     pnewd->next = descriptor_list;
     pnewd->character = 0;
     pnewd->original = 0;
@@ -2102,7 +2105,8 @@ char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
 // Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues
 // complete lines into t->input with backspace, !/^ history, command logging, and snooping.
-// Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF or read error.
+// Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF, read error or too many
+// lines waiting before the game, when the caller closes the connection.
 int process_input(struct descriptor_data* t)
 {
     int sofar, thisround, begin, squelch, i, k, flag;
@@ -2240,6 +2244,14 @@ int process_input(struct descriptor_data* t)
 
             if (!correction_refused) {
                 write_to_q(tmp, &t->input);
+                // In the game there is no limit: a lost connection there has its own rules.
+                if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
+                    log(("Too many lines waiting before the game, closing the connection from "
+                        + std::string(t->host))
+                            .c_str());
+                    write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
+                    return -1;
+                }
             }
 
             if (t->snoop.snoop_by && !secret_input) {

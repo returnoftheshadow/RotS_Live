@@ -2057,6 +2057,7 @@ struct txt_block {
 struct txt_q {
     struct txt_block* head; // First queued block (null when empty).
     struct txt_block* tail; // Last queued block (null when empty).
+    int line_count; // How many blocks are queued.
 };
 
 /* modes of connectedness */
