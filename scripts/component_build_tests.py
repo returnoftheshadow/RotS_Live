@@ -247,12 +247,15 @@ class ComponentBuildTest(unittest.TestCase):
 
     @staticmethod
     def catalogue() -> tuple[list[str], list[list[str]]]:
-        """Return the component names and the four cells of every CATALOG.md table row."""
+        """Return the component names and the four cells of every component's CATALOG.md row.
+
+        Only those rows start with a name in backquotes; the table of copied game rules has none.
+        """
         folder = Path(__file__).resolve().parents[1] / "src/components"
         names = (folder / "standalone.txt").read_text(encoding="utf-8").splitlines()
         lines = (folder / "CATALOG.md").read_text(encoding="utf-8").splitlines()
         rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines
-            if line.startswith("|") and not line.startswith(("| Component ", "| --- "))]
+            if line.startswith("| `")]
         return names, [[row[0].strip("`"), *row[1:]] for row in rows]
 
     def test_header_only_dependencies_cannot_escape_standalone_checks(self) -> None:
