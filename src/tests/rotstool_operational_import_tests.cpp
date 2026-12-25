@@ -457,6 +457,23 @@ namespace {
         EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
     }
 
+    TEST_F(OperationalImport, PublishesAndCountsAKillWithoutAPlayerKiller)
+    {
+        // Killer 0, victim 42, levels 12 and 30, 480 points won and lost.
+        constexpr char FOLLOWER_KILL[] = "\x05\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00"
+                                         "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff";
+        const std::string kills(FOLLOWER_KILL, sizeof(FOLLOWER_KILL) - 1);
+        std::ofstream(root / "input/misc/pklist", std::ios::binary) << kills;
+        const int exit_code = run();
+        ASSERT_EQ(exit_code, 0) << errors.str();
+        EXPECT_EQ(bytes("output/pklist.json"), R"({"schema_version":1,"entries":[)"
+                                               R"({"victim":42,"occurred_at":5,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480}]})");
+        const std::string status = summary.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 "), std::string::npos) << status;
+        EXPECT_NE(status.find(" kills=1 "), std::string::npos) << status;
+        EXPECT_NE(status.find(" kills_without_player_killer=1 "), std::string::npos) << status;
+    }
+
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)
     {
         std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\0');

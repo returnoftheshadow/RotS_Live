@@ -206,6 +206,7 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     complete = complete && issues.complete;
     wide_references += issues.wide_references;
     wide_rows += issues.wide_rows;
+    kills_without_player_killer += issues.kills_without_player_killer;
     for (const BoardDraft& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
     }
@@ -329,7 +330,7 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
     }
     err << " reason=" << detail.reason << '\n';
     if (detail.reason == "NONPOSITIVE_ID") {
-        err << "  Expected a positive player ID. Inspect the original kill record.\n";
+        err << "  Expected a positive player ID. Only the killer may be 0. Inspect the original kill record.\n";
     } else if (detail.reason == "UNKNOWN_BAN_LEVEL") {
         err << "  Expected new, select or all. Inspect the original ban group.\n";
     }
@@ -399,6 +400,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
+            << " kills_without_player_killer=" << kills_without_player_killer
             << " drafts=" << drafts.size() << " ignored_blocks=" << ignored_blocks.size()
             << " skipped_files=" << uncatalogued.size() << '\n';
     } catch (...) {

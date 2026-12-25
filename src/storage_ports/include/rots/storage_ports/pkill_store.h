@@ -11,6 +11,7 @@ namespace rots::storage_ports {
 class PkillStore {
 public:
     // Stored kill entries, ordered oldest first with input order preserved for equal timestamps.
+    // An orc follower's kill has no killer, and both of its point changes still count.
     using Records = persistence_dto::OperationalRecords<persistence_dto::PkillRecord>;
     virtual ~PkillStore() = default;
     // Returns the whole history.

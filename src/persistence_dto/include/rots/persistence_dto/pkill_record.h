@@ -3,12 +3,13 @@
 
 #include "rots/domain_ids/domain_ids.h"
 #include <cstdint>
+#include <optional>
 
 namespace rots::persistence_dto {
 
 // One player kill in chronological history.
 struct PkillRecord {
-    domain_ids::PersistentId killer { 0u }; // Credited character.
+    std::optional<domain_ids::PersistentId> killer; // Credited character. Absent when an orc follower made the kill.
     domain_ids::PersistentId victim { 0u }; // Defeated character.
     std::int64_t occurred_at = 0; // Unix seconds.
 

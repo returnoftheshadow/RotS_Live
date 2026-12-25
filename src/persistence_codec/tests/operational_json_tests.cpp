@@ -97,7 +97,7 @@ namespace {
         ASSERT_NE(records, nullptr);
         ASSERT_EQ(records->entries.size(), 1u);
         const PkillRecord& record = records->entries.front();
-        EXPECT_EQ(record.killer.value(), std::numeric_limits<std::uint64_t>::max());
+        EXPECT_EQ(record.killer, domain_ids::PersistentId { std::numeric_limits<std::uint64_t>::max() });
         EXPECT_EQ(record.victim.value(), 4294967297ULL);
         EXPECT_EQ(record.occurred_at, std::numeric_limits<std::int64_t>::max());
         EXPECT_EQ(record.killer_points, std::numeric_limits<std::int32_t>::max());

@@ -1,5 +1,6 @@
 #include "operational_files.h"
 #include "rots/storage_fs/pkill_files.h"
+#include <optional>
 
 namespace {
 using namespace rots::storage_fs;
@@ -63,5 +64,28 @@ TEST_F(PkillFilesTest, RetainsExpiredAndDuplicateRowsAndRejectsAnInvalidLastRow)
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::ABORTED);
     EXPECT_EQ(bytes("pklist.json"), EXPECTED);
+}
+
+TEST_F(PkillFilesTest, SavesAndReloadsAKillWithoutAPlayerKiller)
+{
+    AtomicFileStore files(root, *this);
+    PkillFiles adapter(files, MAX_BYTES, { });
+    PkillStore& port = adapter;
+    const GuardResult started = files.begin_write();
+    ASSERT_TRUE(started);
+    PkillStore::Records records;
+    records.entries = { { std::nullopt, PersistentId { 8u }, 5, 12, 30, 480, -480 } };
+    ASSERT_TRUE(port.save_kills(**started.value(), records));
+    ASSERT_TRUE((*started.value())->commit());
+    EXPECT_EQ(bytes("pklist.json"), R"({"schema_version":1,"entries":[)"
+                                    R"({"victim":8,"occurred_at":5,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480}]})");
+    const StoreResult<PkillStore::Records> loaded = port.load_kills();
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(loaded.value()->entries.size(), 1u);
+    const rots::persistence_dto::PkillRecord& kill = loaded.value()->entries.front();
+    EXPECT_FALSE(kill.killer);
+    EXPECT_EQ(kill.victim, PersistentId { 8u });
+    EXPECT_EQ(kill.killer_points, 480);
+    EXPECT_EQ(kill.victim_points, -480);
 }
 } // namespace

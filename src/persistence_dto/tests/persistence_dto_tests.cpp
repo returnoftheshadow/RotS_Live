@@ -152,6 +152,11 @@ TEST(PersistenceDto, PreservesWideOperationalReferencesAndTimestamps)
     ASSERT_TRUE(letter.recipient);
     EXPECT_EQ(letter.recipient->value(), 4'294'967'297ULL);
     EXPECT_EQ(letter.sent_at, 4'294'967'298LL);
+    PkillRecord kill;
+    EXPECT_FALSE(kill.killer);
+    kill.killer = PersistentId { 4'294'967'299ULL };
+    ASSERT_TRUE(kill.killer);
+    EXPECT_EQ(kill.killer->value(), 4'294'967'299ULL);
 }
 
 TEST(PersistenceDto, OwnsBanRecordCollectionsIndependently)

@@ -103,7 +103,7 @@ see [Names and IDs in use](#names-and-ids-in-use).
 | --- | --- |
 | `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` and its `mail.html` and `mail.index` projections are excluded. Any other regular file, such as a `.bak` copy, is skipped and reported, and its data is not converted. A name that differs from a catalogued or excluded name only in case, such as `general.BOA`, and any subdirectory fail validation. |
 | `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. A block whose tag is not a header, deleted, last or link marker is skipped with a warning when no letter links to it, as the server skips it at boot. A letter that links to such a block fails validation. |
-| `misc/pklist` | A regular file containing whole 24-byte kill rows. Both player IDs must be positive. An empty file means no kills. |
+| `misc/pklist` | A regular file containing whole 24-byte kill rows. The victim's player ID must be positive. The killer's must be positive, or 0 for a kill by an orc follower. An empty file means no kills. |
 | `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
 
 The importer inventories the root, `boards` and `misc` before reading the four
@@ -168,6 +168,11 @@ uncatalogued files in `boards/`, each named on a
 result, so check each one before you rely on it. `wide_references` counts positive player IDs
 above the old unindexed limit of 2147483645. `wide_rows` counts affected kill
 rows once each. These IDs survive conversion.
+
+`kills_without_player_killer` counts kills by an orc follower. A follower is a
+mob with no player ID, so the server stores killer 0. The row still sets the
+victim's points, so the importer keeps it. Its entry in `pklist.json` has no
+`killer` property. These rows are normal and need no action.
 
 ## Rehearse with synthetic data
 

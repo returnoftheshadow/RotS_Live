@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 namespace rots::persistence_codec {
@@ -48,8 +49,8 @@ namespace {
         return true;
     }
 
-    // Appends one decoded 24-byte row to out_records.entries, reporting any nonpositive IDs and
-    // counting wide IDs in in_out_issues when supplied.
+    // Appends one decoded 24-byte row to out_records.entries, reporting a negative killer or a
+    // nonpositive victim, and counting wide IDs and absent killers, in in_out_issues when supplied.
     [[nodiscard]] bool append_row(
         std::string_view row, std::size_t index, DecodeIssues* in_out_issues,
         KillRecords& out_records)
@@ -58,8 +59,8 @@ namespace {
         const std::optional<std::int32_t> victim_word = legacy_word(row, VICTIM_OFFSET);
         const std::int32_t killer = *killer_word;
         const std::int32_t victim = *victim_word;
-        if (killer <= 0 || victim <= 0) {
-            if (in_out_issues != nullptr && killer <= 0) {
+        if (killer < 0 || victim <= 0) {
+            if (in_out_issues != nullptr && killer < 0) {
                 in_out_issues->report({ index + 1, index * ROW_BYTES + KILLER_OFFSET },
                     DecodeField::KILLER, DecodeReason::NONPOSITIVE_ID);
             }
@@ -78,11 +79,20 @@ namespace {
                 += (killer > MAX_UNINDEXED_ID) + (victim > MAX_UNINDEXED_ID);
         }
 
+        // The server stores 0 for an orc follower's kill, because a mob has no player ID.
+        const bool has_player_killer = killer != 0;
+        if (in_out_issues != nullptr && !has_player_killer) {
+            ++in_out_issues->kills_without_player_killer;
+        }
+
         const std::optional<std::int32_t> occurred_word = legacy_word(row, 0);
         const std::optional<std::int32_t> killer_points_word = legacy_word(row, KILLER_POINTS);
         const std::optional<std::int32_t> victim_points_word = legacy_word(row, VICTIM_POINTS);
         PkillRecord record;
-        record.killer = domain_ids::PersistentId { static_cast<std::uint32_t>(killer) };
+        if (has_player_killer) {
+            record.killer.emplace(static_cast<std::uint32_t>(killer));
+        }
+
         record.victim = domain_ids::PersistentId { static_cast<std::uint32_t>(victim) };
         record.occurred_at = *occurred_word;
         record.killer_level = static_cast<unsigned char>(row[KILLER_LEVEL]);

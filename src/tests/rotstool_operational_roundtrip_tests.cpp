@@ -400,6 +400,8 @@ namespace {
         ASSERT_NO_FATAL_FAILURE(write_fixture(mail_path, mail));
         std::string kills = legacy_kill(2000, 42, 7);
         kills += legacy_kill(1000, 7, 42);
+        constexpr std::int32_t NO_PLAYER_KILLER = 0;
+        kills += legacy_kill(1500, NO_PLAYER_KILLER, 42);
         const disk::path kills_path = misc / "pklist";
         ASSERT_NO_FATAL_FAILURE(write_fixture(kills_path, kills));
         const disk::path bans_path = misc / "badsites";
@@ -413,7 +415,7 @@ namespace {
         EXPECT_EQ(counts.posts, 2u);
         EXPECT_EQ(counts.mailboxes, 2u);
         EXPECT_EQ(counts.letters, 2u);
-        EXPECT_EQ(counts.kills, 2u);
+        EXPECT_EQ(counts.kills, 3u);
         EXPECT_EQ(counts.bans, 2u);
         const std::map<std::string, std::string> copied = files_under(copy);
         EXPECT_EQ(copied.size(), 7u);

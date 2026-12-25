@@ -34,7 +34,8 @@ MAIL = (
     + HEADER.pack(-1, 0, b"Ada", b"Bob", -5, b"B")
     + CONTINUATION.pack(-3, b"PRIVATE_DELETED")
 )
-# Four historical rows with distinct levels, point changes and expiry dates.
+# Five historical rows with distinct levels, point changes and expiry dates. The last is by an orc
+# follower, which the server stores with killer 0.
 KILL = struct.Struct("<iiiBB2xii")
 # Preserve all rows in chronological order even if gameplay would expire them.
 HISTORY = (
@@ -42,6 +43,7 @@ HISTORY = (
     + KILL.pack(0, 42, 513, 7, 1, 900, -200)
     + KILL.pack(345600, 42, 513, 0, 2, 300, -100)
     + KILL.pack(259200, 513, 42, 0, 2, 300, -100)
+    + KILL.pack(345601, 0, 42, 12, 30, 480, -480)
 )
 # Insert in reverse order on the second run to vary directory enumeration.
 SOURCES = {
@@ -95,7 +97,8 @@ EXPECTED = {
         b'{"killer":42,"victim":513,"occurred_at":0,"killer_level":7,"victim_level":1,"killer_points":900,"victim_points":-200},'
         b'{"killer":513,"victim":42,"occurred_at":86400,"killer_level":7,"victim_level":1,"killer_points":500,"victim_points":-100},'
         b'{"killer":513,"victim":42,"occurred_at":259200,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100},'
-        b'{"killer":42,"victim":513,"occurred_at":345600,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100}]}'
+        b'{"killer":42,"victim":513,"occurred_at":345600,"killer_level":0,"victim_level":2,"killer_points":300,"victim_points":-100},'
+        b'{"victim":42,"occurred_at":345601,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480}]}'
     ),
     "badsites.json": (
         b'{"schema_version":1,"entries":['
@@ -203,7 +206,7 @@ def mixed(tool: Path, root: Path) -> None:
             (source / "misc/crimelist").write_bytes(b"PRIVATE_UNUSED")
 
         report = invoke(tool, source, destination, 0)
-        assert b"posts=2 letters=3 kills=4 bans=3" in report, "wrong record counts"
+        assert b"posts=2 letters=3 kills=5 bans=3" in report, "wrong record counts"
         skips = b"".join(
             b"SKIP boards file=boards/" + name + b" reason=" + reason + b"\n"
             for name, reason in (
@@ -218,6 +221,7 @@ def mixed(tool: Path, root: Path) -> None:
         )
         assert skips in report, "wrong skipped board notices"
         assert b" drafts=0 ignored_blocks=0 skipped_files=4\n" in report, "wrong skipped file count"
+        assert b" kills_without_player_killer=1 " in report, "wrong count of kills by followers"
         assert report.count(b"reason=ABSENT") == 23, "wrong absent board count"
         actual = contents(destination)
         assert actual.keys() == EXPECTED.keys(), "wrong output inventory"

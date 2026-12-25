@@ -86,6 +86,7 @@ struct DecodeIssues {
     std::vector<BoardDraft> drafts; // Successful board decode only, bounded by board capacity.
     std::size_t wide_references = 0; // Positive IDs beyond the old unindexed encoding.
     std::size_t wide_rows = 0; // Kill rows containing one or more such IDs.
+    std::size_t kills_without_player_killer = 0; // Kill rows by an orc follower, stored with killer 0.
     std::vector<std::size_t> ignored_blocks; // File-order byte offsets of unknown-tag blocks skipped by decode_legacy_mail.
 
 private:

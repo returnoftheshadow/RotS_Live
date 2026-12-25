@@ -13,9 +13,10 @@ namespace rots::persistence_codec {
 // Complete history, oldest first with ties in input order, including expired kills.
 using KillRecords = persistence_dto::OperationalRecords<persistence_dto::PkillRecord>;
 
-// Decodes a confirmed little-endian 32-bit kill file into chronological history. Returns MALFORMED
-// on truncated rows and INVALID_RECORD on nonpositive IDs or exceeded limits. Records diagnostics
-// and output-order positions in out_issues when supplied (see DecodeIssues).
+// Decodes a confirmed little-endian 32-bit kill file into chronological history. A killer of 0
+// decodes as no killer. Returns MALFORMED on truncated rows and INVALID_RECORD on a negative killer,
+// a nonpositive victim or exceeded limits. Records diagnostics and output-order positions in
+// out_issues when supplied (see DecodeIssues).
 [[nodiscard]] Result<KillRecords> decode_legacy_kills(
     std::string_view bytes, DecodeIssues* out_issues = nullptr);
 

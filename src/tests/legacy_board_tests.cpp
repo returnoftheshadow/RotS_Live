@@ -1,4 +1,6 @@
 #include "operational_test_root.h"
+#include "rots/persistence_codec/board_codec.h"
+#include "rots/persistence_codec/operational_limits.h"
 #include "scoped_global.h"
 #include "test_cleanup.h"
 #include "world_fixture.h"
@@ -8,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -38,6 +41,7 @@ namespace {
 
 using rots_tests::ScopedGlobal;
 namespace filesystem = std::filesystem;
+namespace codec = rots::persistence_codec;
 
 constexpr int UNREAD_ONLY = 0;
 constexpr int SHOW_ALL = 1;
@@ -106,7 +110,7 @@ std::string two_posts()
     return bytes;
 }
 
-void write_file(const char* path, std::string_view bytes)
+void write_file(const std::string& path, std::string_view bytes)
 {
     std::ofstream output(path, std::ios::binary);
     output << bytes;
@@ -114,7 +118,7 @@ void write_file(const char* path, std::string_view bytes)
     ASSERT_TRUE(output) << path;
 }
 
-std::string read_file(const char* path)
+std::string read_file(const std::string& path)
 {
     std::ifstream input(path, std::ios::binary);
     EXPECT_TRUE(input) << path;
@@ -215,6 +219,19 @@ void check_catalog()
         EXPECT_STREQ(board.title, CATALOG[index].title);
         EXPECT_EQ(board.max_of_msgs, CATALOG[index].capacity);
     }
+
+    // The importer's own catalogue must name the same boards in the same order.
+    const std::array<codec::BoardDefinition, 24>& importer_catalog = codec::board_catalog();
+    ASSERT_EQ(importer_catalog.size(), std::size(board_info));
+    for (std::size_t index = 0; index < importer_catalog.size(); ++index) {
+        SCOPED_TRACE(index);
+        const board_info_type& board = *board_info[index];
+        const codec::BoardDefinition& definition = importer_catalog[index];
+        EXPECT_EQ(definition.vnum, board.vnum);
+        EXPECT_EQ(definition.short_name, board.short_name);
+        EXPECT_EQ(definition.title, board.title);
+        EXPECT_EQ(definition.capacity, static_cast<std::size_t>(board.max_of_msgs));
+    }
     EXPECT_EQ(news_board_number, 8);
     ASSERT_NE(mail_board, nullptr);
     EXPECT_STREQ(mail_board->filename, "boards/mail.boa");
@@ -277,9 +294,15 @@ protected:
     // Reconstruct the board from disk with the same cursor index and a known initial dirty flag.
     void load(int capacity = 100)
     {
+        load_named("test", "Test Board", capacity);
+    }
+
+    // Do the same for a board with the given file stem and title.
+    void load_named(const char* short_name, const char* title, int capacity)
+    {
         unload();
         board_info_type::num_of_boards = 0;
-        board.emplace(0, 0, 0, 0, capacity, "test", "Test Board");
+        board.emplace(0, 0, 0, 0, capacity, short_name, title);
         board->rnum = 0;
         board->tmp_allflag = 0;
         board->is_changed = 0;
@@ -614,6 +637,55 @@ TEST_F(LegacyBoard, MissingInputAndFailedBinaryOpenLeaveBothCompanionsAlone)
     EXPECT_TRUE(filesystem::is_directory(BINARY, error));
     EXPECT_EQ(read_file(INDEX), "prior index");
     EXPECT_EQ(read_file(HTML), "prior html");
+}
+
+TEST_F(LegacyBoard, SavesPostsAndExportsTheImporterReproducesForEveryBoard)
+{
+    ASSERT_TRUE(sandbox.enter());
+    std::string initial = word(3);
+    initial += word(1200);
+    initial += first_post();
+    initial += second_post();
+    initial += record(2, 1100, 40, 1, "Draft", "Not saved yet");
+    for (const codec::BoardDefinition& definition : codec::board_catalog()) {
+        const std::string short_name(definition.short_name);
+        const std::string title(definition.title);
+        SCOPED_TRACE(short_name);
+        const std::string stem = "boards/" + short_name;
+        ASSERT_NO_FATAL_FAILURE(write_file(stem + ".boa", initial));
+        load_named(short_name.c_str(), title.c_str(), static_cast<int>(definition.capacity));
+        ASSERT_EQ(board->num_of_msgs, 3);
+        // A post still being written has no body yet.
+        RELEASE(msg_storage[2]);
+        board->save_board();
+
+        const std::string saved = read_file(stem + ".boa");
+        codec::DecodeIssues issues;
+        const codec::Result<codec::BoardRecord> decoded = codec::decode_legacy_board(saved, definition.capacity, &issues);
+        ASSERT_TRUE(decoded);
+        ASSERT_EQ(issues.drafts.size(), 1u);
+        EXPECT_EQ(issues.drafts.front().post, 3u);
+        const codec::BoardRecord& posts = *decoded.value();
+        EXPECT_EQ(posts.last_message, board->last_message);
+        ASSERT_EQ(posts.entries.size(), 3u);
+        for (std::size_t index = 0; index < posts.entries.size(); ++index) {
+            SCOPED_TRACE(index);
+            const rots::persistence_dto::BoardPost& post = posts.entries[index];
+            const board_msginfo& expected = board->msg_index[index];
+            EXPECT_EQ(post.message_number, expected.msg_num);
+            EXPECT_EQ(post.level, expected.level);
+            EXPECT_EQ(post.posted_at, expected.post_time);
+            EXPECT_EQ(post.heading, expected.heading);
+            const char* const body = msg_storage[expected.slot_num];
+            const std::string expected_body = body ? body : "";
+            EXPECT_EQ(post.body, expected_body);
+        }
+
+        const codec::Result<codec::BoardExports> rendered = codec::render_board(definition, posts, codec::MAX_JSON_BYTES);
+        ASSERT_TRUE(rendered);
+        EXPECT_EQ(rendered.value()->index, read_file(stem + ".index"));
+        EXPECT_EQ(rendered.value()->html, read_file(stem + ".html"));
+    }
 }
 
 TEST_F(LegacyBoard, FailedHtmlOpenLeavesATruncatedIndexAndTheNewBinary)
