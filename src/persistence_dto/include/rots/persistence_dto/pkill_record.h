@@ -7,10 +7,12 @@
 
 namespace rots::persistence_dto {
 
-// One player kill in chronological history.
+// One player kill in chronological history. An absent killer is an orc follower, or a player whose
+// ID an older server lost; the saved history does not say which. An absent victim is always a player
+// whose ID was lost. Both point changes count either way.
 struct PkillRecord {
-    std::optional<domain_ids::PersistentId> killer; // Credited character. Absent when an orc follower made the kill.
-    domain_ids::PersistentId victim { 0u }; // Defeated character.
+    std::optional<domain_ids::PersistentId> killer; // Credited character, when known.
+    std::optional<domain_ids::PersistentId> victim; // Defeated character, when known.
     std::int64_t occurred_at = 0; // Unix seconds.
 
     std::int32_t killer_level = 0; // Killer's effective level at the kill; used for expiration.

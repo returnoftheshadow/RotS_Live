@@ -25,7 +25,7 @@ namespace {
     {
         ImportReport report;
         DecodeIssues kills;
-        kills.report({ 3, 56 }, DecodeField::VICTIM, DecodeReason::NONPOSITIVE_ID);
+        kills.report({ 3, 56 }, DecodeField::VICTIM, DecodeReason::NEGATIVE_ID);
         DecodeIssues bans;
         bans.report({ 7, 96 }, DecodeField::LEVEL, DecodeReason::INVALID_VALUE);
         report.collect({ Store::KILLS }, kills);
@@ -33,7 +33,7 @@ namespace {
         std::ostringstream out;
         std::ostringstream err;
         report.print(1, out, err);
-        EXPECT_NE(err.str().find("kills row=3 byte=56 field=victim reason=NONPOSITIVE_ID"), std::string::npos);
+        EXPECT_NE(err.str().find("kills row=3 byte=56 field=victim reason=NEGATIVE_ID"), std::string::npos);
         EXPECT_NE(err.str().find("bans group=7 byte=96 field=level reason=UNKNOWN_BAN_LEVEL"), std::string::npos);
         EXPECT_NE(out.str().find("errors=2 omitted=0"), std::string::npos);
         EXPECT_NE(out.str().find("scan=complete"), std::string::npos);
@@ -45,7 +45,7 @@ namespace {
         ImportReport report;
         DecodeIssues issues;
         for (std::size_t index = 1; index <= 100; ++index) {
-            issues.report({ index, index * 24 }, DecodeField::KILLER, DecodeReason::NONPOSITIVE_ID);
+            issues.report({ index, index * 24 }, DecodeField::KILLER, DecodeReason::NEGATIVE_ID);
         }
         issues.complete = false;
         report.collect({ Store::KILLS }, issues);
@@ -474,9 +474,41 @@ namespace {
         EXPECT_NE(status.find(" kills_without_player_killer=1 "), std::string::npos) << status;
     }
 
+    TEST_F(OperationalImport, PublishesAndCountsKillsWhosePlayersAnOlderServerLost)
+    {
+        // Killer 7 and victim 0, then both 0. Levels 12 and 30, 480 points won and lost.
+        constexpr char LOST_PLAYERS[] = "\x05\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00"
+                                        "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"
+                                        "\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                                        "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff";
+        const std::string kills(LOST_PLAYERS, sizeof(LOST_PLAYERS) - 1);
+        std::ofstream(root / "input/misc/pklist", std::ios::binary) << kills;
+        const int exit_code = run();
+        ASSERT_EQ(exit_code, 0) << errors.str();
+        EXPECT_EQ(bytes("output/pklist.json"), R"({"schema_version":1,"entries":[)"
+                                               R"({"killer":7,"occurred_at":5,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480},)"
+                                               R"({"occurred_at":6,"killer_level":12,"victim_level":30,"killer_points":480,"victim_points":-480}]})");
+        const std::string status = summary.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 "), std::string::npos) << status;
+        EXPECT_NE(status.find(" kills_without_player_killer=1 kills_without_victim=2 "), std::string::npos) << status;
+    }
+
+    TEST_F(OperationalImport, RefusesAnAllZeroKillRow)
+    {
+        const std::string blank_row(24, '\0');
+        std::ofstream(root / "input/misc/pklist", std::ios::binary) << blank_row;
+        const int exit_code = run();
+        EXPECT_EQ(exit_code, 1);
+        const std::string diagnostics = errors.str();
+        EXPECT_NE(diagnostics.find("ERROR validate kills file=misc/pklist row=1 byte=0 field=record reason=INVALID_VALUE\n"), std::string::npos) << diagnostics;
+        std::error_code error;
+        EXPECT_TRUE(disk::is_empty(root / "output", error));
+        EXPECT_FALSE(error) << error.message();
+    }
+
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)
     {
-        std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\0');
+        std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\xff');
         std::ofstream(root / "input/misc/badsites") << "no PRIVATE 89 USER";
         ASSERT_EQ(run(), 1);
         EXPECT_NE(errors.str().find("ERROR validate kills file=misc/pklist row=3 byte=56 field=victim"), std::string::npos);

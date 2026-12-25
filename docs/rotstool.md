@@ -103,7 +103,7 @@ see [Names and IDs in use](#names-and-ids-in-use).
 | --- | --- |
 | `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` and its `mail.html` and `mail.index` projections are excluded. Any other regular file, such as a `.bak` copy, is skipped and reported, and its data is not converted. A name that differs from a catalogued or excluded name only in case, such as `general.BOA`, and any subdirectory fail validation. |
 | `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. A block whose tag is not a header, deleted, last or link marker is skipped with a warning when no letter links to it, as the server skips it at boot. A letter that links to such a block fails validation. |
-| `misc/pklist` | A regular file containing whole 24-byte kill rows. The victim's player ID must be positive. The killer's must be positive, or 0 for a kill by an orc follower. An empty file means no kills. |
+| `misc/pklist` | A regular file containing whole 24-byte kill rows. Player IDs must not be negative. A 0 means the row does not name that player. A row with 0 for both players and for the victim's level is damaged and fails validation. An empty file means no kills. |
 | `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
 
 The importer inventories the root, `boards` and `misc` before reading the four
@@ -169,10 +169,13 @@ result, so check each one before you rely on it. `wide_references` counts positi
 above the old unindexed limit of 2147483645. `wide_rows` counts affected kill
 rows once each. These IDs survive conversion.
 
-`kills_without_player_killer` counts kills by an orc follower. A follower is a
-mob with no player ID, so the server stores killer 0. The row still sets the
-victim's points, so the importer keeps it. Its entry in `pklist.json` has no
-`killer` property. These rows are normal and need no action.
+`kills_without_player_killer` counts kill rows with killer 0. Either the
+killer was an orc follower, a mob with no player ID, or an older server lost
+the player's ID when it rewrote the history. The row does not say which.
+`kills_without_victim` counts rows with victim 0, where an older server lost
+the victim's ID. A row with both is in both counts. The missing ID cannot be
+recovered. The importer keeps these rows because both point changes still
+count, and leaves the `killer` or `victim` property out of `pklist.json`.
 
 ## Rehearse with synthetic data
 
@@ -202,7 +205,7 @@ for name in ("good", "bad"):
     victim = 12
     restriction = "new"
     if name == "bad":
-        victim = 0
+        victim = -1
         restriction = "no"
     kill = pack("<iiiBB2xii", 30, 11, victim, 20, 19, 7, -3)
     (misc / "pklist").write_bytes(kill)
@@ -239,7 +242,7 @@ Expect exit 1, `errors=2` and an empty `refused` directory. Look for these
 two diagnostic lines among the skipped boards and instructions.
 
 ```text
-ERROR validate kills file=misc/pklist row=1 byte=8 field=victim reason=NONPOSITIVE_ID
+ERROR validate kills file=misc/pklist row=1 byte=8 field=victim reason=NEGATIVE_ID
 ERROR validate bans file=misc/badsites group=2 byte=16 field=level reason=UNKNOWN_BAN_LEVEL
 ```
 

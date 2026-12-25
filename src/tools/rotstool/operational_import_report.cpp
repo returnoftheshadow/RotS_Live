@@ -79,8 +79,8 @@ namespace {
             return "LIMIT";
         case DecodeReason::TRUNCATED:
             return "TRUNCATED";
-        case DecodeReason::NONPOSITIVE_ID:
-            return "NONPOSITIVE_ID";
+        case DecodeReason::NEGATIVE_ID:
+            return "NEGATIVE_ID";
         case DecodeReason::MAIL_OWNED:
             return "MAIL_OWNED";
         case DecodeReason::MAIL_ORPHAN:
@@ -207,6 +207,7 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     wide_references += issues.wide_references;
     wide_rows += issues.wide_rows;
     kills_without_player_killer += issues.kills_without_player_killer;
+    kills_without_victim += issues.kills_without_victim;
     for (const BoardDraft& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
     }
@@ -329,8 +330,8 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
         err << " limit_bytes=" << MAX_JSON_BYTES;
     }
     err << " reason=" << detail.reason << '\n';
-    if (detail.reason == "NONPOSITIVE_ID") {
-        err << "  Expected a positive player ID. Only the killer may be 0. Inspect the original kill record.\n";
+    if (detail.reason == "NEGATIVE_ID") {
+        err << "  Expected a player ID of 0 or more. Inspect the original kill record.\n";
     } else if (detail.reason == "UNKNOWN_BAN_LEVEL") {
         err << "  Expected new, select or all. Inspect the original ban group.\n";
     }
@@ -401,6 +402,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
             << " kills_without_player_killer=" << kills_without_player_killer
+            << " kills_without_victim=" << kills_without_victim
             << " drafts=" << drafts.size() << " ignored_blocks=" << ignored_blocks.size()
             << " skipped_files=" << uncatalogued.size() << '\n';
     } catch (...) {

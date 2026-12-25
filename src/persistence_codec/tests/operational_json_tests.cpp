@@ -98,7 +98,7 @@ namespace {
         ASSERT_EQ(records->entries.size(), 1u);
         const PkillRecord& record = records->entries.front();
         EXPECT_EQ(record.killer, domain_ids::PersistentId { std::numeric_limits<std::uint64_t>::max() });
-        EXPECT_EQ(record.victim.value(), 4294967297ULL);
+        EXPECT_EQ(record.victim, domain_ids::PersistentId { 4294967297ULL });
         EXPECT_EQ(record.occurred_at, std::numeric_limits<std::int64_t>::max());
         EXPECT_EQ(record.killer_points, std::numeric_limits<std::int32_t>::max());
         EXPECT_EQ(record.victim_points, std::numeric_limits<std::int32_t>::min());
@@ -285,9 +285,14 @@ namespace {
         const Result<std::string> bad_version = encode(letters, MAIL, MAX_JSON_BYTES);
         expect_failure(bad_version, CodecError::INVALID_RECORD);
         Kills kills;
-        kills.entries.emplace_back();
-        const Result<std::string> zero_kill_ids = encode(kills, KILL, MAX_JSON_BYTES);
-        expect_failure(zero_kill_ids, CodecError::INVALID_RECORD);
+        PkillRecord& kill = kills.entries.emplace_back();
+        kill.killer.emplace(0u);
+        const Result<std::string> zero_killer = encode(kills, KILL, MAX_JSON_BYTES);
+        expect_failure(zero_killer, CodecError::INVALID_RECORD);
+        kill.killer.reset();
+        kill.victim.emplace(0u);
+        const Result<std::string> zero_victim = encode(kills, KILL, MAX_JSON_BYTES);
+        expect_failure(zero_victim, CodecError::INVALID_RECORD);
     }
 } // namespace
 } // namespace rots::persistence_codec::operational_json

@@ -42,7 +42,7 @@ enum class DecodeField {
 enum class DecodeReason {
     LIMIT, // A size or count exceeded its ceiling.
     TRUNCATED, // A required field or record was incomplete.
-    NONPOSITIVE_ID, // A stored ID cannot identify a player.
+    NEGATIVE_ID, // A stored player ID was below 0.
     MAIL_OWNED, // A previously claimed continuation was referenced again.
     MAIL_ORPHAN, // No live header claimed this continuation.
     INVALID_VALUE // The field has no supported interpretation.
@@ -86,7 +86,8 @@ struct DecodeIssues {
     std::vector<BoardDraft> drafts; // Successful board decode only, bounded by board capacity.
     std::size_t wide_references = 0; // Positive IDs beyond the old unindexed encoding.
     std::size_t wide_rows = 0; // Kill rows containing one or more such IDs.
-    std::size_t kills_without_player_killer = 0; // Kill rows by an orc follower, stored with killer 0.
+    std::size_t kills_without_player_killer = 0; // Kill rows with killer 0: an orc follower or a lost ID.
+    std::size_t kills_without_victim = 0; // Kill rows with victim 0: a lost ID.
     std::vector<std::size_t> ignored_blocks; // File-order byte offsets of unknown-tag blocks skipped by decode_legacy_mail.
 
 private:

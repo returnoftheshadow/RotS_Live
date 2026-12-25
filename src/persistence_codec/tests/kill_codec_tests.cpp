@@ -97,7 +97,7 @@ namespace {
         EXPECT_TRUE(decoded.value()->entries[0].killer);
         const persistence_dto::PkillRecord& kill = decoded.value()->entries[1];
         EXPECT_FALSE(kill.killer);
-        EXPECT_EQ(kill.victim.value(), 2147483647u);
+        EXPECT_EQ(kill.victim, domain_ids::PersistentId { 2147483647u });
         EXPECT_EQ(kill.killer_points, 16909060);
         EXPECT_EQ(kill.victim_points, -7);
         const std::string expected = R"({"schema_version":1,"entries":[)"s + std::string(FIRST) + "," + std::string(FOLLOWER_KILL) + "]}";
@@ -116,22 +116,76 @@ namespace {
         EXPECT_FALSE(measure_kills(zero_killer, MAX_JSON_BYTES));
     }
 
+    TEST(KillCodec, KeepsKillsWithoutAVictimOrWithoutEitherPlayer)
+    {
+        std::string no_victim = WIDE;
+        no_victim.replace(8, 4, 4, '\0');
+        std::string no_player = EARLY;
+        no_player.replace(4, 8, 8, '\0');
+        const std::string expected = R"({"schema_version":1,"entries":[)"
+                                     R"({"occurred_at":-2,"killer_level":0,"victim_level":1,"killer_points":-2147483648,"victim_points":2147483647},)"
+                                     R"({"killer":2147483646,"occurred_at":-1,"killer_level":255,"victim_level":0,"killer_points":16909060,"victim_points":-7}]})";
+        DecodeIssues issues;
+        const Result<KillRecords> decoded = decode_legacy_kills(no_victim + no_player, &issues);
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(issues.kills_without_player_killer, 1u);
+        EXPECT_EQ(issues.kills_without_victim, 2u);
+        ASSERT_EQ(issues.positions.size(), 2u);
+        EXPECT_EQ(issues.positions[0].item, 2u);
+        EXPECT_EQ(issues.positions[1].item, 1u);
+        const Result<std::string> encoded = encode_kills(*decoded.value(), MAX_JSON_BYTES);
+        ASSERT_TRUE(encoded);
+        EXPECT_EQ(*encoded.value(), expected);
+        const Result<KillRecords> reloaded = decode_kills(expected);
+        ASSERT_TRUE(reloaded);
+        const Result<std::string> repeated = encode_kills(*reloaded.value(), MAX_JSON_BYTES);
+        ASSERT_TRUE(repeated);
+        EXPECT_EQ(*repeated.value(), expected);
+
+        KillRecords zero_victim = *reloaded.value();
+        zero_victim.entries[1].victim.emplace(0u);
+        EXPECT_FALSE(encode_kills(zero_victim, MAX_JSON_BYTES));
+        EXPECT_FALSE(measure_kills(zero_victim, MAX_JSON_BYTES));
+    }
+
+    TEST(KillCodec, RefusesABlankRowInEveryForm)
+    {
+        const std::string blank_row(24, '\0');
+        DecodeIssues issues;
+        const Result<KillRecords> decoded = decode_legacy_kills(EARLY + blank_row, &issues);
+        ASSERT_NE(decoded.error(), nullptr);
+        EXPECT_EQ(*decoded.error(), CodecError::INVALID_RECORD);
+        EXPECT_EQ(issues.kills_without_player_killer, 0u);
+        EXPECT_EQ(issues.kills_without_victim, 0u);
+        ASSERT_EQ(issues.details.size(), 1u);
+        const DecodeIssue& issue = issues.details.front();
+        EXPECT_EQ(issue.source.item, 2u);
+        EXPECT_EQ(issue.source.offset, 24u);
+        EXPECT_EQ(issue.field, DecodeField::RECORD);
+        EXPECT_EQ(issue.reason, DecodeReason::INVALID_VALUE);
+
+        constexpr std::string_view BLANK_JSON = R"({"schema_version":1,"entries":[{"occurred_at":0,"killer_level":0,"victim_level":0,"killer_points":0,"victim_points":0}]})";
+        EXPECT_FALSE(decode_kills(BLANK_JSON));
+        KillRecords records;
+        records.entries.emplace_back();
+        EXPECT_FALSE(encode_kills(records, MAX_JSON_BYTES));
+        EXPECT_FALSE(measure_kills(records, MAX_JSON_BYTES));
+    }
+
     TEST(KillCodec, ReportsOriginalFieldBeforeSorting)
     {
-        // One ID in the third row that names no player.
+        // One ID in the third row to set to -1.
         struct BadId {
             std::size_t offset; // Byte of the ID in the file.
-            char fill; // Value of all four bytes: 0 reads as 0 and 0xff as -1.
             DecodeField field; // Field the refusal must name.
         };
         constexpr BadId BAD_IDS[] = {
-            { 52, '\xff', DecodeField::KILLER },
-            { 56, '\0', DecodeField::VICTIM },
-            { 56, '\xff', DecodeField::VICTIM }
+            { 52, DecodeField::KILLER },
+            { 56, DecodeField::VICTIM }
         };
         for (const BadId& bad_id : BAD_IDS) {
             std::string bytes = WIDE + EARLY + EARLY;
-            bytes.replace(bad_id.offset, 4, 4, bad_id.fill);
+            bytes.replace(bad_id.offset, 4, 4, '\xff');
             DecodeIssues issues;
             const Result<KillRecords> failure = decode_legacy_kills(bytes, &issues);
             ASSERT_NE(failure.error(), nullptr);
@@ -142,7 +196,7 @@ namespace {
             EXPECT_EQ(issue.source.item, 3u);
             EXPECT_EQ(issue.source.offset, bad_id.offset);
             EXPECT_EQ(issue.field, bad_id.field);
-            EXPECT_EQ(issue.reason, DecodeReason::NONPOSITIVE_ID);
+            EXPECT_EQ(issue.reason, DecodeReason::NEGATIVE_ID);
             EXPECT_TRUE(issues.positions.empty());
             EXPECT_FALSE(decode_legacy_kills(bytes));
         }
@@ -150,9 +204,9 @@ namespace {
 
     TEST(KillCodec, ContinuesAcrossBadFieldsAndCountsSuppressedFailures)
     {
-        // Killer -1 and victim 0.
+        // Killer and victim -1.
         std::string bad_row(24, '\0');
-        bad_row.replace(4, 4, 4, '\xff');
+        bad_row.replace(4, 8, 8, '\xff');
         const std::string bytes = bad_row + EARLY + bad_row;
         DecodeIssues issues(3);
         EXPECT_FALSE(decode_legacy_kills(bytes, &issues));
@@ -235,7 +289,7 @@ namespace {
         KillRecords records = *result.value();
         ASSERT_EQ(records.entries.size(), 2u);
         EXPECT_EQ(records.entries[1].killer, domain_ids::PersistentId { std::numeric_limits<std::uint64_t>::max() });
-        EXPECT_EQ(records.entries[1].victim.value(), 4294967297ULL);
+        EXPECT_EQ(records.entries[1].victim, domain_ids::PersistentId { 4294967297ULL });
         std::string invalid = bytes;
         const std::size_t level_position = invalid.find("255");
         invalid.replace(level_position, 3, "256");

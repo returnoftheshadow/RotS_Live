@@ -243,6 +243,7 @@ TEST(LegacyPkill, WritesRowsTheImporterDecodesFieldForField)
     const codec::Result<codec::KillRecords> decoded = codec::decode_legacy_kills(bytes, &issues);
     ASSERT_TRUE(decoded);
     EXPECT_EQ(issues.kills_without_player_killer, 0u);
+    EXPECT_EQ(issues.kills_without_victim, 0u);
     const std::vector<PkillRecord>& kills = decoded.value()->entries;
     ASSERT_EQ(kills.size(), records.size());
     for (std::size_t index = 0; index < records.size(); ++index) {
@@ -315,6 +316,51 @@ void check_follower_kill()
     EXPECT_EQ(kill.victim_level, VICTIM_LEVEL);
     EXPECT_EQ(kill.killer_points, POINTS);
     EXPECT_EQ(kill.victim_points, -POINTS);
+}
+
+// Boot from rows with ID 0 for the killer, the victim and both, then decode the history the server
+// rewrites.
+void check_lost_player_ids()
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    const std::time_t now = std::time(nullptr);
+    const std::string prefix = timestamp(now);
+    // Every row has killer level 12, victim level 30, and 480 points won and lost.
+    const std::string details = "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"s;
+    const std::string no_killer = prefix + "\x00\x00\x00\x00\x01\x02\x00\x00"s + details;
+    const std::string no_victim = prefix + "\x2a\x00\x00\x00\x00\x00\x00\x00"s + details;
+    const std::string no_player = prefix + "\x00\x00\x00\x00\x00\x00\x00\x00"s + details;
+    const std::string input = no_killer + no_victim + no_player;
+    ASSERT_NO_FATAL_FAILURE(seed_history(input));
+    testing::internal::CaptureStderr();
+    boot_pkills();
+    testing::internal::GetCapturedStderr();
+    EXPECT_EQ(player_table[0].warpoints, -480);
+    EXPECT_EQ(player_table[1].warpoints, 480);
+    ASSERT_NO_FATAL_FAILURE(check_history(input));
+
+    const std::string bytes = history_bytes();
+    codec::DecodeIssues issues;
+    const codec::Result<codec::KillRecords> decoded = codec::decode_legacy_kills(bytes, &issues);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(issues.kills_without_player_killer, 2u);
+    EXPECT_EQ(issues.kills_without_victim, 2u);
+    const std::vector<PkillRecord>& kills = decoded.value()->entries;
+    ASSERT_EQ(kills.size(), 3u);
+    EXPECT_FALSE(kills[0].killer);
+    EXPECT_EQ(kills[0].victim, PersistentId { 513u });
+    EXPECT_EQ(kills[1].killer, PersistentId { 42u });
+    EXPECT_FALSE(kills[1].victim);
+    EXPECT_FALSE(kills[2].killer);
+    EXPECT_FALSE(kills[2].victim);
+    for (const PkillRecord& kill : kills) {
+        EXPECT_EQ(kill.occurred_at, now);
+        EXPECT_EQ(kill.killer_level, 12);
+        EXPECT_EQ(kill.victim_level, 30);
+        EXPECT_EQ(kill.killer_points, 480);
+        EXPECT_EQ(kill.victim_points, -480);
+    }
 }
 
 // Resolve missing IDs and check the references that survive the next append.
@@ -444,6 +490,12 @@ TEST(LegacyPkill, SavesAnOrcFollowersKillThatTheImporterDecodesWithoutAKiller)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     rots_tests::expect_world_fixture(check_follower_kill);
+}
+
+TEST(LegacyPkill, KeepsRowsWithLostPlayerIdsThatTheImporterDecodes)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_lost_player_ids);
 }
 
 TEST(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurvivors)
