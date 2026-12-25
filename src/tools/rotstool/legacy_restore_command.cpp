@@ -2,7 +2,7 @@
 
 #include "rots/account_domain/identity_rules.h"
 #include "rots/legacy_archive/legacy_character_archive.h"
-#include "rots/persistence_codec/legacy_player_id.h"
+#include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/character_record.h"
@@ -241,8 +241,8 @@ namespace {
             return false;
         }
 
-        using rots::persistence_codec::LegacyIdStatus;
-        const rots::persistence_codec::LegacyPlayerId saved = rots::persistence_codec::find_legacy_player_id(player_text);
+        using rots::legacy_player_codec::LegacyIdStatus;
+        const rots::legacy_player_codec::LegacyPlayerId saved = rots::legacy_player_codec::find_legacy_player_id(player_text);
         const bool fits = saved.id >= std::numeric_limits<long>::min()
             && saved.id <= std::numeric_limits<long>::max();
         if (saved.status == LegacyIdStatus::DAMAGED || !fits) {

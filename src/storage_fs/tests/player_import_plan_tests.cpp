@@ -9,6 +9,7 @@
 
 namespace rots::storage_fs {
 namespace {
+    using namespace legacy_player_codec;
     using namespace persistence_codec;
     using Reason = PlayerImportRefusal::Reason;
     using Snapshot = std::vector<SnapshotFile>;

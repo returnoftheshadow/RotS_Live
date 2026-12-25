@@ -1,5 +1,5 @@
 #include "../storage_fs/tests/storage_fixture.h"
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "rots/storage_fs/ban_files.h"
 #include "rots/storage_fs/board_files.h"
 #include "rots/storage_fs/mail_files.h"
@@ -28,7 +28,7 @@
 // and saving what they load must reproduce every published file, board projections included.
 namespace rotstool::operational {
 namespace {
-    using namespace rots::persistence_codec;
+    using namespace rots::staff_codecs;
     using namespace rots::storage_fs;
     using rots::storage_fs::testing_support::NEW_WITH_PARENTS;
     using rots::storage_ports::MailStore;

@@ -1,7 +1,7 @@
 #include "operational_preflight.h"
 #include "import_roots.h"
 
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "rots/storage_fs/mail_files.h"
 #include <algorithm>
 #include <set>
@@ -10,7 +10,7 @@
 
 namespace rotstool::operational {
 namespace {
-    using namespace rots::persistence_codec;
+    using namespace rots::staff_codecs;
     using namespace rots::storage_fs;
     namespace disk = std::filesystem;
     constexpr std::size_t MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;

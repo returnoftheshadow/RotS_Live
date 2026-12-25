@@ -1,7 +1,7 @@
 #include "../db.h"
 #include "../mail.h"
 #include "operational_test_root.h"
-#include "rots/persistence_codec/mail_codec.h"
+#include "rots/staff_codecs/mail_codec.h"
 
 #include <gtest/gtest.h>
 
@@ -27,7 +27,7 @@ char* read_delete(const char* recipient, const char* recipient_formatted, int is
 
 namespace {
 
-namespace codec = rots::persistence_codec;
+namespace codec = rots::staff_codecs;
 
 // The 32-bit file uses byte offsets, including zero, for links to continuation blocks.
 constexpr std::size_t BLOCK_BYTES = 100;

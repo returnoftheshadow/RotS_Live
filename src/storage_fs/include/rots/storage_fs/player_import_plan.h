@@ -2,7 +2,7 @@
 #define ROTS_STORAGE_FS_PLAYER_IMPORT_PLAN_H
 
 #include "rots/outcome/outcome.h"
-#include "rots/persistence_codec/legacy_migration_adapter.h"
+#include "rots/legacy_player_codec/legacy_migration_adapter.h"
 #include "rots/storage_fs/snapshot_file.h"
 #include <cstddef>
 #include <filesystem>
@@ -51,7 +51,7 @@ struct HeldEntry {
 struct RescuedEntry {
     std::size_t position = 0; // One-based snapshot position of the object file.
     // This section and every later one are missing from the published inventory.
-    persistence_codec::InventorySection first_lost = persistence_codec::InventorySection::FOLLOWERS;
+    legacy_player_codec::InventorySection first_lost = legacy_player_codec::InventorySection::FOLLOWERS;
 };
 
 // Totals of one import. staff_only, without_inventory and without_history describe characters

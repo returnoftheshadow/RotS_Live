@@ -8,6 +8,6 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(persistence_dto
     LAYER 1
-    PUBLIC_DEPENDS domain_ids bit_flags
+    PUBLIC_DEPENDS domain_ids bit_flags outcome
     TESTS tests/persistence_dto_tests.cpp
 )

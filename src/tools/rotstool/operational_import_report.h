@@ -4,7 +4,7 @@
 #include "failure_log.h"
 #include "import_outcome.h"
 #include "input_name.h"
-#include "rots/persistence_codec/decode_issues.h"
+#include "rots/staff_codecs/decode_issues.h"
 #include "rots/storage_fs/file_issue_sink.h"
 #include <array>
 #include <cstddef>
@@ -58,11 +58,11 @@ public:
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
     // Collect during preflight only, attributed to the bound input file. Retain every warning
     // outside the error allowance. Copying warnings may allocate before a transaction exists.
-    void collect(Location location, const rots::persistence_codec::DecodeIssues& issues);
+    void collect(Location location, const rots::staff_codecs::DecodeIssues& issues);
     // Record a fixed, non-sensitive reason with static lifetime in the active scope.
     void reject(std::string_view reason) noexcept;
     // Link a one-based output mismatch to its original source position.
-    void mismatch(std::size_t output, const rots::persistence_codec::SourcePosition& source) noexcept;
+    void mismatch(std::size_t output, const rots::staff_codecs::SourcePosition& source) noexcept;
     // Number of errors observed, regardless of retained detail.
     [[nodiscard]] std::size_t errors() const noexcept { return details.observed(); }
     // Output after publication decisions. A broken stream cannot change the exit.
@@ -79,7 +79,7 @@ private:
     // Safe coordinates for a draft encountered in a fully decoded board.
     struct DraftWarning {
         std::size_t vnum; // Board object number in the catalog.
-        rots::persistence_codec::BoardDraft draft; // Original position and message number.
+        rots::staff_codecs::BoardDraft draft; // Original position and message number.
     };
 
     // One bounded observation, containing no input strings beyond the file path.
@@ -88,10 +88,10 @@ private:
         Location location; // Safe collection coordinates.
         InputName input; // Input path, empty when the failure is not about one input.
         std::string_view reason; // Fixed application label.
-        std::optional<rots::persistence_codec::DecodeIssue> decode = { }; // Original source position.
+        std::optional<rots::staff_codecs::DecodeIssue> decode = { }; // Original source position.
         std::optional<rots::storage_fs::FileIssue> file = { }; // Backend operation and system code.
         std::size_t output = 0; // One-based position of a mismatched entry.
-        rots::persistence_codec::SourcePosition original = { }; // Pre-sort coordinates of that entry.
+        rots::staff_codecs::SourcePosition original = { }; // Pre-sort coordinates of that entry.
     };
 
     // One unknown block the decoder skipped.

@@ -43,9 +43,11 @@ set(ROTSTOOL_LIBRARIES
     RotS::equipment_ratings
     RotS::json
     RotS::legacy_archive
+    RotS::legacy_player_codec
     RotS::outcome
     RotS::persistence_codec
     RotS::persistence_dto
+    RotS::staff_codecs
     RotS::storage_fs
     RotS::storage_keys
     RotS::storage_ports
@@ -69,9 +71,11 @@ set(ROTSTOOL_ALLOWED_TARGETS
     rots_equipment_ratings
     rots_json
     rots_legacy_archive
+    rots_legacy_player_codec
     rots_outcome
     rots_persistence_codec
     rots_persistence_dto
+    rots_staff_codecs
     rots_storage_fs
     rots_storage_keys
     rots_storage_ports

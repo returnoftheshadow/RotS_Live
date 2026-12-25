@@ -3,7 +3,7 @@
 
 namespace rotstool {
 using namespace rots::storage_fs;
-using rots::persistence_codec::InventorySection;
+using rots::legacy_player_codec::InventorySection;
 namespace {
     std::string_view label(HoldReason value)
     {

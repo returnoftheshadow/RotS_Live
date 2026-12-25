@@ -1,7 +1,7 @@
 #include "rots/character_repository/character_repository.h"
 
 #include "rots/bit_flags/bit_flags.h"
-#include "rots/persistence_codec/old_enchantments.h"
+#include "rots/old_enchantments/old_enchantments.h"
 #include "rots/storage_keys/identity.h"
 
 #include <algorithm>
@@ -9,9 +9,9 @@
 
 namespace rots::character_repository {
 using diagnostic_log::Severity;
-using persistence_codec::PrototypeLookup;
-using persistence_codec::PrototypeTraits;
-using persistence_codec::SavedObjectTraits;
+using old_enchantments::PrototypeLookup;
+using old_enchantments::PrototypeTraits;
+using old_enchantments::SavedObjectTraits;
 using persistence_dto::AccountRecord;
 using persistence_dto::BankVaultRecord;
 using persistence_dto::CharacterRecord;
@@ -125,7 +125,7 @@ namespace {
             }
 
             const std::optional<ObjectRecord::Enchantment> enchantment
-                = persistence_codec::find_old_enchantment(traits, find_prototype);
+                = old_enchantments::find_old_enchantment(traits, find_prototype);
             if (enchantment) {
                 object.enchants.push_back(*enchantment);
             }

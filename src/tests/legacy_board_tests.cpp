@@ -1,6 +1,6 @@
 #include "operational_test_root.h"
-#include "rots/persistence_codec/board_codec.h"
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/board_codec.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "scoped_global.h"
 #include "test_cleanup.h"
 #include "world_fixture.h"
@@ -41,7 +41,7 @@ namespace {
 
 using rots_tests::ScopedGlobal;
 namespace filesystem = std::filesystem;
-namespace codec = rots::persistence_codec;
+namespace codec = rots::staff_codecs;
 
 constexpr int UNREAD_ONLY = 0;
 constexpr int SHOW_ALL = 1;

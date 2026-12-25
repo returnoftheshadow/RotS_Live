@@ -229,7 +229,7 @@ TEST(OperationalPublish, ChecksBothProjectionsAndMailboxBytesWhileCleanupIsPendi
     AtomicFileStore destination(root, logger, &report);
     ValidatedImport input;
     input.boards.push_back({ 1104, { 1, 8, { } } });
-    rots::persistence_codec::MailRecords records;
+    rots::staff_codecs::MailRecords records;
     records.entries.push_back({ { }, { }, "Ada", "Bob", 10, "private-data" });
     input.mail.emplace_back("bob", records);
     report.targets = { { Store::BOARDS, 1104 }, { Store::BOARDS, 1104, Artifact::INDEX },

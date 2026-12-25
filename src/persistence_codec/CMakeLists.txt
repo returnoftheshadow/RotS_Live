@@ -8,42 +8,24 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(persistence_codec
     LAYER 1
-    PUBLIC_DEPENDS persistence_dto outcome bit_flags
-    PRIVATE_DEPENDS json color_palette storage_keys text_formatting
+    PUBLIC_DEPENDS persistence_dto
+    PRIVATE_DEPENDS json color_palette storage_keys bit_flags
     SOURCES
         account.cpp
-        ban_codec.cpp
-        board_codec.cpp
-        mail_codec.cpp
-        kill_codec.cpp
-        operational_json.cpp
         canonical_int_diff.cpp
         character.cpp
         character_schema_rules.cpp
         claim.cpp
         document.cpp
-        legacy_binary.cpp
-        legacy_password.cpp
-        legacy_player.cpp
-        legacy_player_id.cpp
         object_schema_rules.cpp
         objects.cpp
-        old_enchantments.cpp
         player_codec.cpp
+        saved_names.cpp
     TESTS
         tests/document_tests.cpp
-        tests/old_enchantments_tests.cpp
-        tests/operational_contract_tests.cpp
-        tests/board_codec_tests.cpp
-        tests/mail_codec_tests.cpp
-        tests/ban_codec_tests.cpp
-        tests/kill_codec_tests.cpp
-        tests/operational_json_tests.cpp
         tests/player_codec_tests.cpp
         tests/claim_codec_tests.cpp
-        tests/legacy_password_tests.cpp
-        tests/legacy_player_id_tests.cpp
-        tests/rescued_inventory_tests.cpp
+        tests/saved_names_tests.cpp
 )
 
 if(TARGET rots_persistence_codec_test_objects)
