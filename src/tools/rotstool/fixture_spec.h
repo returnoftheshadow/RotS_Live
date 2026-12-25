@@ -1,7 +1,8 @@
 #ifndef FIXTURE_SPEC_H
 #define FIXTURE_SPEC_H
 
-#include "profession_points.h"
+#include "rots/class_catalog/profession_points.h"
+#include "rots/domain_ids/domain_ids.h"
 
 #include <optional>
 #include <string>
@@ -48,21 +49,21 @@ struct FixtureSpec {
         // SEX_MALE or SEX_FEMALE.
         int sex = 0;
         // The character's profession points; always set on a parsed spec.
-        std::optional<ProfessionPoints> profession_points;
+        std::optional<rots::class_catalog::ProfessionPoints> profession_points;
         // The level to reach, 1 to LEVEL_IMPL.
         int level = 0;
         // Virtual number of the room the character enters the game in.
-        int load_room = 0;
+        rots::domain_ids::RoomVnum load_room{0};
         // Practice sessions per skill, as (skill index, practices) pairs in spec order.
         std::vector<std::pair<int, int>> skill_practices;
-        // Current hit points after levelling, 1 to 32767, when the spec sets it; make_fixture_character
-        // refuses a value above the levelled maximum.
+        // Current hit points after levelling (parser accepts 1 to 32767; maker allows 0 to
+        // levelled maximum).
         std::optional<int> hit;
-        // Current mana after levelling, 1 to 32767, when the spec sets it; make_fixture_character
-        // refuses a value above the levelled maximum.
+        // Current mana after levelling (parser accepts 1 to 32767; maker allows 0 to levelled
+        // maximum).
         std::optional<int> mana;
-        // Current movement after levelling, 1 to 32767, when the spec sets it; make_fixture_character
-        // refuses a value above the levelled maximum.
+        // Current movement after levelling (parser accepts 1 to 32767; maker allows 0 to levelled
+        // maximum).
         std::optional<int> move;
         // The stored values the spec sets beside hit, mana and move.
         StoredValues stored;

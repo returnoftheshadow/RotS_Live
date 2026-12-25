@@ -3,9 +3,9 @@
 #ifndef GAME_HEARTBEAT_H
 #define GAME_HEARTBEAT_H
 
-#include "crashsave_schedule.h"
+#include "rots/clocks/crashsave_schedule.h"
 #include "game_tick_schedule.h"
-#include "lap_timer.h"
+#include "rots/clocks/lap_timer.h"
 
 #include <memory>
 
@@ -17,7 +17,9 @@ public:
     // Observes schedule without keeping it alive. Once the schedule is gone, or if it is
     // null, no world update runs, the last published time phase stands, and the loss is
     // logged once.
-    explicit GameHeartbeat(const std::shared_ptr<GameTickSchedule>& schedule);
+    explicit GameHeartbeat(const std::shared_ptr<GameTickSchedule>& schedule, const rots::clocks::Clock& clock);
+
+    GameHeartbeat(const std::shared_ptr<GameTickSchedule>&, const rots::clocks::Clock&&) = delete;
 
     // A copy would ask the same schedule for a pass of its own.
     GameHeartbeat(const GameHeartbeat&) = delete;
@@ -40,6 +42,7 @@ private:
     AutosaveTimer autosave_timer;
     // Times each pass in real seconds, for the damage meters.
     LapTimer combat_timer;
+    const rots::clocks::Clock& wall_clock; // Borrowed source for login deadlines.
 };
 
 #endif /* GAME_HEARTBEAT_H */

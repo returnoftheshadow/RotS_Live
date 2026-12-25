@@ -175,22 +175,22 @@ does; attune is currently disabled. A change to how that flag is kept must be ma
 
 ### Settings file and `gameoptions`
 
-`lib/misc/game_boot_options.json`, read once at boot (`boot_options_load`,
-`game_boot_options.cpp:104`). Settings (`game_boot_options.cpp:17`):
+`lib/misc/game_boot_options.json`, read once at boot (`BootOptionsHostAdapter::load`,
+`game_boot_options.cpp`). The bank's settings (`SCHEMA`, `boot_options/boot_options.cpp`):
 
-| Name | Default | Range |
-|------|---------|-------|
-| `bank_slots` | 10 | 1-100 |
-| `bank_coin_limit_gold` | 1000 | 0-100000 |
-| `daily_reboot_hour_utc` | 10 | 0-23 |
+| Name | Default | Range | A change takes effect |
+|------|---------|-------|-----------------------|
+| `bank_slots` | 10 | 1-100 | at once |
+| `bank_coin_limit_gold` | 1000 | 0-100000 | at once |
+| `daily_reboot_hour_utc` | 10 | 0-23 | at the next reboot |
 
 A missing file or key uses the default. An out-of-range number uses that setting's default and
 logs a warning. A file that is not valid JSON, or holds a value that is not a number, uses every
 default and logs one warning; `gameoptions` then says so and refuses to change any setting until
 the file is fixed or removed, because a change would write those defaults over it. Nothing
 in the file can stop the boot. `gameoptions` (level 100) lists the settings;
-`gameoptions <name> <number>` validates, writes the file at once, and takes effect at the next
-reboot. Lowering a limit below what a vault holds removes nothing; the vault takes no more
+`gameoptions <name> <number>` validates, writes the file at once, and takes effect as the
+table says. Lowering a limit below what a vault holds removes nothing; the vault takes no more
 until it is back under.
 
 ### `vault` (level 97, `do_vault`, `banker.cpp:1591`)

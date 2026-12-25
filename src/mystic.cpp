@@ -1833,12 +1833,6 @@ bool item_spell_is_worn_affect(int spell_number)
     }
 }
 
-bool item_spell_handles_removal(int spell_number)
-{
-    // SPELL_CONFUSE handles SPELL_TYPE_ANTI without recasting, though it is not a worn affect.
-    return item_spell_is_worn_affect(spell_number) || spell_number == SPELL_CONFUSE;
-}
-
 /* The strongest resistance a still-worn item grants through this resist spell, or 0 when none
    does. Decodes APPLY_SPELL exactly as affect_modify() does, and skips a HOLD item that is not
    holdable because equip_char() never applied that item's affects in the first place. */

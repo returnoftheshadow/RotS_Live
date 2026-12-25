@@ -1,5 +1,5 @@
 #include "objects_json.h"
-#include "json_utils.h"
+#include "rots/json/json_utils.h"
 
 #include <algorithm>
 #include <cstring>
@@ -111,103 +111,112 @@ namespace {
         return true;
     }
 
-    bool parse_exact_integer_array(json_utils::JsonReader* reader, size_t expected_size, std::vector<long>* values, std::string* error_message)
+    rots::json::JsonStatus parse_exact_integer_array(rots::json::JsonReader& reader, size_t expected_size, std::vector<long>& out_values)
     {
         std::vector<long> parsed_values;
-        if (!reader->parse_array([&parsed_values](json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-                long value = 0;
-                if (!nested_reader->parse_long(&value, nested_error_message))
-                    return false;
-                parsed_values.push_back(value);
-                return true;
-            }, error_message)) {
-            return false;
+        const rots::json::JsonStatus array_status = reader.parse_array(
+            [&parsed_values](rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                long parsed_value = 0;
+                const rots::json::JsonStatus value_status = nested_reader.read_into(parsed_value);
+                if (!value_status) {
+                    return value_status;
+                }
+                parsed_values.push_back(parsed_value);
+                return rots::json::json_ok();
+            });
+        if (!array_status) {
+            return array_status;
         }
 
         if (parsed_values.size() != expected_size) {
-            set_error(error_message, "Objects JSON array length did not match the expected size.");
-            return false;
+            return rots::json::callback_failure("Objects JSON array length did not match the expected size.");
         }
 
-        *values = std::move(parsed_values);
-        set_error(error_message, "");
-        return true;
+        out_values = std::move(parsed_values);
+        return rots::json::json_ok();
     }
 
-    bool parse_object_affect(json_utils::JsonReader* reader, ObjectAffectData* affect, std::string* error_message)
+    rots::json::JsonStatus parse_object_affect(rots::json::JsonReader& reader, ObjectAffectData& out_affect)
     {
-        if (affect == nullptr) {
-            set_error(error_message, "Object affect output parameter must not be null.");
-            return false;
-        }
-
         ObjectAffectData parsed_affect;
         bool saw_location = false;
         bool saw_modifier = false;
-        if (!reader->parse_object([&parsed_affect, &saw_location, &saw_modifier](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-                if (key == "location")
-                    return saw_location = true, nested_reader->parse_integer(&parsed_affect.location, nested_error_message);
-                if (key == "modifier")
-                    return saw_modifier = true, nested_reader->parse_integer(&parsed_affect.modifier, nested_error_message);
-                return nested_reader->skip_value(nested_error_message);
-            }, error_message)) {
-            return false;
+        const rots::json::JsonStatus status = reader.parse_object(
+            [&parsed_affect, &saw_location, &saw_modifier](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "location") {
+                    saw_location = true;
+                    return nested_reader.read_into(parsed_affect.location);
+                }
+
+                if (key == "modifier") {
+                    saw_modifier = true;
+                    return nested_reader.read_into(parsed_affect.modifier);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            return status;
         }
 
         if (!saw_location || !saw_modifier) {
-            set_error(error_message, "Object affect record was missing one or more required fields.");
-            return false;
+            return rots::json::callback_failure("Object affect record was missing one or more required fields.");
         }
 
-        *affect = parsed_affect;
-        set_error(error_message, "");
-        return true;
+        out_affect = parsed_affect;
+        return rots::json::json_ok();
     }
 
-    bool parse_object_enchant(json_utils::JsonReader* reader, ObjectEnchantData* enchant, std::string* error_message)
+    rots::json::JsonStatus parse_object_enchant(rots::json::JsonReader& reader, ObjectEnchantData& out_enchant)
     {
         ObjectEnchantData parsed_enchant;
         bool saw_type = false;
         bool saw_amount = false;
         bool saw_align = false;
-        if (!reader->parse_object([&parsed_enchant, &saw_type, &saw_amount, &saw_align](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        const rots::json::JsonStatus status = reader.parse_object(
+            [&parsed_enchant, &saw_type, &saw_amount, &saw_align](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
                 if (key == "type" || key == "align") {
                     std::string name;
-                    if (!nested_reader->parse_string(&name, nested_error_message))
-                        return false;
-                    const bool known = key == "type"
-                        ? (saw_type = true, enchant_code(kEnchantTypeNames, name, &parsed_enchant.type))
-                        : (saw_align = true, enchant_code(kEnchantAlignNames, name, &parsed_enchant.align));
-                    if (!known)
-                        set_error(nested_error_message, "Object enchant " + key + " '" + name + "' is not known.");
-                    return known;
+                    const rots::json::JsonStatus name_status = nested_reader.read_into(name);
+                    if (!name_status) {
+                        return name_status;
+                    }
+                    bool known = false;
+                    if (key == "type") {
+                        saw_type = true;
+                        known = enchant_code(kEnchantTypeNames, name, &parsed_enchant.type);
+                    } else {
+                        saw_align = true;
+                        known = enchant_code(kEnchantAlignNames, name, &parsed_enchant.align);
+                    }
+
+                    if (!known) {
+                        return rots::json::callback_failure("Object enchant " + std::string(key) + " '" + name + "' is not known.");
+                    }
+                    return rots::json::json_ok();
                 }
-                if (key == "amount")
-                    return saw_amount = true, nested_reader->parse_integer(&parsed_enchant.amount, nested_error_message);
-                return nested_reader->skip_value(nested_error_message);
-            }, error_message)) {
-            return false;
+
+                if (key == "amount") {
+                    saw_amount = true;
+                    return nested_reader.read_into(parsed_enchant.amount);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            return status;
         }
 
         if (!saw_type || !saw_amount || !saw_align) {
-            set_error(error_message, "Object enchant record was missing one or more required fields.");
-            return false;
+            return rots::json::callback_failure("Object enchant record was missing one or more required fields.");
         }
 
-        *enchant = parsed_enchant;
-        set_error(error_message, "");
-        return true;
+        out_enchant = parsed_enchant;
+        return rots::json::json_ok();
     }
 
-    // Parses one JSON object record into *record, skipping unknown keys.
+    // Parses one JSON object record into out_record, skipping unknown keys.
     // All core fields are required; "version" and "enchants" are optional.
-    bool parse_object_record(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message)
+    rots::json::JsonStatus parse_object_record(rots::json::JsonReader& reader, ObjectRecord& out_record)
     {
-        if (record == nullptr) {
-            set_error(error_message, "Object record output parameter must not be null.");
-            return false;
-        }
-
         ObjectRecord parsed_record;
         bool saw_item_number = false;
         bool saw_values = false;
@@ -218,97 +227,136 @@ namespace {
         bool saw_wear_pos = false;
         bool saw_loaded_by = false;
         bool saw_affects = false;
-        if (!reader->parse_object([&parsed_record, &saw_item_number, &saw_values, &saw_extra_flags, &saw_weight, &saw_timer, &saw_bitvector, &saw_wear_pos, &saw_loaded_by, &saw_affects](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-                if (key == "item_number")
-                    return saw_item_number = true, nested_reader->parse_integer(&parsed_record.item_number, nested_error_message);
+        const rots::json::JsonStatus status = reader.parse_object(
+            [&parsed_record, &saw_item_number, &saw_values, &saw_extra_flags, &saw_weight, &saw_timer, &saw_bitvector, &saw_wear_pos, &saw_loaded_by, &saw_affects](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "item_number") {
+                    saw_item_number = true;
+                    return nested_reader.read_into(parsed_record.item_number);
+                }
+
                 if (key == "values") {
                     saw_values = true;
                     std::vector<long> values;
-                    if (!parse_exact_integer_array(nested_reader, parsed_record.values.size(), &values, nested_error_message))
-                        return false;
+                    const rots::json::JsonStatus values_status = parse_exact_integer_array(nested_reader, parsed_record.values.size(), values);
+                    if (!values_status) {
+                        return values_status;
+                    }
                     // Bug: narrows parsed long elements to int via static_cast without range check.
-                    for (size_t index = 0; index < values.size(); ++index)
+                    for (size_t index = 0; index < values.size(); ++index) {
                         parsed_record.values[index] = static_cast<int>(values[index]);
-                    return true;
+                    }
+                    return rots::json::json_ok();
                 }
-                if (key == "extra_flags")
-                    return saw_extra_flags = true, nested_reader->parse_integer(&parsed_record.extra_flags, nested_error_message);
-                if (key == "weight")
-                    return saw_weight = true, nested_reader->parse_integer(&parsed_record.weight, nested_error_message);
-                if (key == "timer")
-                    return saw_timer = true, nested_reader->parse_integer(&parsed_record.timer, nested_error_message);
-                if (key == "bitvector")
-                    return saw_bitvector = true, nested_reader->parse_long(&parsed_record.bitvector, nested_error_message);
-                if (key == "wear_pos")
-                    return saw_wear_pos = true, nested_reader->parse_integer(&parsed_record.wear_pos, nested_error_message);
-                if (key == "loaded_by")
-                    return saw_loaded_by = true, nested_reader->parse_integer(&parsed_record.loaded_by, nested_error_message);
-                if (key == "version")
-                    return nested_reader->parse_integer(&parsed_record.version, nested_error_message);
+
+                if (key == "extra_flags") {
+                    saw_extra_flags = true;
+                    return nested_reader.read_into(parsed_record.extra_flags);
+                }
+
+                if (key == "weight") {
+                    saw_weight = true;
+                    return nested_reader.read_into(parsed_record.weight);
+                }
+
+                if (key == "timer") {
+                    saw_timer = true;
+                    return nested_reader.read_into(parsed_record.timer);
+                }
+
+                if (key == "bitvector") {
+                    saw_bitvector = true;
+                    return nested_reader.read_into(parsed_record.bitvector);
+                }
+
+                if (key == "wear_pos") {
+                    saw_wear_pos = true;
+                    return nested_reader.read_into(parsed_record.wear_pos);
+                }
+
+                if (key == "loaded_by") {
+                    saw_loaded_by = true;
+                    return nested_reader.read_into(parsed_record.loaded_by);
+                }
+
+                if (key == "version") {
+                    return nested_reader.read_into(parsed_record.version);
+                }
+
                 if (key == "enchants") {
-                    return nested_reader->parse_array([&parsed_record](json_utils::JsonReader* enchant_reader, std::string* enchant_error_message) {
+                    return nested_reader.parse_array([&parsed_record](rots::json::JsonReader& enchant_reader) -> rots::json::JsonStatus {
                         ObjectEnchantData enchant;
-                        if (!parse_object_enchant(enchant_reader, &enchant, enchant_error_message))
-                            return false;
+                        const rots::json::JsonStatus enchant_status = parse_object_enchant(enchant_reader, enchant);
+                        if (!enchant_status) {
+                            return enchant_status;
+                        }
                         parsed_record.enchants.push_back(enchant);
-                        return true;
-                    }, nested_error_message);
+                        return rots::json::json_ok();
+                    });
                 }
+
                 if (key == "affects") {
                     saw_affects = true;
                     std::vector<ObjectAffectData> affects;
-                    if (!nested_reader->parse_array([&affects](json_utils::JsonReader* affect_reader, std::string* affect_error_message) {
-                            ObjectAffectData affect;
-                            if (!parse_object_affect(affect_reader, &affect, affect_error_message))
-                                return false;
-                            affects.push_back(affect);
-                            return true;
-                        }, nested_error_message)) {
-                        return false;
+                    const rots::json::JsonStatus affects_status = nested_reader.parse_array([&affects](rots::json::JsonReader& affect_reader) -> rots::json::JsonStatus {
+                        ObjectAffectData affect;
+                        const rots::json::JsonStatus affect_status = parse_object_affect(affect_reader, affect);
+                        if (!affect_status) {
+                            return affect_status;
+                        }
+                        affects.push_back(affect);
+                        return rots::json::json_ok();
+                    });
+                    if (!affects_status) {
+                        return affects_status;
                     }
 
                     if (affects.size() != parsed_record.affects.size()) {
-                        set_error(nested_error_message, "Object affect array length did not match MAX_OBJ_AFFECT.");
-                        return false;
+                        return rots::json::callback_failure("Object affect array length did not match MAX_OBJ_AFFECT.");
                     }
 
-                    for (size_t index = 0; index < affects.size(); ++index)
+                    for (size_t index = 0; index < affects.size(); ++index) {
                         parsed_record.affects[index] = affects[index];
-                    return true;
+                    }
+                    return rots::json::json_ok();
                 }
-                return nested_reader->skip_value(nested_error_message);
-            }, error_message)) {
-            return false;
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            return status;
         }
 
         if (!saw_item_number || !saw_values || !saw_extra_flags || !saw_weight || !saw_timer || !saw_bitvector || !saw_wear_pos || !saw_loaded_by || !saw_affects) {
-            set_error(error_message, "Object record was missing one or more required fields.");
-            return false;
+            return rots::json::callback_failure("Object record was missing one or more required fields.");
         }
 
-        *record = parsed_record;
-        set_error(error_message, "");
-        return true;
+        out_record = parsed_record;
+        return rots::json::json_ok();
     }
 
-    bool parse_alias_record(json_utils::JsonReader* reader, AliasData* alias, std::string* error_message)
+    rots::json::JsonStatus parse_alias_record(rots::json::JsonReader& reader, AliasData& out_alias)
     {
         AliasData parsed_alias;
         bool saw_keyword = false;
         bool saw_command = false;
-        if (!reader->parse_object([&parsed_alias, &saw_keyword, &saw_command](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-                if (key == "keyword")
-                    return saw_keyword = true, nested_reader->parse_string(&parsed_alias.keyword, nested_error_message);
-                if (key == "command")
-                    return saw_command = true, nested_reader->parse_string(&parsed_alias.command, nested_error_message);
-                return nested_reader->skip_value(nested_error_message);
-            }, error_message)) {
-            return false;
+        const rots::json::JsonStatus status = reader.parse_object(
+            [&parsed_alias, &saw_keyword, &saw_command](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "keyword") {
+                    saw_keyword = true;
+                    return nested_reader.read_into(parsed_alias.keyword);
+                }
+
+                if (key == "command") {
+                    saw_command = true;
+                    return nested_reader.read_into(parsed_alias.command);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            return status;
         }
 
         if (!saw_keyword || !saw_command) {
-            set_error(error_message, "Alias record was missing one or more required fields.");
-            return false;
+            return rots::json::callback_failure("Alias record was missing one or more required fields.");
         }
 
         // Clamp overlong keywords to MAX_ALIAS_KEYWORD_LENGTH (matching the binary reader) so
@@ -316,14 +364,13 @@ namespace {
         if (parsed_alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH)
             parsed_alias.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
 
-        *alias = std::move(parsed_alias);
-        set_error(error_message, "");
-        return true;
+        out_alias = std::move(parsed_alias);
+        return rots::json::json_ok();
     }
 
-    // Parses one JSON follower record and its nested objects array into *follower.
+    // Parses one JSON follower record and its nested objects array into out_follower.
     // All seven scalar fields and "objects" are required; unknown keys are skipped.
-    bool parse_follower_record(json_utils::JsonReader* reader, FollowerData* follower, std::string* error_message)
+    rots::json::JsonStatus parse_follower_record(rots::json::JsonReader& reader, FollowerData& out_follower)
     {
         FollowerData parsed_follower;
         bool saw_fol_vnum = false;
@@ -334,49 +381,73 @@ namespace {
         bool saw_spare1 = false;
         bool saw_spare2 = false;
         bool saw_objects = false;
-        if (!reader->parse_object([&parsed_follower, &saw_fol_vnum, &saw_mount_vnum, &saw_wimpy, &saw_exp, &saw_flag_config, &saw_spare1, &saw_spare2, &saw_objects](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-                if (key == "fol_vnum")
-                    return saw_fol_vnum = true, nested_reader->parse_integer(&parsed_follower.fol_vnum, nested_error_message);
-                if (key == "mount_vnum")
-                    return saw_mount_vnum = true, nested_reader->parse_integer(&parsed_follower.mount_vnum, nested_error_message);
-                if (key == "wimpy")
-                    return saw_wimpy = true, nested_reader->parse_integer(&parsed_follower.wimpy, nested_error_message);
-                if (key == "exp")
-                    return saw_exp = true, nested_reader->parse_integer(&parsed_follower.exp, nested_error_message);
-                if (key == "flag_config")
-                    return saw_flag_config = true, nested_reader->parse_integer(&parsed_follower.flag_config, nested_error_message);
-                if (key == "spare1")
-                    return saw_spare1 = true, nested_reader->parse_integer(&parsed_follower.spare1, nested_error_message);
-                if (key == "spare2")
-                    return saw_spare2 = true, nested_reader->parse_integer(&parsed_follower.spare2, nested_error_message);
+        const rots::json::JsonStatus status = reader.parse_object(
+            [&parsed_follower, &saw_fol_vnum, &saw_mount_vnum, &saw_wimpy, &saw_exp, &saw_flag_config, &saw_spare1, &saw_spare2, &saw_objects](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "fol_vnum") {
+                    saw_fol_vnum = true;
+                    return nested_reader.read_into(parsed_follower.fol_vnum);
+                }
+
+                if (key == "mount_vnum") {
+                    saw_mount_vnum = true;
+                    return nested_reader.read_into(parsed_follower.mount_vnum);
+                }
+
+                if (key == "wimpy") {
+                    saw_wimpy = true;
+                    return nested_reader.read_into(parsed_follower.wimpy);
+                }
+
+                if (key == "exp") {
+                    saw_exp = true;
+                    return nested_reader.read_into(parsed_follower.exp);
+                }
+
+                if (key == "flag_config") {
+                    saw_flag_config = true;
+                    return nested_reader.read_into(parsed_follower.flag_config);
+                }
+
+                if (key == "spare1") {
+                    saw_spare1 = true;
+                    return nested_reader.read_into(parsed_follower.spare1);
+                }
+
+                if (key == "spare2") {
+                    saw_spare2 = true;
+                    return nested_reader.read_into(parsed_follower.spare2);
+                }
+
                 if (key == "objects") {
                     saw_objects = true;
                     std::vector<ObjectRecord> objects;
-                    if (!nested_reader->parse_array([&objects](json_utils::JsonReader* object_reader, std::string* object_error_message) {
-                            ObjectRecord object_record;
-                            if (!parse_object_record(object_reader, &object_record, object_error_message))
-                                return false;
-                            objects.push_back(object_record);
-                            return true;
-                        }, nested_error_message)) {
-                        return false;
+                    const rots::json::JsonStatus objects_status = nested_reader.parse_array([&objects](rots::json::JsonReader& object_reader) -> rots::json::JsonStatus {
+                        ObjectRecord object_record;
+                        const rots::json::JsonStatus object_status = parse_object_record(object_reader, object_record);
+                        if (!object_status) {
+                            return object_status;
+                        }
+                        objects.push_back(object_record);
+                        return rots::json::json_ok();
+                    });
+                    if (!objects_status) {
+                        return objects_status;
                     }
                     parsed_follower.objects = std::move(objects);
-                    return true;
+                    return rots::json::json_ok();
                 }
-                return nested_reader->skip_value(nested_error_message);
-            }, error_message)) {
-            return false;
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            return status;
         }
 
         if (!saw_fol_vnum || !saw_mount_vnum || !saw_wimpy || !saw_exp || !saw_flag_config || !saw_spare1 || !saw_spare2 || !saw_objects) {
-            set_error(error_message, "Follower record was missing one or more required fields.");
-            return false;
+            return rots::json::callback_failure("Follower record was missing one or more required fields.");
         }
 
-        *follower = std::move(parsed_follower);
-        set_error(error_message, "");
-        return true;
+        out_follower = std::move(parsed_follower);
+        return rots::json::json_ok();
     }
 
     // Writes one ObjectRecord as indented JSON, omitting version when 0 and enchants when empty.
@@ -614,9 +685,13 @@ void write_object_record_json(std::ostringstream& output, const ObjectRecord& re
     write_object_record(output, record, indent);
 }
 
-bool parse_object_record_json(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message)
+bool parse_object_record_json(rots::json::JsonReader* reader, ObjectRecord* record, std::string* error_message)
 {
-    return parse_object_record(reader, record, error_message);
+    if (record == nullptr) {
+        return rots::json::report_status(rots::json::callback_failure("Object record output parameter must not be null."), error_message);
+    }
+
+    return rots::json::report_status(parse_object_record(*reader, *record), error_message);
 }
 
 bool object_save_data_from_binary(const std::string& bytes, ObjectSaveData* data, std::string* error_message)
@@ -808,8 +883,8 @@ std::string serialize_objects_to_json(const ObjectSaveData& data)
     output << "  \"aliases\": [\n";
     for (size_t index = 0; index < data.aliases.size(); ++index) {
         const AliasData& alias = data.aliases[index];
-        output << "    {\"keyword\": \"" << json_utils::escape_json_string(alias.keyword)
-               << "\", \"command\": \"" << json_utils::escape_json_string(alias.command) << "\"}";
+        output << "    {\"keyword\": \"" << rots::json::escape_json_string(alias.keyword)
+               << "\", \"command\": \"" << rots::json::escape_json_string(alias.command) << "\"}";
         if (index + 1 < data.aliases.size())
             output << ",";
         output << "\n";
@@ -844,13 +919,9 @@ std::string serialize_objects_to_json(const ObjectSaveData& data)
     return output.str();
 }
 
-bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data, std::string* error_message)
+// Parses a whole objects document into out_data, which a failure leaves unchanged.
+static rots::json::JsonStatus parse_objects_document(const std::string& json, ObjectSaveData& out_data)
 {
-    if (data == nullptr) {
-        set_error(error_message, "Objects data output parameter must not be null.");
-        return false;
-    }
-
     // Bug: parsed_data.version defaults to OBJECTS_SCHEMA_VERSION (2), so JSON omitting "version"
     // passes validation below as version 2.
     ObjectSaveData parsed_data;
@@ -859,115 +930,166 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
     bool saw_board_points = false;
     bool saw_aliases = false;
     bool saw_followers = false;
-    json_utils::JsonReader reader(json);
-    if (!reader.parse_root_object([&parsed_data, &saw_rent, &saw_objects, &saw_board_points, &saw_aliases, &saw_followers](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "version")
-                return nested_reader->parse_integer(&parsed_data.version, nested_error_message);
+    rots::json::JsonReader reader(json);
+    const rots::json::JsonStatus root_status = reader.parse_root_object(
+        [&parsed_data, &saw_rent, &saw_objects, &saw_board_points, &saw_aliases, &saw_followers](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+            if (key == "version") {
+                return nested_reader.read_into(parsed_data.version);
+            }
+
             if (key == "rent") {
                 saw_rent = true;
-                return nested_reader->parse_object([&parsed_data](const std::string& rent_key, json_utils::JsonReader* rent_reader, std::string* rent_error_message) {
-                    if (rent_key == "time")
-                        return rent_reader->parse_integer(&parsed_data.rent.time, rent_error_message);
-                    if (rent_key == "rentcode")
-                        return rent_reader->parse_integer(&parsed_data.rent.rentcode, rent_error_message);
-                    if (rent_key == "net_cost_per_hour")
-                        return rent_reader->parse_integer(&parsed_data.rent.net_cost_per_hour, rent_error_message);
-                    if (rent_key == "gold")
-                        return rent_reader->parse_integer(&parsed_data.rent.gold, rent_error_message);
-                    if (rent_key == "nitems")
-                        return rent_reader->parse_integer(&parsed_data.rent.nitems, rent_error_message);
-                    if (rent_key == "spare0")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare0, rent_error_message);
-                    if (rent_key == "spare1")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare1, rent_error_message);
-                    if (rent_key == "spare2")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare2, rent_error_message);
-                    if (rent_key == "spare3")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare3, rent_error_message);
-                    if (rent_key == "spare4")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare4, rent_error_message);
-                    if (rent_key == "spare5")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare5, rent_error_message);
-                    if (rent_key == "spare6")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare6, rent_error_message);
-                    if (rent_key == "spare7")
-                        return rent_reader->parse_integer(&parsed_data.rent.spare7, rent_error_message);
-                    return rent_reader->skip_value(rent_error_message);
-                }, nested_error_message);
+                return nested_reader.parse_object([&parsed_data](std::string_view rent_key, rots::json::JsonReader& rent_reader) -> rots::json::JsonStatus {
+                    if (rent_key == "time") {
+                        return rent_reader.read_into(parsed_data.rent.time);
+                    }
+
+                    if (rent_key == "rentcode") {
+                        return rent_reader.read_into(parsed_data.rent.rentcode);
+                    }
+
+                    if (rent_key == "net_cost_per_hour") {
+                        return rent_reader.read_into(parsed_data.rent.net_cost_per_hour);
+                    }
+
+                    if (rent_key == "gold") {
+                        return rent_reader.read_into(parsed_data.rent.gold);
+                    }
+
+                    if (rent_key == "nitems") {
+                        return rent_reader.read_into(parsed_data.rent.nitems);
+                    }
+
+                    if (rent_key == "spare0") {
+                        return rent_reader.read_into(parsed_data.rent.spare0);
+                    }
+
+                    if (rent_key == "spare1") {
+                        return rent_reader.read_into(parsed_data.rent.spare1);
+                    }
+
+                    if (rent_key == "spare2") {
+                        return rent_reader.read_into(parsed_data.rent.spare2);
+                    }
+
+                    if (rent_key == "spare3") {
+                        return rent_reader.read_into(parsed_data.rent.spare3);
+                    }
+
+                    if (rent_key == "spare4") {
+                        return rent_reader.read_into(parsed_data.rent.spare4);
+                    }
+
+                    if (rent_key == "spare5") {
+                        return rent_reader.read_into(parsed_data.rent.spare5);
+                    }
+
+                    if (rent_key == "spare6") {
+                        return rent_reader.read_into(parsed_data.rent.spare6);
+                    }
+
+                    if (rent_key == "spare7") {
+                        return rent_reader.read_into(parsed_data.rent.spare7);
+                    }
+                    return rent_reader.skip_value();
+                });
             }
+
             if (key == "objects") {
                 saw_objects = true;
                 std::vector<ObjectRecord> objects;
-                if (!nested_reader->parse_array([&objects](json_utils::JsonReader* object_reader, std::string* object_error_message) {
-                        ObjectRecord record;
-                        if (!parse_object_record(object_reader, &record, object_error_message))
-                            return false;
-                        objects.push_back(record);
-                        return true;
-                    }, nested_error_message)) {
-                    return false;
+                const rots::json::JsonStatus objects_status = nested_reader.parse_array([&objects](rots::json::JsonReader& object_reader) -> rots::json::JsonStatus {
+                    ObjectRecord record;
+                    const rots::json::JsonStatus object_status = parse_object_record(object_reader, record);
+                    if (!object_status) {
+                        return object_status;
+                    }
+                    objects.push_back(record);
+                    return rots::json::json_ok();
+                });
+                if (!objects_status) {
+                    return objects_status;
                 }
                 parsed_data.objects = std::move(objects);
-                return true;
+                return rots::json::json_ok();
             }
+
             if (key == "board_points") {
                 saw_board_points = true;
                 std::vector<long> board_points;
-                if (!parse_exact_integer_array(nested_reader, parsed_data.board_points.size(), &board_points, nested_error_message))
-                    return false;
+                const rots::json::JsonStatus board_points_status = parse_exact_integer_array(nested_reader, parsed_data.board_points.size(), board_points);
+                if (!board_points_status) {
+                    return board_points_status;
+                }
                 // Bug: narrows parsed long elements to int via static_cast without range check.
-                for (size_t index = 0; index < board_points.size(); ++index)
+                for (size_t index = 0; index < board_points.size(); ++index) {
                     parsed_data.board_points[index] = static_cast<int>(board_points[index]);
-                return true;
+                }
+                return rots::json::json_ok();
             }
+
             if (key == "aliases") {
                 saw_aliases = true;
                 std::vector<AliasData> aliases;
-                if (!nested_reader->parse_array([&aliases](json_utils::JsonReader* alias_reader, std::string* alias_error_message) {
-                        AliasData alias;
-                        if (!parse_alias_record(alias_reader, &alias, alias_error_message))
-                            return false;
-                        aliases.push_back(std::move(alias));
-                        return true;
-                    }, nested_error_message)) {
-                    return false;
+                const rots::json::JsonStatus aliases_status = nested_reader.parse_array([&aliases](rots::json::JsonReader& alias_reader) -> rots::json::JsonStatus {
+                    AliasData alias;
+                    const rots::json::JsonStatus alias_status = parse_alias_record(alias_reader, alias);
+                    if (!alias_status) {
+                        return alias_status;
+                    }
+                    aliases.push_back(std::move(alias));
+                    return rots::json::json_ok();
+                });
+                if (!aliases_status) {
+                    return aliases_status;
                 }
                 parsed_data.aliases = std::move(aliases);
-                return true;
+                return rots::json::json_ok();
             }
+
             if (key == "followers") {
                 saw_followers = true;
                 std::vector<FollowerData> followers;
-                if (!nested_reader->parse_array([&followers](json_utils::JsonReader* follower_reader, std::string* follower_error_message) {
-                        FollowerData follower;
-                        if (!parse_follower_record(follower_reader, &follower, follower_error_message))
-                            return false;
-                        followers.push_back(std::move(follower));
-                        return true;
-                    }, nested_error_message)) {
-                    return false;
+                const rots::json::JsonStatus followers_status = nested_reader.parse_array([&followers](rots::json::JsonReader& follower_reader) -> rots::json::JsonStatus {
+                    FollowerData follower;
+                    const rots::json::JsonStatus follower_status = parse_follower_record(follower_reader, follower);
+                    if (!follower_status) {
+                        return follower_status;
+                    }
+                    followers.push_back(std::move(follower));
+                    return rots::json::json_ok();
+                });
+                if (!followers_status) {
+                    return followers_status;
                 }
                 parsed_data.followers = std::move(followers);
-                return true;
+                return rots::json::json_ok();
             }
-            return nested_reader->skip_value(nested_error_message);
-        }, error_message)) {
-        return false;
+            return nested_reader.skip_value();
+        });
+    if (!root_status) {
+        return root_status;
     }
 
     if (parsed_data.version != OBJECTS_SCHEMA_VERSION && parsed_data.version != OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS) {
-        set_error(error_message, "Unsupported objects JSON schema version.");
-        return false;
+        return rots::json::callback_failure("Unsupported objects JSON schema version.");
     }
 
     if (!saw_rent || !saw_objects || !saw_board_points || !saw_aliases || !saw_followers) {
-        set_error(error_message, "Objects JSON was missing one or more required sections.");
-        return false;
+        return rots::json::callback_failure("Objects JSON was missing one or more required sections.");
     }
 
-    *data = std::move(parsed_data);
-    set_error(error_message, "");
-    return true;
+    out_data = std::move(parsed_data);
+    return rots::json::json_ok();
+}
+
+bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data, std::string* error_message)
+{
+    if (data == nullptr) {
+        return rots::json::report_status(rots::json::callback_failure("Objects data output parameter must not be null."), error_message);
+    }
+
+    return rots::json::report_status(parse_objects_document(json, *data), error_message);
 }
 
 namespace {

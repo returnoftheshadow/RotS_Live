@@ -1,8 +1,8 @@
 #include <iostream>
 #include <string>
 
-#include "ascii.h"
-#include "base_utils.h"
+#include "rots/text_formatting/ascii.h"
+#include "rots/bit_flags/base_utils.h"
 #include "big_brother.h"
 #include "char_utils.h"
 #include "comm.h"

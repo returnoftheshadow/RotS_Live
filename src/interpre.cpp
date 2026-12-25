@@ -23,7 +23,6 @@
 #include "account_errors.h"
 #include "account_management.h"
 #include "account_ppc.h"
-#include "ascii.h"
 #include "class_menu.h"
 #include "color.h"
 #include "comm.h"
@@ -31,8 +30,6 @@
 #include "freed_watch.h"
 #include "game_boot_options.h"
 #include "handler.h"
-#include "input_command_list.h"
-#include "input_command_parser.h"
 #include "interpre.h"
 #include "limits.h"
 #include "login_steps.h"
@@ -45,6 +42,10 @@
 #include "profession_points.h"
 #include "profs.h"
 #include "protos.h"
+#include "rots/class_catalog/playable_races.h"
+#include "rots/text_formatting/ascii.h"
+#include "rots/typed_commands/input_command_list.h"
+#include "rots/typed_commands/input_command_parser.h"
 #include "savebench.h"
 #include "script.h"
 #include "spells.h"
@@ -324,17 +325,6 @@ void do_renounce(char_data* character, char* argument, waiting_type* wait_list, 
 void do_unprotect(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
 
 /* these words are effectively ignored */
-char* fill[] = {
-    "in",
-    "from",
-    "with",
-    "the",
-    "on",
-    "at",
-    "to",
-    "\n"
-};
-
 int search_block(char* arg, char** list, char exact)
 {
     register int i, l;
@@ -1064,6 +1054,8 @@ static void copy_lowercased(std::string_view text, char (&out_buffer)[MAX_INPUT_
     out_buffer[copied_length] = '\0';
 }
 
+namespace typed_commands = rots::typed_commands;
+
 void command_interpreter(struct char_data* ch, char* argument_chr,
     struct waiting_type* argument_wtl)
 {
@@ -1110,8 +1102,8 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* there's nothing special going on with this guy */
     if (!mode) {
-        const std::string_view raw_line = view_terminated_text(argument_raw, MAX_INPUT_LENGTH);
-        const typed_line parsed = parse_typed_line(raw_line);
+        const std::string_view raw_line = typed_commands::view_terminated_text(argument_raw, MAX_INPUT_LENGTH);
+        const typed_commands::TypedLine parsed = typed_commands::parse_typed_line(raw_line);
 
         // Handlers receive a pointer into this copy of the line, so it stays a terminated buffer.
         bzero(argument, MAX_INPUT_LENGTH);
@@ -1136,19 +1128,19 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
         // A shortcut's handler receives the whole line with the shortcut character replaced by a
         // space; a word's handler receives the text after the word.
-        if (parsed.kind == typed_line_kind::BLANK) {
+        if (parsed.kind == typed_commands::TypedLineKind::BLANK) {
             return;
-        } else if (parsed.kind == typed_line_kind::SAY_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::SAY_SHORTCUT) {
             cmd = CMD_SAY;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_line_kind::WIZNET_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::WIZNET_SHORTCUT) {
             cmd = CMD_WIZNET;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_line_kind::EMOTE_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::EMOTE_SHORTCUT) {
             cmd = CMD_EMOTE;
             argument[0] = ' ';
         } else {
-            cmd = find_command_number(parsed.command_word, COMMAND_NAMES);
+            cmd = typed_commands::find_command_number(parsed.command_word, typed_commands::COMMAND_NAMES);
             look_at = static_cast<int>(std::min(parsed.command_word.size(), copied_length));
         }
     } else {
@@ -1183,7 +1175,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
          * social it tries first). */
         subcmd = -1;
         if (!mode) {
-            const std::string_view social_word = read_social_word(argument + begin);
+            const std::string_view social_word = typed_commands::read_social_word(argument + begin);
             copy_lowercased(social_word, local_buf);
             subcmd = find_action(local_buf);
         }
@@ -1278,41 +1270,6 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         send_to_char("Huh?!?\n\r", ch);
 }
 
-void argument_interpreter(const char* argument, char* first_arg, char* second_arg)
-{
-    int look_at, found, begin;
-
-    found = begin = 0;
-
-    do {
-        /* Find first non blank */
-        for (; *(argument + begin) == ' '; begin++)
-            ;
-
-        /* Find length of first word */
-        for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-            /* Make all letters lower case, AND copy them to first_arg */
-            *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-
-        *(first_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(first_arg));
-
-    do {
-        /* Find first non blank */
-        for (; *(argument + begin) == ' '; begin++)
-            ;
-
-        /* Find length of first word */
-        for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-            /* Make all letters lower case, AND copy them to second_arg */
-            *(second_arg + look_at) = LOWER(*(argument + begin + look_at));
-
-        *(second_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(second_arg));
-}
-
 int is_number(const char* str)
 {
     int look_at;
@@ -1327,44 +1284,6 @@ int is_number(const char* str)
     return 1;
 }
 
-char* one_argument(char* argument, char* first_arg)
-/*
- * find the first sub-argument of a string, return pointer to first char
- * in primary argument, following the sub-arg
- */
-{
-    int found, begin, look_at;
-
-    found = begin = 0;
-
-    do {
-        // Bug: passes signed char to isspace (UB on Latin-1 bytes).
-        for (; isspace(*(argument + begin)); begin++)
-            ;
-
-        /* Find length of first word */
-        /* Make all letters lower case, AND copy them to first_arg */
-        if (*(argument + begin) == '\'') {
-            /* A word that opens with a quote comes back empty, with only the quote consumed. */
-            *first_arg = '\0';
-            look_at = 1;
-        } else {
-            for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-                *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-        }
-
-        *(first_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(first_arg));
-
-    return (argument + begin);
-}
-
-int fill_word(char* argument)
-{
-    return (search_block(argument, fill, TRUE) >= 0);
-}
-
 int is_abbrev(const char* arg1, const char* arg2)
 /* determine if a given string is an abbreviation of another string */
 {
@@ -1376,31 +1295,6 @@ int is_abbrev(const char* arg1, const char* arg2)
             return (0);
 
     return (1);
-}
-
-void half_chop(const char* string, char* arg1, char* arg2)
-{
-    // Bug: passes signed char to isspace (UB on Latin-1 bytes).
-    for (; isspace(*string); string++)
-        ;
-
-    if (*string == '\'') {
-        for (string++; (*string != '\'') && *string; string++, arg1++)
-            *arg1 = *string;
-
-        if (*string == '\'')
-            string++;
-    } else
-        for (; !isspace(*string) && *string; string++, arg1++)
-            *arg1 = *string;
-
-    *arg1 = '\0';
-
-    for (; isspace(*string); string++)
-        ;
-
-    for (; (*arg2 = *string); string++, arg2++)
-        ;
 }
 
 void* virt_program_number(int);
@@ -3126,7 +3020,9 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
 
         account::CharacterMigrationData migration;
         if (!account::ensure_character_migration(kAccountStorageRoot, d->account_name, selected_character_name, time(0), &migration, &error_message)) {
-            return refused_selection("That linked character is not ready for account-backed play yet.", error_message);
+            account_errors::record(account_errors::Source::Migration, d->account_name,
+                selected_character_name, error_message);
+            return refused_selection("That linked character is not ready for account-backed play yet.");
         }
 
         if (migration.player_file.present) {
@@ -3255,30 +3151,6 @@ static bool still_owns_selected_character(const descriptor_data& connection)
         return true;
     }
     return stored_character.specials2.idnum == GET_IDNUM(connection.character);
-}
-
-// Gives character every saved value of stored_character, and ends its hiding, sneaking and race
-// senses. Other values that are never saved stay, such as an immortal's invisibility and arrival
-// texts, and abs_number, which looting protection goes by.
-static void replace_saved_values(char_data& character, const char_file_u& stored_character)
-{
-    // store_to_char adds the saved affects to the old ones, and drops the old texts and aliases
-    // without freeing them.
-    while (character.affected != nullptr) {
-        affect_remove(&character, character.affected);
-    }
-    // Hiding, sneaking and an old race's senses are not affects, so nothing above ends them.
-    character.specials.affected_by = 0;
-    GET_HIDING(&character) = 0;
-    free_aliases(character);
-    stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
-        &character.player.long_descr, &character.player.description });
-    RELEASE(character.player.name);
-    RELEASE(character.player.title);
-    RELEASE(character.player.short_descr);
-    RELEASE(character.player.long_descr);
-    RELEASE(character.player.description);
-    store_to_char(&stored_character, &character);
 }
 
 // Gives the connection's selected account character the values it is saved with now, and points
@@ -4538,47 +4410,23 @@ void nanny(struct descriptor_data* d, char* arg)
 
         *arg = LOWER(*arg);
 
-        switch (*arg) {
-        case 'h':
-            GET_RACE(d->character) = RACE_HUMAN;
-            break;
-        case 'd':
-            GET_RACE(d->character) = RACE_DWARF;
-            break;
-        case 'w':
-            GET_RACE(d->character) = RACE_WOOD;
-            break;
-        case 'b':
-            GET_RACE(d->character) = RACE_HOBBIT;
-            break;
-        case 'u':
-            GET_RACE(d->character) = RACE_URUK;
-            break;
-        case 'c':
-            GET_RACE(d->character) = RACE_ORC;
-            break;
-        case 'l':
-            GET_RACE(d->character) = RACE_MAGUS;
-            break;
-        case 'n':
-            GET_RACE(d->character) = RACE_BEORNING;
-            break;
-        case 'o':
-            GET_RACE(d->character) = RACE_OLOGHAI;
-            break;
-        case 'r':
-            GET_RACE(d->character) = RACE_HARADRIM;
-            break;
-        case '?':
-            do_help(d->character, arg + 1, 0, 0, 0);
-            SEND_TO_Q("\n\rRace: ", d);
-            STATE(d) = CON_QRACE;
-            return;
-        default:
-            SEND_TO_Q("\r\nThat's not a race.\r\n"
-                      "Race: ",
-                d);
-            return;
+        {
+            if (*arg == '?') {
+                do_help(d->character, arg + 1, 0, 0, 0);
+                SEND_TO_Q("\n\rRace: ", d);
+                STATE(d) = CON_QRACE;
+                return;
+            }
+
+            const rots::class_catalog::PlayableRace* const chosen_race
+                = rots::class_catalog::find_playable_race(*arg);
+            if (chosen_race == nullptr) {
+                SEND_TO_Q("\r\nThat's not a race.\r\n"
+                          "Race: ",
+                    d);
+                return;
+            }
+            GET_RACE(d->character) = chosen_race->race;
         }
 
         /* end race */
@@ -4641,7 +4489,7 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            chosen_class->points.apply_to(*d->character);
+            set_profession_points(*d->character, chosen_class->points);
         }
         STATE(d) = begin_creation_appearance_prompts(d);
         break;
@@ -4990,7 +4838,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
         if (*(arg + 1) == '\0') {
             const StandardClass* const standard_class = find_standard_class(*arg);
             if (standard_class != nullptr) {
-                standard_class->points.apply_to(*d->character);
+                set_profession_points(*d->character, standard_class->points);
                 draw_coofs(buf, d->character);
                 SEND_TO_Q("Ok, your abilities are now as follows:\n\r", d);
                 SEND_TO_Q(buf, d);
@@ -5011,7 +4859,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
 
         if (*arg == '=') {
             std::string finish_error;
-            if (ProfessionPoints::from_character(*d->character, finish_error)) {
+            if (allotted_points(*d->character, finish_error)) {
                 return begin_creation_appearance_prompts(d);
             } else {
                 SEND_TO_Q("You've allocated more than 150 creation points.\r\n"

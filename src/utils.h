@@ -11,7 +11,7 @@
 #ifndef UTILS_H
 #define UTILS_H
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "platdef.h" /* For byte, sh_int, ush_int, etc. */
 #include "structs.h" /* For time_info_data */
 
@@ -19,8 +19,12 @@
 #include <string>
 #include <string_view>
 
+namespace utils {
+// Documented in char_utils.h. Declared here for GET_PROF_COOF.
+int get_prof_coof(int prof, const char_data& character);
+} // namespace utils
+
 extern struct weather_data weather_info;
-extern sh_int square_root[];
 extern char get_current_time_phase(); // returns the portion number of the tick
 // Publishes the game hour's fast-update phase that get_current_time_phase() returns until
 // the next call. time_phase must be 0 to FAST_UPDATE_RATE - 1; any other value is logged
@@ -448,12 +452,8 @@ inline constexpr int CMP = 4;
             (ch)->profs->prof_level[prof] = val; \
     } while (0)
 
-#define GET_URUK_MAGE_PENALTY(prof, ch) ((GET_RACE(ch) == RACE_URUK) ? (prof == PROF_MAGE) ? 100 : 0 : 0)
-
-// (a + b-1) / b will make sure that we round up, not down.
-#define GET_PROF_COOF(prof, ch) ((prof == PROF_GENERAL) ? 1000 : (GET_RACE((ch)) == RACE_ORC) ? (square_root[(ch)->profs->prof_coof[(prof)]] * 2 + 2) / 3                         \
-        : (GET_RACE((ch)) == RACE_URUK)                                                       ? square_root[(ch)->profs->prof_coof[(prof)]] - GET_URUK_MAGE_PENALTY((prof), (ch)) \
-                                                                                              : square_root[(ch)->profs->prof_coof[(prof)]])
+// Returns a character's coefficient in a profession, 1000 for PROF_GENERAL.
+#define GET_PROF_COOF(prof, ch) (utils::get_prof_coof((prof), *(ch)))
 
 #define GET_PROF_POINTS(prof, ch) ((ch)->profs->prof_coof[(int)(prof)])
 

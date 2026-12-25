@@ -1,8 +1,12 @@
 #include "rotstool_command.h"
 
+#include "catalog_objects_command.h"
 #include "fixtures_write_command.h"
+#include "input_name.h"
 #include "legacy_list_command.h"
 #include "legacy_restore_command.h"
+#include "operational_import_command.h"
+#include "players_import_command.h"
 
 #include <cstddef>
 #include <ostream>
@@ -72,7 +76,7 @@ int run_help(const std::vector<std::string>& arguments, std::ostream& out, std::
     std::size_t word_count = 0;
     const RotstoolCommand* command = find_command(arguments, word_count);
     if (command == nullptr || word_count != arguments.size()) {
-        err << "rotstool help: no command named '" << arguments.front() << "'.\n";
+        err << "rotstool help: no command named '" << printable(arguments.front()) << "'.\n";
         list_commands(err);
         return EXIT_CODE_USAGE;
     }
@@ -89,6 +93,12 @@ const std::vector<RotstoolCommand>& rotstool_commands()
         { "help", "Lists the commands, or prints one command's usage.", "usage: rotstool help [command]", run_help },
         { "fixtures write", "Writes a test account and characters into a lib from a fixture spec.",
             FIXTURES_WRITE_USAGE, run_fixtures_write },
+        { "operational import", "Converts an offline snapshot into a verified private copy.",
+            OPERATIONAL_IMPORT_USAGE, run_operational_import },
+        { "players import", "Converts an offline copy of the player data into a verified private copy.",
+            PLAYERS_IMPORT_USAGE, run_players_import },
+        { "catalog objects", "Writes an offline object catalogue.",
+            CATALOG_OBJECTS_USAGE, run_catalog_objects },
         { "legacy list", "Lists archived legacy character bundles under a lib.",
             LEGACY_LIST_USAGE, run_legacy_list },
         { "legacy restore", "Copies an archived legacy bundle back into legacy directories.",
@@ -107,7 +117,7 @@ int run_rotstool(const std::vector<std::string>& arguments, std::ostream& out, s
     std::size_t word_count = 0;
     const RotstoolCommand* command = find_command(arguments, word_count);
     if (command == nullptr) {
-        err << "rotstool: unknown command '" << arguments.front() << "'.\n";
+        err << "rotstool: unknown command '" << printable(arguments.front()) << "'.\n";
         list_commands(err);
         return EXIT_CODE_USAGE;
     }

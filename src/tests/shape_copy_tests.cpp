@@ -22,6 +22,9 @@
 #include <unistd.h>
 #include <vector>
 
+using rots::boot_options::OptionId;
+using rots::boot_options::TextOptionId;
+
 extern struct script_head* script_table;
 extern int top_of_script_table;
 
@@ -237,13 +240,13 @@ public:
         ch.specials2.idnum = idnum;
         ch.specials.position = POSITION_STANDING;
         ch.in_room = 0;
-        boot_options_set_running_for_tests(BOOT_SHAPE_COPY, 1); /* turned on, as on the test port */
+        game_boot_options.set_running_for_tests(OptionId::SHAPE_COPY, 1); /* turned on, as on the test port */
         ch.desc = m_descriptor.get();
         m_descriptor.get()->character = &ch;
     }
     ~Builder()
     {
-        boot_options_set_running_for_tests(BOOT_SHAPE_COPY, BOOT_OPTION_DEFS[BOOT_SHAPE_COPY].def);
+        game_boot_options.set_running_for_tests(OptionId::SHAPE_COPY, spec_for(OptionId::SHAPE_COPY).default_value);
         if (ch.temp)
             ADD_FAILURE() << "the builder was left shaping";
     }
@@ -298,11 +301,11 @@ TEST(ShapeCopyRefuse, RefusesWhileShaping)
 TEST(ShapeCopyRefuse, RefusesEverythingUntilTurnedOn)
 {
     Builder builder(LEVEL_IMPL);
-    boot_options_set_running_for_tests(BOOT_SHAPE_COPY, 0);
+    game_boot_options.set_running_for_tests(OptionId::SHAPE_COPY, 0);
     for (const char* text : { "copy obj 1350 1351", "reset obj 1350", "copy", "reset zone 13" })
         EXPECT_EQ(builder.shape(text), "Copy and reset are off on this port (gameoptions shape_copy).\n\r") << text;
     EXPECT_EQ(builder.ch.temp, nullptr);
-    EXPECT_EQ(BOOT_OPTION_DEFS[BOOT_SHAPE_COPY].def, 0) << "off unless a port turns it on";
+    EXPECT_EQ(spec_for(OptionId::SHAPE_COPY).default_value, 0) << "off unless a port turns it on";
 }
 
 TEST(ShapeCopyRefuse, RefusesBadUsage)
@@ -613,8 +616,8 @@ private:
 
 /* The live_lib game option is one value for the whole test program: empty on both sides. */
 struct ScopedLiveLib {
-    ScopedLiveLib() { boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, ""); }
-    ~ScopedLiveLib() { boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, ""); }
+    ScopedLiveLib() { game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, ""); }
+    ~ScopedLiveLib() { game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, ""); }
 };
 
 /* A world with empty zone 13 and 14 files, a builder allowed everywhere, and no scripts. */
@@ -1229,7 +1232,7 @@ void copy_objects_to_live()
 {
     for (const char* dir : { "live", "live/world", "live/world/obj" })
         mkdir(dir, 0755);
-    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live");
+    game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, "live");
     ScratchWorld::write("live/world/obj/13.obj", ScratchWorld::read("world/obj/13.obj"));
     ScratchWorld::write("live/world/obj/14.obj", ScratchWorld::read("world/obj/14.obj"));
 }
@@ -1351,7 +1354,7 @@ TEST(ShapeCopyLive, APercentSignInLivesPathIsPlainText)
     save_object(world.builder, 1360, "a rusty dagger", 3);
     copy_objects_to_live();
     ASSERT_EQ(rename("live", "live%d%%"), 0);
-    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live%d%%");
+    game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, "live%d%%");
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
     EXPECT_TRUE(has(prompt, "Live has version 3; bumped to 4.")) << prompt;
@@ -1370,7 +1373,7 @@ TEST(ShapeCopyLive, UnsetOrUnreadableLiveBumpsAsBefore)
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 
-    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "no/such/dir");
+    game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, "no/such/dir");
     const std::string bad_path = world.builder.shape("copy obj 1350 1360");
     EXPECT_TRUE(has(bad_path, "Live's files could not be read; bumped to 5.")) << bad_path;
     answer(world.builder, "yes");
@@ -1515,11 +1518,11 @@ TEST(ShapeCopySkin, ACopiedSkinShowsAndSavesItsBasesVersion)
     EXPECT_FALSE(has(fresh, "bump 1350")) << "not on live, nothing to refresh: " << fresh;
     answer(world.builder, "no");
 
-    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "");
+    game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, "");
     const std::string unchecked = world.builder.shape("copy obj 1355 1360");
     EXPECT_FALSE(has(unchecked, "bump")) << "live not checked: " << unchecked;
     answer(world.builder, "no");
-    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live");
+    game_boot_options.set_running_for_tests(TextOptionId::LIVE_LIB, "live");
 
     obj_proto[0].obj_flags.version = 7;
     const std::string refreshes = world.builder.shape("copy obj 1355 1360");

@@ -2,6 +2,7 @@
 #include "../spells.h"
 #include "../utils.h"
 #include "../zone.h"
+#include "scoped_global.h"
 #include "test_random_utils.h"
 #include <algorithm>
 #include <gtest/gtest.h>
@@ -29,6 +30,7 @@ struct loclife_coord {
 
 int loclife_add_rooms(loclife_coord room, loclife_coord *roomlist, int *roomnum, int room_not);
 
+extern char_data* combat_list;
 extern room_data world;
 extern int top_of_world;
 
@@ -178,6 +180,10 @@ class MageProcTest : public ::testing::Test {
     void SetUp() override { ensure_test_world(32); }
 
     void TearDown() override { clear_test_random_values(); }
+
+  private:
+    // Starts each test with nobody fighting, and forgets its stack characters when it ends.
+    rots_tests::ScopedGlobal<char_data*> m_fighters { combat_list, nullptr };
 };
 
 TEST_F(MageProcTest, MageCasterLevelUsesCurrentIntelRoundingPath) {

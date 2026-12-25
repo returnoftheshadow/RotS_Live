@@ -144,18 +144,6 @@ void page_string(struct descriptor_data* d, char* str, int keep_internal);
 // on invalid flags or arguments.
 bool parse_startup_options(int argc, char** argv, StartupOptions* options, std::string* error_message);
 
-// A function that returns a fresh random seed each time it is called.
-using RandomSeedSource = unsigned int();
-
-// Seeds the random numbers behind number() and dice(): with requested_seed when it is set,
-// otherwise with a seed from draw_fresh_seed. Logs the seed used, so the run's random numbers
-// can be repeated by passing it to --random-seed.
-void seed_random_numbers(
-    std::optional<unsigned int> requested_seed, RandomSeedSource& draw_fresh_seed);
-
-// Returns a seed taken from the system clock, which differs from one boot to the next.
-unsigned int draw_clock_seed();
-
 // Reads a random seed: decimal digits only, from 0 to the largest unsigned int. On failure it
 // leaves out_seed unchanged and, when out_error_message is not null, says why.
 bool parse_random_seed_value(std::string_view text, unsigned int& out_seed, std::string* out_error_message);

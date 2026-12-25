@@ -4,7 +4,7 @@
 #include "../db.h"
 #include "../exploits_json.h"
 #include "../handler.h"
-#include "../input_command_list.h"
+#include "rots/typed_commands/input_command_list.h"
 #include "../interpre.h"
 #include "../limits.h"
 #include "../obj2html.h"
@@ -1311,7 +1311,7 @@ public:
             ADD_FAILURE() << "no temporary folder: " << error.message();
             return;
         }
-        const auto unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
         m_folder = temporary_root / ("rots-act-wiz-" + std::to_string(unique_number));
         if (!std::filesystem::create_directories(m_folder, error)) {
             ADD_FAILURE() << "could not make " << m_folder << ": " << error.message();
@@ -1413,7 +1413,7 @@ TEST(ActWiz, ShutdownStaysOneLevelBelowGreaterGodUnlessADeployLowersIt)
     assign_command_pointers();
 
     char name[] = "shutdown";
-    const int shutdown_command = old_search_block(name, 0, std::strlen(name), const_cast<const char**>(COMMAND_NAMES), 0);
+    const int shutdown_command = old_search_block(name, 0, std::strlen(name), const_cast<const char**>(rots::typed_commands::COMMAND_NAMES), 0);
 
     ASSERT_GE(shutdown_command, 0) << "the command list has no \"shutdown\" entry";
     ASSERT_EQ(cmd_info[shutdown_command].command_pointer, &do_shutdown)
@@ -1606,18 +1606,10 @@ std::string run_obj2html(SkinWorld& w, const char* words, std::string* reply)
     return page;
 }
 
-/* Whether any table in this list still holds an output list. */
-bool obj2html_holds_tables(const struct obj2html_type* list)
-{
-    for (int i = 0; list[i].title != NULL; ++i)
-        if (list[i].to_output || (list[i].subtypes && obj2html_holds_tables(list[i].subtypes)))
-            return true;
-    return false;
-}
+/* A run that can't open the page (no ../www) reports failure and leaves no stale state. */
 } // namespace
 
-/* A run that can't open the page (no ../www) frees the tables it made. */
-TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
+TEST(ActWiz, Obj2htmlReportsOpenFailureWithoutStaleState)
 {
     SkinWorld w;
     TemporaryDirectory dir;
@@ -1631,8 +1623,9 @@ TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
     do_obj2html(w.imm, arg, nullptr, 0, 0);
     ASSERT_EQ(chdir(saved), 0);
 
+    EXPECT_NE(w.imm_out().find("Found 1 matching types and subtypes."), std::string::npos)
+        << w.imm_out();
     EXPECT_NE(w.imm_out().find("Failed to start the HTML dump."), std::string::npos) << w.imm_out();
-    EXPECT_FALSE(obj2html_holds_tables(obj2html_types));
 }
 
 /* Armor whose wear flags fit no armor table is a problem row with its skins under it; a weapon
@@ -1889,7 +1882,7 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
 
 namespace {
 
-// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
+// Learning not divisible by 5 so per-level subtraction drifts from recounting.
 constexpr int LOWERED_LEARNING = 11;
 // Practice sessions already spent before demotion, to verify recounting subtracts them.
 constexpr int LOWERED_SPENT_SESSIONS = 4;

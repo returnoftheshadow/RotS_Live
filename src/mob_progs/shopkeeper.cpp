@@ -1,3 +1,4 @@
+#include "rots/text_formatting/argument_split.h"
 #include "shopkeeper.h"
 
 #include "../comm.h"
@@ -26,7 +27,6 @@ extern struct time_info_data time_info;
 extern int no_specials;
 
 ACMD(do_say);
-int get_number(char** name);
 
 using mob_options_detail::split_lines;
 using mob_options_detail::trim;

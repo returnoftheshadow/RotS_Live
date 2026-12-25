@@ -22,6 +22,9 @@ from rots_harness import (
     game_log,
     game_text,
     immortal_commands,
+    inn,
+    legacy_files,
+    player_views,
     replies,
     saved_files,
     shaping,
@@ -43,6 +46,9 @@ HELPER_MODULES = (
     accounts,
     saved_files,
     shaping,
+    inn,
+    player_views,
+    legacy_files,
 )
 # The shared modules whose string and number constants a scenario imports rather than copies.
 CONSTANT_MODULES = (game_text, world, shaping, stat_reading, casting, accounts, saved_files, immortal_commands)
@@ -72,6 +78,9 @@ ALLOWED_COINCIDENCES = {
     ("test_tame.py", "TARGET_ORC_VNUM"): (
         "mob 1130, the target orc, not object 1130 (world.OBJECT_HARNESS_TOKEN); shaping.SHAPED_RECORD "
         "names the shaping tests' record of both kinds"
+    ),
+    ("test_telnet_clients.py", "NO_OPPONENT_VALUE"): (
+        "an MSDP gauge's value, not a menu choice (accounts.ACCOUNT_MENU_LOG_OUT, CHARACTER_MENU_BACK)"
     ),
 }
 

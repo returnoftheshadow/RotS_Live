@@ -1,5 +1,5 @@
-#ifndef LEGACY_LIST_COMMAND_H
-#define LEGACY_LIST_COMMAND_H
+#ifndef ROTS_ROTSTOOL_LEGACY_LIST_COMMAND_H
+#define ROTS_ROTSTOOL_LEGACY_LIST_COMMAND_H
 
 #include <iosfwd>
 #include <string>
@@ -20,4 +20,4 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
 
 } // namespace rotstool
 
-#endif // LEGACY_LIST_COMMAND_H
+#endif // ROTS_ROTSTOOL_LEGACY_LIST_COMMAND_H

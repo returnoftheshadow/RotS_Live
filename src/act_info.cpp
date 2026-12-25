@@ -17,7 +17,7 @@
 #include <time.h>
 
 #include "act_move.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "boards.h"
 #include "color.h"
 #include "comm.h"
@@ -25,8 +25,9 @@
 #include "freed_watch.h"
 #include "game_time_text.h"
 #include "handler.h"
-#include "input_command_list.h"
 #include "interpre.h"
+#include "rots/text_formatting/argument_split.h"
+#include "rots/typed_commands/input_command_list.h"
 #include "limits.h"
 #include "msdp_mode.h"
 #include "pkill.h"
@@ -67,8 +68,6 @@ extern struct index_data* mob_index;
 extern struct index_data* obj_index;
 extern int social_list_top;
 extern struct social_messg* soc_mess_list;
-extern struct crime_record_type* crime_record;
-extern int num_of_crimes;
 extern long beginning_of_time;
 extern char* credits;
 extern char* news;
@@ -291,35 +290,6 @@ private:
     std::vector<inventory_data> m_seen_items;
 };
 } // namespace
-
-// Copies the first two space-delimited words of argument (lowercased) into first_arg/second_arg.
-void argument_split_2(const char* argument, char* first_arg, char* second_arg)
-{
-    int look_at, found, begin;
-    found = begin = 0;
-
-    /* Find first non blank */
-    for (; *(argument + begin) == ' '; begin++)
-        ;
-
-    /* Find length of first word */
-    for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-        /* Make all letters lower case, AND copy them to first_arg */
-        *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-    *(first_arg + look_at) = '\0';
-    begin += look_at;
-
-    /* Find first non blank */
-    for (; *(argument + begin) == ' '; begin++)
-        ;
-
-    /* Find length of second word */
-    for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-        /* Make all letters lower case, AND copy them to second_arg */
-        *(second_arg + look_at) = LOWER(*(argument + begin + look_at));
-    *(second_arg + look_at) = '\0';
-    begin += look_at;
-}
 
 // Searches an extra_descr_data list for word via isname(), returning its description or nullptr.
 char* find_ex_description(const char* word, struct extra_descr_data* list)
@@ -2941,7 +2911,7 @@ void sort_commands(void)
 
     for (a = 1; a <= num_of_cmds - 1; a++)
         for (b = a + 1; b <= num_of_cmds; b++)
-            if (strcmp(COMMAND_NAMES[cmd_info[a].sort_pos], COMMAND_NAMES[cmd_info[b].sort_pos]) > 0) {
+            if (strcmp(rots::typed_commands::COMMAND_NAMES[cmd_info[a].sort_pos], rots::typed_commands::COMMAND_NAMES[cmd_info[b].sort_pos]) > 0) {
                 tmp = cmd_info[a].sort_pos;
                 cmd_info[a].sort_pos = cmd_info[b].sort_pos;
                 cmd_info[b].sort_pos = tmp;
@@ -2995,9 +2965,9 @@ ACMD(do_commands)
         i = cmd_info[cmd_num].sort_pos;
         if (cmd_info[i + 1].minimum_level >= 0 && (cmd_info[i + 1].minimum_level >= LEVEL_IMMORT) == wizhelp && GET_LEVEL(vict) >= cmd_info[i + 1].minimum_level && (wizhelp || socials == cmd_info[i + 1].is_social)) {
             if ((GET_LEVEL(ch) >= LEVEL_GOD) && PRF_FLAGGED(ch, PRF_ROOMFLAGS))
-                sprintf(buf + strlen(buf), "(%3d)%-11s", i + 1, COMMAND_NAMES[i]);
+                sprintf(buf + strlen(buf), "(%3d)%-11s", i + 1, rots::typed_commands::COMMAND_NAMES[i]);
             else
-                sprintf(buf + strlen(buf), "%-16s", COMMAND_NAMES[i]);
+                sprintf(buf + strlen(buf), "%-16s", rots::typed_commands::COMMAND_NAMES[i]);
             if (!(no % 5))
                 strcat(buf, "\n\r");
             no++;

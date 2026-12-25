@@ -13,11 +13,22 @@ Cross-platform can mean two different things, so say which one you mean:
 
 ## Project Structure & Module Organization
 - src/: C/C++ game server sources, headers, and build scripts (`Makefile`, `CMakeLists.txt`).
+- src/<component>/: Portable component libraries, listed in `src/components/standalone.txt`. See "Component Libraries" below.
 - bin/: Built server binary (`ageland`) and backup (`ageland~`).
 - lib/: Runtime data (players, world, text, etc.); many subpaths are git-ignored.
 - build/: CMake build artifacts and test scaffolding; not checked in.
 - proxy/: Rust workspace member (`cargo` crate) for proxy/CLI utilities.
 - release-notes/, game design docs/, code documentation/: Docs and release history.
+
+## Component Libraries
+- Before writing a helper, type or constant anywhere in `src/`, look for it in `src/components/CATALOG.md`. If a component offers it, include that component's public header instead of writing another copy, and declare the dependency: `PUBLIC_DEPENDS` or `PRIVATE_DEPENDS` in a component's `CMakeLists.txt`, or `DEPENDS` in the `src/components/legacy_*.cmake` that owns a server file. CI rejects an undeclared one. A component cannot depend on a higher layer or on server code.
+- Each component hides one design decision, stated in its catalogue row. Add portable logic to the component whose sentence already covers it. If none does, propose a new component; do not reword a sentence to make the code fit. Code that needs the live server's types stays in the server files.
+- Where the game still runs its own version of a rule ("Easily confused" in the catalogue), change the server code and the component's copy together.
+- Keep a component's interface small and its decision private: callers should not need to know how it works, and a change to that decision should touch only that component.
+- The catalogue's "Live server" column limits reuse in the running game. Do not call an "Offline" component, or a header of a "Partly" component that its row leaves out.
+- Write component code and its tests in standard C++17 that builds on Linux, macOS and Windows. Only `net` holds platform-specific code. Do not add exceptions; return an `outcome::Outcome`, and use the `std::filesystem` overloads that take a `std::error_code`.
+- To add a component or move code into one, follow `src/components/README.md`: "Before moving code in any migration phase" and "Adding a standalone component".
+- When a server file starts to use a header or function from another group of server files, CI may ask you to record the link with a short reason. Its log has the line to add; see "Recording a new link between server files" in `src/components/README.md`.
 
 ## Planning & Scope
 - When a GitHub issue exists for the work, it holds the scope: read it and its comments first, and link it from the pull request. If the scope changes, say so on the issue.
@@ -46,6 +57,7 @@ Docker, recommended, and the route for a Mac or any machine without 32-bit suppo
 Either way:
 - Starting the server needs world files in `lib/world/`, which are not in this repository. Compiling, unit tests and integration scenarios do not.
 - Integration scenarios: `make integration PYTHON=.venv/bin/python GROUP=<name>` runs one group. Name the groups that cover your change: a change to a game `.cpp` file selects none by itself, in `make integration-changed` or in CI. To have CI run a group, put `@integration-test-<group>` in the pull request description. Setup and full syntax are in `tests/integration/README.md`.
+- Component libraries (`src/components/standalone.txt`) also build and test on their own, natively on Linux, macOS or Windows: `cmake -S src/<component> -B build-native/<component>`, then build that tree and run `ctest` in it. See `src/components/README.md`.
 - Rust proxy: `cargo build -p proxy` | `cargo test -p proxy` | `cargo run -p proxy -- --help`.
 
 ## Coding Style & Naming Conventions
@@ -58,13 +70,20 @@ Either way:
 ### New C++ code
 These rules cover new code, new tests and the test helpers they use. Do not convert existing code in passing.
 - Write standard C++17. The live server runs on Linux, and nobody needs a macOS or Windows build to contribute (see "Priorities" above).
-- If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice.
+- If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice. Component libraries keep the stricter rule in "Component Libraries" above.
 - Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. `i` is fine as the counter of a short loop; otherwise avoid one- and two-letter names, and vague ones such as `tmp` and `data`.
 - Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.
+- Write out a variable's type, so a reader can see what it holds without looking it up. Use `auto` only for an iterator, a lambda, a structured binding, a type already on the line (such as a cast or `std::make_unique<T>`), or a type that cannot be written. Range-based `for` loops spell out the element type too, where reasonable. In a loop over a map, write `const std::pair<const Key, Value>&`: without the inner `const`, every entry is copied.
+- Say in the return type how a function can come back empty-handed, instead of returning `-1` or a `bool` with an output parameter:
+  - `std::optional<Value>` when there may be no value and the caller does not need to know why, such as a lookup that finds nothing.
+  - `rots::outcome::Outcome<Value, Error>` (`src/outcome/`) when the caller needs the reason, with an `enum class` that names each failure.
+  - A function that finds a character, object or room still returns a pointer, null when there is none.
+  - Check either one before reading it, and never ignore a failure.
 - Brace every block and put one statement on a line.
 - Example: `src/protocol.h`, `src/protocol.cpp` and their tests.
 
 ## Testing Guidelines
+- Component libraries keep their tests in `src/<component>/tests/`, listed under `TESTS` in the component's `CMakeLists.txt` (`net` lists its own in `src/net/tests/CMakeLists.txt`).
 - Bug fixes, in this order. If someone only wants to discuss a bug, investigate and report without changing code.
   1. Find the cause, and confirm that a fix is wanted if nobody has asked for one.
   2. Write a unit or integration test that fails because of the bug, and see it fail.
@@ -79,10 +98,10 @@ These rules cover new code, new tests and the test helpers they use. Do not conv
   3. Leave odd behaviour the tests reveal as it is, and fix it in a separate change.
   - Example: the `protocol.cpp` rewrite (#606), checked by the tests added before it (#605).
 - Crash and memory-safety fixes need no legacy test. Changes only to comments, formatting or documentation need no test. When a test is not practical, say why in the pull request and add the next-best automated coverage.
-- Unit or integration: a rule inside one function, on state a fixture can build, is a GoogleTest test in `src/tests/`. Behaviour that needs a running server (commands, messages, several characters online, game time) is a scenario under `tests/integration/`; follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`), which also covers extending the harness.
+- Unit or integration: a rule inside one function, on state a fixture can build, is a GoogleTest test in `src/tests/`, or in the component's own tests. Behaviour that needs a running server (commands, messages, several characters online, game time) is a scenario under `tests/integration/`; follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`), which also covers extending the harness.
 - Run the unit tests before opening a pull request, by either route above, and list what you ran.
 - New code: add tests when the surrounding module supports them. Look past the happy path: malformed input, rollback and error paths, unproven assumptions, and assertions too weak to catch a realistic regression.
-- Account, login or authentication changes: also run `make smoke-account`. CI has no world files, so it skips this step, and a green run does not mean it passed. Without world files or Rust, or on the Docker route, run the account scenarios instead (`make integration PYTHON=.venv/bin/python GROUP="account_login or account_menu"`). They use the shipped server but not the proxy, so say in the pull request that the proxy was not tested.
+- Account, login or authentication changes, in a component or in the server files: also run `make smoke-account`. CI has no world files, so it skips this step, and a green run does not mean it passed. Without world files or Rust, or on the Docker route, run the account scenarios instead (`make integration PYTHON=.venv/bin/python GROUP="account_login or account_menu"`). They use the shipped server but not the proxy, so say in the pull request that the proxy was not tested.
 - Changes players can see: also try them on a running server when you can. Other changes need no manual server check.
 - C/C++ test style: prefer behavior-oriented GoogleTest names that read clearly in CTest output, such as `ReturnsConfiguredWeaponType` instead of terse names like `WeaponType`. Use readable assertions like `EXPECT_TRUE` when appropriate, and add concise failure messages that explain the expectation and include important domain values when a failure would otherwise be cryptic.
 - Do not modify production code solely to accommodate tests. Prefer test fixtures, helper builders, dependency-free coverage, and existing public behavior. Only introduce a production seam for testability when it is also a legitimate design improvement, and call that out explicitly.

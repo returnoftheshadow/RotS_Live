@@ -33,7 +33,7 @@
 #include "utils.h"
 #include "zone.h" /* For zone_table */
 
-#include "base_utils.h"
+#include "rots/bit_flags/base_utils.h"
 #include "char_utils.h"
 #include "damage_meters.h"
 #include <algorithm>
@@ -251,6 +251,12 @@ void affect_modify_room(struct room_data* room, byte loc, int mod,
         REMOVE_BIT(room->room_flags, bitv);
         mod = -mod;
     }
+}
+
+bool item_spell_handles_removal(int spell_number)
+{
+    // SPELL_CONFUSE handles SPELL_TYPE_ANTI without recasting, though it is not a worn affect.
+    return item_spell_is_worn_affect(spell_number) || spell_number == SPELL_CONFUSE;
 }
 
 void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add, sh_int counter)
@@ -1656,35 +1662,22 @@ bool extract_worn_gear(char_data* wearer, gear_change change)
     return true;
 }
 
+void free_aliases(char_data& character)
+{
+    while (character.specials.alias != nullptr) {
+        alias_list* first = character.specials.alias;
+        character.specials.alias = first->next;
+        RELEASE(first->command);
+        RELEASE(first);
+    }
+}
+
 void extract_carried_objects(char_data* holder)
 {
     // extract_obj takes each object off the holder's list, so the list empties.
     while (holder->carrying) {
         extract_obj(holder->carrying);
     }
-}
-
-int get_number(char** name)
-{
-
-    int i;
-    char* ppos;
-    char number[MAX_INPUT_LENGTH] = "";
-
-    if ((ppos = strchr(*name, '.'))) {
-        *ppos++ = '\0';
-        strcpy(number, *name);
-        // ppos points into *name, so the copy must allow overlap.
-        memmove(*name, ppos, strlen(ppos) + 1);
-
-        for (i = 0; *(number + i); i++)
-            if (!isdigit(*(number + i)))
-                return (0);
-
-        return (atoi(number));
-    }
-
-    return (1);
 }
 
 /* Search a given list for an object, and return a pointer to that object */
@@ -2693,19 +2686,6 @@ bool refuse_keyring(char_data* ch, const obj_data* obj, keyring_action action)
                                                       : "A keyring has no lock.\n\r",
         ch);
     return true;
-}
-
-/* a function to scan for "all" or "all.x" */
-int find_all_dots(char* arg)
-{
-    if (!strcmp(arg, "all"))
-        return FIND_ALL;
-    else if (!strncmp(arg, "all.", 4)) {
-        // The keyword follows "all." in the same buffer, so the copy must allow overlap.
-        memmove(arg, arg + 4, strlen(arg + 4) + 1);
-        return FIND_ALLDOT;
-    } else
-        return FIND_INDIV;
 }
 
 char* money_message(int sum, int mode)

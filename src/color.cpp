@@ -7,7 +7,7 @@
 #include <string.h>
 
 #include "account_ppc.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -19,33 +19,6 @@ namespace {
     constexpr size_t kColorRenderBufferCount = 8;
     constexpr size_t kColorRenderBufferSize = 96;
 
-    // Returns the ANSI SGR background escape sequence for `color_index` (CNRM..CBWHT),
-    // or "\x1B[49m" (default background) if out of range.
-    const char* ansi_background_sequence(int color_index)
-    {
-        static const char* background_sequences[] = {
-            "\x1B[49m",
-            "\x1B[41m",
-            "\x1B[42m",
-            "\x1B[43m",
-            "\x1B[44m",
-            "\x1B[45m",
-            "\x1B[46m",
-            "\x1B[47m",
-            "\x1B[01m\x1B[41m",
-            "\x1B[01m\x1B[42m",
-            "\x1B[01m\x1B[43m",
-            "\x1B[01m\x1B[44m",
-            "\x1B[01m\x1B[45m",
-            "\x1B[01m\x1B[46m",
-            "\x1B[01m\x1B[47m",
-        };
-
-        if (color_index < 0 || color_index >= 15)
-            return "\x1B[49m";
-        return background_sequences[color_index];
-    }
-
     // Copies legacy profs->colors[col] into color_settings[col].foreground as ANSI-16 and
     // zeroes its RGB channels. No-op on null `profs` or out-of-range `col`.
     void sync_color_slot_foreground_from_ansi(struct char_prof_data* profs, int col)
@@ -53,60 +26,16 @@ namespace {
         if (profs == nullptr || col < 0 || col >= MAX_COLOR_FIELDS)
             return;
 
-        profs->color_settings[col].foreground.mode = COLOR_VALUE_ANSI16;
+        profs->color_settings[col].foreground.mode = ColorValueMode::ANSI16;
         profs->color_settings[col].foreground.ansi = static_cast<unsigned char>(profs->colors[col]);
         profs->color_settings[col].foreground.red = 0;
         profs->color_settings[col].foreground.green = 0;
         profs->color_settings[col].foreground.blue = 0;
     }
 
-    // Appends `escape_sequence` to `buffer` (capacity `buffer_size`), advancing `*length`
-    // without overflowing. No-op on null pointers or a full buffer.
-    void append_escape(char* buffer, size_t buffer_size, size_t* length, const char* escape_sequence)
+    bool has_non_default_background(const ColorSlotData& slot)
     {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr || escape_sequence == nullptr)
-            return;
-
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
-            return;
-
-        const int written = snprintf(buffer + *length, remaining, "%s", escape_sequence);
-        if (written <= 0)
-            return;
-
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
-    }
-
-    // Appends an SGR 24-bit color sequence (38;2;R;G;B foreground or 48;2;R;G;B background)
-    // to `buffer`, advancing `*length`. No-op on null pointers or a full buffer.
-    void append_truecolor_escape(char* buffer, size_t buffer_size, size_t* length, bool foreground, const color_value_data& value)
-    {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr)
-            return;
-
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
-            return;
-
-        const int written = snprintf(buffer + *length, remaining, "\x1B[%d;2;%u;%u;%um",
-            foreground ? 38 : 48,
-            static_cast<unsigned int>(value.red),
-            static_cast<unsigned int>(value.green),
-            static_cast<unsigned int>(value.blue));
-        if (written <= 0)
-            return;
-
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
-    }
-
-    bool has_non_default_background(const color_slot_data& slot)
-    {
-        return slot.background.mode != COLOR_VALUE_DEFAULT;
+        return slot.background.mode != ColorValueMode::DEFAULT;
     }
 
     // Parses a complete base-10 integer string into `*value`.
@@ -194,12 +123,12 @@ namespace {
     // Formats `value` into `buffer` as "#RRGGBB", "ansi <name>", or "default" (using
     // `fallback_ansi` when `value.mode` is default and `fallback_ansi != CNRM`).
     // Bug: indexes color_color[value.ansi] and color_color[fallback_ansi] without bounds checks.
-    void describe_color_value(const color_value_data& value, int fallback_ansi, char* buffer, size_t buffer_size)
+    void describe_color_value(const ColorValueData& value, int fallback_ansi, char* buffer, size_t buffer_size)
     {
         if (buffer == nullptr || buffer_size == 0)
             return;
 
-        if (value.mode == COLOR_VALUE_TRUECOLOR) {
+        if (value.mode == ColorValueMode::TRUECOLOR) {
             snprintf(buffer, buffer_size, "#%02X%02X%02X",
                 static_cast<unsigned int>(value.red),
                 static_cast<unsigned int>(value.green),
@@ -207,7 +136,7 @@ namespace {
             return;
         }
 
-        if (value.mode == COLOR_VALUE_ANSI16) {
+        if (value.mode == ColorValueMode::ANSI16) {
             snprintf(buffer, buffer_size, "ansi %s", color_color[value.ansi]);
             return;
         }
@@ -320,7 +249,7 @@ char* color_sequence[] = {
 };
 
 // Migrates legacy packed 3-bit `color_mask` (first 10 slots) into `colors[]` and syncs any
-// COLOR_VALUE_DEFAULT foreground slots in `color_settings[]` from `colors[]`.
+// ColorValueMode::DEFAULT foreground slots in `color_settings[]` from `colors[]`.
 void convert_old_colormask(struct char_file_u* ch)
 {
     int i;
@@ -332,8 +261,9 @@ void convert_old_colormask(struct char_file_u* ch)
             ch->profs.colors[i] = ch->profs.color_mask >> (i * 3) & 7;
 
     for (i = 0; i < MAX_COLOR_FIELDS; ++i) {
-        if (ch->profs.color_settings[i].foreground.mode == COLOR_VALUE_DEFAULT)
+        if (ch->profs.color_settings[i].foreground.mode == ColorValueMode::DEFAULT) {
             sync_color_slot_foreground_from_ansi(&ch->profs, i);
+        }
     }
 }
 
@@ -362,55 +292,13 @@ void set_colornum(const struct char_data* ch, int col, int value)
     sync_color_slot_foreground_from_ansi(ch->profs, col);
 }
 
-int nearest_ansi_color(int red, int green, int blue)
-{
-    struct AnsiColor {
-        int red;
-        int green;
-        int blue;
-    };
-
-    static const AnsiColor ansi_palette[] = {
-        { 0, 0, 0 },
-        { 170, 0, 0 },
-        { 0, 170, 0 },
-        { 170, 85, 0 },
-        { 0, 0, 170 },
-        { 170, 0, 170 },
-        { 0, 170, 170 },
-        { 170, 170, 170 },
-        { 255, 85, 85 },
-        { 85, 255, 85 },
-        { 255, 255, 85 },
-        { 85, 85, 255 },
-        { 255, 85, 255 },
-        { 85, 255, 255 },
-        { 255, 255, 255 },
-    };
-
-    int best_index = CNRM;
-    long best_distance = std::numeric_limits<long>::max();
-    for (int index = 0; index < num_of_colors - 1; ++index) {
-        const long red_distance = red - ansi_palette[index].red;
-        const long green_distance = green - ansi_palette[index].green;
-        const long blue_distance = blue - ansi_palette[index].blue;
-        const long distance = red_distance * red_distance + green_distance * green_distance + blue_distance * blue_distance;
-        if (distance < best_distance) {
-            best_distance = distance;
-            best_index = index;
-        }
-    }
-
-    return best_index;
-}
-
 void set_truecolor_foreground(const struct char_data* ch, int col, int red, int green, int blue)
 {
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return;
 
-    color_slot_data& slot = ch->profs->color_settings[col];
-    slot.foreground.mode = COLOR_VALUE_TRUECOLOR;
+    ColorSlotData& slot = ch->profs->color_settings[col];
+    slot.foreground.mode = ColorValueMode::TRUECOLOR;
     slot.foreground.red = static_cast<unsigned char>(red);
     slot.foreground.green = static_cast<unsigned char>(green);
     slot.foreground.blue = static_cast<unsigned char>(blue);
@@ -423,8 +311,8 @@ void set_truecolor_background(const struct char_data* ch, int col, int red, int 
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return;
 
-    color_slot_data& slot = ch->profs->color_settings[col];
-    slot.background.mode = COLOR_VALUE_TRUECOLOR;
+    ColorSlotData& slot = ch->profs->color_settings[col];
+    slot.background.mode = ColorValueMode::TRUECOLOR;
     slot.background.red = static_cast<unsigned char>(red);
     slot.background.green = static_cast<unsigned char>(green);
     slot.background.blue = static_cast<unsigned char>(blue);
@@ -437,8 +325,8 @@ void set_ansi_background(const struct char_data* ch, int col, int value)
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return;
 
-    color_slot_data& slot = ch->profs->color_settings[col];
-    slot.background.mode = COLOR_VALUE_ANSI16;
+    ColorSlotData& slot = ch->profs->color_settings[col];
+    slot.background.mode = ColorValueMode::ANSI16;
     // Bug: casts `value` to unsigned char without validating that it is in [CNRM, CBWHT].
     slot.background.ansi = static_cast<unsigned char>(value);
     slot.background.red = 0;
@@ -451,7 +339,7 @@ void clear_color_background(const struct char_data* ch, int col)
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return;
 
-    ch->profs->color_settings[col].background = color_value_data {};
+    ch->profs->color_settings[col].background = ColorValueData { };
 }
 
 void clear_color_foreground(const struct char_data* ch, int col)
@@ -459,7 +347,7 @@ void clear_color_foreground(const struct char_data* ch, int col)
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return;
 
-    ch->profs->color_settings[col].foreground = color_value_data {};
+    ch->profs->color_settings[col].foreground = ColorValueData { };
     // Also clear legacy colors[]: serializers treat non-CNRM entries as ANSI-16 when the slot
     // mode is default, which would otherwise resurrect the cleared color on reload.
     ch->profs->colors[col] = CNRM;
@@ -473,37 +361,17 @@ const char* get_color_sequence(const struct char_data* ch, int col)
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
         return "";
 
-    const color_slot_data& slot = ch->profs->color_settings[col];
-    const color_value_data& foreground = slot.foreground;
-    const color_value_data& background = slot.background;
+    const ColorSlotData& slot = ch->profs->color_settings[col];
+    const ColorValueData& foreground = slot.foreground;
 
-    const bool use_foreground = foreground.mode != COLOR_VALUE_DEFAULT || ch->profs->colors[col] != CNRM;
+    const bool use_foreground = foreground.mode != ColorValueMode::DEFAULT || ch->profs->colors[col] != CNRM;
     const bool use_background = has_non_default_background(slot);
     if (!use_foreground && !use_background)
         return "";
 
     char* buffer = render_buffers[next_render_buffer];
     next_render_buffer = (next_render_buffer + 1) % kColorRenderBufferCount;
-    buffer[0] = '\0';
-    size_t length = 0;
-
-    if (foreground.mode == COLOR_VALUE_TRUECOLOR) {
-        append_truecolor_escape(buffer, kColorRenderBufferSize, &length, true, foreground);
-    } else {
-        const int ansi_index = (foreground.mode == COLOR_VALUE_ANSI16)
-            ? static_cast<int>(foreground.ansi)
-            : static_cast<int>(ch->profs->colors[col]);
-        // Guard against corrupt or hand-edited character/account files; out-of-range ANSI
-        // indices render as no color instead of indexing past color_sequence[].
-        if (ansi_index > CNRM && ansi_index <= CBWHT)
-            append_escape(buffer, kColorRenderBufferSize, &length, color_sequence[ansi_index]);
-    }
-
-    if (background.mode == COLOR_VALUE_TRUECOLOR)
-        append_truecolor_escape(buffer, kColorRenderBufferSize, &length, false, background);
-    else if (background.mode == COLOR_VALUE_ANSI16)
-        append_escape(buffer, kColorRenderBufferSize, &length, ansi_background_sequence(background.ansi));
-
+    rots::color_palette::render_slot(slot, ch->profs->colors[col], color_sequence, buffer, kColorRenderBufferSize);
     return buffer;
 }
 

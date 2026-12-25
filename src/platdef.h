@@ -3,7 +3,7 @@
 
 // Platform detection, the socket headers and SocketType come from the socket library, so
 // rots_net builds without the game's headers.
-#include "net/rots_platform.h"
+#include "rots/net/rots_platform.h"
 
 #if defined PREDEF_PLATFORM_POSIX
 

@@ -8,6 +8,7 @@
 #include "../structs.h"
 #include "../utils.h"
 #include "test_cleanup.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
@@ -745,7 +746,8 @@ bool same_record(const PKILL& left, const PKILL& right)
         && left.killer_points == right.killer_points && left.victim_points == right.victim_points;
 }
 
-TEST(PkillBoot, KeepsARecordNamingAMissingPlayerAndItsPointsAcrossBoots)
+// Reboot twice in one child to keep the private side rankings out of the parent.
+void check_missing_player_across_boots()
 {
     ScopedTemporaryFolder folder;
     ASSERT_FALSE(folder.path().empty());
@@ -756,6 +758,7 @@ TEST(PkillBoot, KeepsARecordNamingAMissingPlayerAndItsPointsAcrossBoots)
     constexpr int POINTS_VICTIM_MISSING = 40;
     ScopedPlayerIndex index({ "present", "other" });
     ScopedPkillBoot boot(folder.path());
+    ASSERT_FALSE(testing::Test::HasFailure());
     const std::vector<PKILL> stored {
         make_stored_pkill(FIRST_PLAYER_IDNUM, SECOND_PLAYER_IDNUM, POINTS_BOTH_INDEXED),
         make_stored_pkill(MISSING_KILLER_IDNUM, SECOND_PLAYER_IDNUM, POINTS_KILLER_MISSING),
@@ -782,6 +785,12 @@ TEST(PkillBoot, KeepsARecordNamingAMissingPlayerAndItsPointsAcrossBoots)
         }
         boot.forget_boot();
     }
+}
+
+TEST(PkillBoot, KeepsARecordNamingAMissingPlayerAndItsPointsAcrossBoots)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_missing_player_across_boots);
 }
 
 /* ---------------------------------------------------------------- shaping editors, more */

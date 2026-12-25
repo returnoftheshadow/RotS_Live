@@ -134,7 +134,7 @@ integration-shard-durations:
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
 # tree: thousands of lines nobody touched get rewritten. Format only the lines you changed,
 # after staging or committing them:
-#     git clang-format $(git merge-base HEAD origin/release-frodo)
+#     git clang-format $(git merge-base HEAD origin/<base branch>)
 # Both read the style from the repo-root .clang-format.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format

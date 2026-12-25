@@ -46,6 +46,14 @@ def test_container_path_refuses_a_path_outside_the_repo(tmp_path: Path) -> None:
         docker.container_path(tmp_path / "elsewhere" / "lib")
 
 
+def test_each_launcher_gives_the_path_its_programs_see(tmp_path: Path) -> None:
+    host_path = tmp_path / "build" / "integration" / "runs" / "abc123"
+    local = launcher.LocalProcessLauncher(repo_root=tmp_path)
+    assert local.program_path(host_path) == str(host_path.resolve())
+    docker = launcher.DockerComposeLauncher(repo_root=tmp_path)
+    assert docker.program_path(host_path) == "/rots/build/integration/runs/abc123"
+
+
 def test_docker_tool_command_runs_the_program_in_the_mapped_directory(tmp_path: Path) -> None:
     docker = launcher.DockerComposeLauncher(repo_root=tmp_path)
     command = docker.tool_command(
@@ -91,7 +99,11 @@ def test_docker_require_program_names_the_build_command_inside_the_container(tmp
     )
 
 
-def test_local_start_gives_the_server_a_standard_input_pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("schedule", [None, "affect-hours"])
+def test_servers_receive_a_private_mail_command_and_a_standard_input_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schedule: Optional[str],
+) -> None:
+    monkeypatch.setenv("ROTS_SENDMAIL_COMMAND", "host-mail")
     recorded_kwargs: list[dict] = []
 
     class StopAfterRecording(Exception):
@@ -101,15 +113,25 @@ def test_local_start_gives_the_server_a_standard_input_pipe(tmp_path: Path, monk
         recorded_kwargs.append(kwargs)
         raise StopAfterRecording()
 
-    binary = tmp_path / "bin" / "ageland"
+    binary = tmp_path / "bin" / ("ageland_harness" if schedule else "ageland")
     binary.parent.mkdir()
     binary.write_text("", encoding="utf-8")
     monkeypatch.setattr(launcher.subprocess, "Popen", recording_popen)
-    run_dir = tmp_path / "run"
+    run_dir = tmp_path / "test run"
     run_dir.mkdir()
     with pytest.raises(StopAfterRecording):
-        launcher.LocalProcessLauncher(repo_root=tmp_path).start(run_dir, run_dir / "lib", port=4321, seed=1)
+        launcher.LocalProcessLauncher(repo_root=tmp_path).start(
+            run_dir, run_dir / "lib", port=4321, seed=1, schedule=schedule,
+        )
     assert recorded_kwargs[0]["stdin"] == launcher.subprocess.PIPE
+    capture = recorded_kwargs[0]["env"]["ROTS_SENDMAIL_COMMAND"]
+    assert "host-mail" not in capture and "../account-mail.txt" in capture
+    docker = launcher.DockerComposeLauncher(repo_root=tmp_path)
+    command = docker.server_command(run_dir, run_dir / "lib", 4321, "rots-it-mail", 1, schedule)
+    option = command.index(f"ROTS_SENDMAIL_COMMAND={capture}")
+    assert command[option - 1] == "-e" and option < command.index("rots")
+    tool = docker.tool_command("bin/rotstool", [], run_dir, "rots-it-tool")
+    assert not any("ROTS_SENDMAIL_COMMAND" in argument for argument in tool)
 
 
 def test_set_aside_logs_numbers_each_log_by_its_boot_and_skips_missing_ones(tmp_path: Path) -> None:

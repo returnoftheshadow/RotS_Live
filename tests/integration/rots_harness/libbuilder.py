@@ -21,7 +21,7 @@ BUCKETS = ("A-E", "F-J", "K-O", "P-T", "U-Z", "ZZZ")
 BUCKETED_DIRECTORIES = ("players", "accounts", "account_characters", "plrobjs", "exploits")
 # The lib/misc files git tracks; the rest of a developer's lib/misc is live data that must not reach
 # a run.
-TRACKED_MISC_FILES = ("badsites", "crimelist", "messages", "mudlle", "mudlle.old", "socials", "wizlist")
+TRACKED_MISC_FILES = ("badsites", "messages", "mudlle", "mudlle.old", "socials", "wizlist")
 # The name of the fixture spec rotstool reads, in the template folder.
 SPEC_FILE_NAME = "fixture-spec.json"
 # The rotstool program, relative to the repository root.

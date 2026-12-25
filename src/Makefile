@@ -1,7 +1,7 @@
 # Plain-make build of the ageland server, for hosts without CMake and for
 # scripts/rots-docker.sh. The CMake build driven by the root Makefile is the primary one.
-# SOURCES must list the same files as ROTS_SERVER_SOURCES in CMakeLists.txt, the POSIX sources of
-# the rots_net library in net/CMakeLists.txt, and main.cpp; the order is the link order.
+# SOURCES must list the same server files as components/legacy_*.cmake, plus main.cpp. Each
+# component's component.mk adds its own.
 
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
@@ -17,14 +17,16 @@ PORT ?= 3791
 # -m32, -funsigned-char and -fstrict-aliasing match rots_codegen in src/CMakeLists.txt, which
 # the unit tests are built with; change both together.
 ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
-# rots_net's headers, which the rots_net library target puts on the CMake build's include path.
-ROTS_CPPFLAGS := -Inet
+ROTS_CPPFLAGS :=
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 ROTS_LDFLAGS := -m32 -rdynamic
+# The component libraries are optimized; the older server code is not. ROTS_LIBRARY_OPTIMIZATION in
+# src/CMakeLists.txt says why and must match.
+ROTS_LIBRARY_CXXFLAGS := -O2
 CXXFLAGS ?= -g
 LDFLAGS ?= -g
 LDLIBS += -lcrypt
-# Each compile writes a .d file listing the headers (and #included .cpp fragments) it read.
+# Each compile writes a .d file listing the headers it read.
 DEPFLAGS = -MMD -MP
 
 SOURCES := \
@@ -49,7 +51,6 @@ SOURCES := \
     comm.cpp \
     config.cpp \
     consts.cpp \
-    crashsave_schedule.cpp \
     damage_meters.cpp \
     db.cpp \
     fight.cpp \
@@ -58,9 +59,17 @@ SOURCES := \
     game_time_text.cpp \
     graph.cpp \
     handler.cpp \
-    input_command_parser.cpp \
     interpre.cpp \
     account_management.cpp \
+    account_management_assets.cpp \
+    account_management_filesystem.cpp \
+    account_management_identity.cpp \
+    account_management_legacy_conversion.cpp \
+    account_management_migration.cpp \
+    account_management_presentation.cpp \
+    account_management_record_lookup.cpp \
+    account_management_storage.cpp \
+    account_management_stored_paths.cpp \
     account_cache.cpp \
     account_ppc.cpp \
     account_index.cpp \
@@ -68,17 +77,13 @@ SOURCES := \
     roster_cache.cpp \
     character_json.cpp \
     exploits_json.cpp \
-    json_utils.cpp \
     objects_json.cpp \
-    lap_timer.cpp \
-    legacy_character_archive.cpp \
     limits.cpp \
     log_once.cpp \
     main.cpp \
     mail.cpp \
     mystic.cpp \
     note_writing.cpp \
-    number_text.cpp \
     mage.cpp \
     mobact.cpp \
     modify.cpp \
@@ -102,8 +107,6 @@ SOURCES := \
     olog_hai.cpp \
     owned_character.cpp \
     perf_monitor.cpp \
-    perf_stats.cpp \
-    perf_text.cpp \
     pkill.cpp \
     player_file_finalize.cpp \
     player_id_record.cpp \
@@ -114,8 +117,6 @@ SOURCES := \
     ranger.cpp \
     real_time_tick_schedule.cpp \
     room_exits.cpp \
-    net/rots_net.cpp \
-    net/rots_net_posix.cpp \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
@@ -139,9 +140,50 @@ SOURCES := \
     weapon_master_handler.cpp \
     wild_fighting_handler.cpp \
     weather.cpp \
-    world_clock.cpp \
     zone.cpp
 
+# Each component.mk adds one library's sources; those above are the older server code.
+SERVER_SOURCES := $(SOURCES)
+include net/component.mk
+include json/component.mk
+include boot_options/component.mk
+include pulse_timing/component.mk
+include outcome/component.mk
+include diagnostic_log/component.mk
+include domain_ids/component.mk
+include text_formatting/component.mk
+include typed_commands/component.mk
+include bit_flags/component.mk
+include intrusive_lists/component.mk
+include clocks/component.mk
+include dice/component.mk
+include color_palette/component.mk
+include storage_keys/component.mk
+include persistence_dto/component.mk
+include persistence_codec/component.mk
+include legacy_player_codec/component.mk
+include staff_codecs/component.mk
+include old_enchantments/component.mk
+include storage_ports/component.mk
+include account_domain/component.mk
+include world_codecs/component.mk
+include world_catalog/component.mk
+include class_catalog/component.mk
+include equipment_ratings/component.mk
+include catalog_exporters/component.mk
+include legacy_archive/component.mk
+include roster_order/component.mk
+include character_creation/component.mk
+include character_repository/component.mk
+include storage_fs/component.mk
+LIBRARY_SOURCES := $(filter-out $(SERVER_SOURCES),$(SOURCES))
+LIBRARY_OBJFILES := $(LIBRARY_SOURCES:.cpp=.o)
+SERVER_OBJFILES := $(SERVER_SOURCES:.cpp=.o)
+# One archive holds every component. The linker takes from it only the objects the server uses, as
+# in the CMake build, and searches it until nothing more is needed, so component order is free.
+LIBRARY_ARCHIVE := libcomponents.a
+# This Makefile and the component.mk files. Removing a source changes one of them.
+BUILD_FILES := $(MAKEFILE_LIST)
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)
 
@@ -158,22 +200,30 @@ all: ageland
 ageland: $(AGELAND)
 
 # The previous binary is renamed, not overwritten, because a running server still maps it.
-$(AGELAND): $(OBJFILES)
+$(AGELAND): $(SERVER_OBJFILES) $(LIBRARY_ARCHIVE)
 	@mkdir -p $(@D)
 	@if [ -f $@ ]; then mv -f $@ $@~; fi
-	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(OBJFILES) $(LDLIBS)
+	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(SERVER_OBJFILES) $(LIBRARY_ARCHIVE) $(LDLIBS)
+
+# Written afresh each time, so no object of a removed source stays in it. q keeps two objects that
+# have the same file name; r would keep one.
+$(LIBRARY_ARCHIVE): $(LIBRARY_OBJFILES) $(BUILD_FILES)
+	$(RM) $@
+	$(AR) qcs $@ $(LIBRARY_OBJFILES)
+
+$(LIBRARY_OBJFILES): OPTIMIZATION := $(ROTS_LIBRARY_CXXFLAGS)
 
 %.o: %.cpp
-	$(CXX) $(ROTS_CXXFLAGS) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(CXX) $(ROTS_CXXFLAGS) $(OPTIMIZATION) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 -include $(DEPFILES)
 
 clean:
-	$(RM) $(OBJFILES) $(DEPFILES)
+	$(RM) $(OBJFILES) $(DEPFILES) $(LIBRARY_ARCHIVE)
 
 # See the warning above the root Makefile's format target before running this.
 format:
-	clang-format -i -style=file *.cpp *.h intrusive/*.h
+	clang-format -i -style=file *.cpp *.h */include/rots/*/*.h
 
 # The unit tests are built by CMake only.
 test:

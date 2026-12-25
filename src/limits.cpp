@@ -11,7 +11,11 @@
 #include "limits.h"
 #include "mob_walker.h"
 #include "game_boot_options.h"
-#include "ascii.h"
+#include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/experience.h"
+#include "rots/character_creation/maximum_pools.h"
+#include "rots/class_catalog/race_traits.h"
+#include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -31,7 +35,7 @@
 
 #include "big_brother.h"
 #include "char_utils.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -64,7 +68,7 @@ char saves_spell(const struct char_data* ch, sh_int level, int bonus);
 void stop_riding(struct char_data* ch);
 int get_sun_level(int room);
 
-int xp_to_level(int lvl) { return lvl * lvl * 1500; }
+int xp_to_level(int level) { return rots::character_creation::xp_to_level(level); }
 
 // Increments ch's mini-level, granting random base HP on new highs and advancing character and
 // profession levels when thresholds are met.
@@ -74,7 +78,7 @@ inline void advance_mini_level(struct char_data* ch)
     i = ++GET_MINI_LEVEL(ch);
     /* add on average 2 HP/level */
     if (GET_MAX_MINI_LEVEL(ch) < GET_MINI_LEVEL(ch)) {
-        if (number() >= 0.98) {
+        if (number() >= rots::character_creation::HIT_POINT_DRAW) {
             ch->constabilities.hit++;
         }
     }
@@ -624,7 +628,7 @@ void point_update(void)
 
     /* The routine daily reboot: the hour is the daily_reboot_hour_utc game
      * option (it was written here as 10), shared with the bank's fee day. */
-    switch (daily_reboot_minutes_left(mytime, boot_option(BOOT_DAILY_REBOOT_HOUR_UTC))) {
+    switch (rots::boot_options::daily_reboot_minutes_left(mytime, game_boot_options.running(rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC))) {
     case 30:
         send_to_all("ROUTINE REBOOT IN 30 MINUTES.\n\r");
         break;
@@ -902,14 +906,12 @@ void do_start(struct char_data* ch)
     GET_LEVEL(ch) = 0;
     GET_EXP(ch) = 1500;
 
-    if (GET_RACE(ch) == RACE_BEORNING) {
-        GET_BODYTYPE(ch) = 15;
-    } else {
-        GET_BODYTYPE(ch) = 1;
-    }
+    GET_BODYTYPE(ch) = rots::class_catalog::player_body_type(GET_RACE(ch));
     set_title(ch);
 
-    roll_abilities(ch, 80, 85);
+    constexpr rots::character_creation::AbilitySumRange sums
+        = rots::character_creation::CREATION_ABILITY_SUMS;
+    roll_abilities(ch, sums.lowest, sums.highest);
 
     ch->constabilities.move = 80;
     ch->constabilities.mana = 40;

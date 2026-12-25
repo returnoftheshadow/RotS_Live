@@ -2397,7 +2397,7 @@ TEST_F(QuietGearChangeTest, AFailedReceptionistRentLeavesPlayerInInnWithFameWarA
     char_data* recep = read_mobile(FOLLOWER_PROTOTYPE, REAL);
     ASSERT_NE(nullptr, recep);
     char_to_room(recep, 0);
-    const auto saved_func = mob_index[FOLLOWER_PROTOTYPE].func;
+    int (*const saved_func)(char_data*, char_data*, int, char*, int, waiting_type*) = mob_index[FOLLOWER_PROTOTYPE].func;
     mob_index[FOLLOWER_PROTOTYPE].func = receptionist;
 
     obj_data* ring = make_object(RING_VNUM, 0);
@@ -2461,7 +2461,7 @@ TEST_F(QuietGearChangeTest, AFailedRetirementRentLeavesThePlayerUnretiredInTheIn
 
     const int saved_retirement_home_room = r_retirement_home_room;
     r_retirement_home_room = SECOND_ROOM;
-    const auto saved_func = mob_index[FOLLOWER_PROTOTYPE].func;
+    int (*const saved_func)(char_data*, char_data*, int, char*, int, waiting_type*) = mob_index[FOLLOWER_PROTOTYPE].func;
     mob_index[FOLLOWER_PROTOTYPE].func = receptionist;
     char first_retire_argument[] = "retire";
     char second_retire_argument[] = "retire";

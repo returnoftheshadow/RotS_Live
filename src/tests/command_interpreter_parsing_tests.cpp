@@ -1,5 +1,5 @@
 #include "../db.h"
-#include "../input_command_list.h"
+#include "rots/typed_commands/input_command_list.h"
 #include "../interpre.h"
 #include "../structs.h"
 #include "../utils.h"
@@ -126,7 +126,7 @@ protected:
     static int command_number(const char* name)
     {
         const std::size_t name_length = std::strlen(name);
-        return old_search_block(name, 0, name_length, const_cast<const char**>(COMMAND_NAMES), 1);
+        return old_search_block(name, 0, name_length, const_cast<const char**>(rots::typed_commands::COMMAND_NAMES), 1);
     }
 
     void allow_shaping_at_immortal_level()

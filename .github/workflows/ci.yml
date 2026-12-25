@@ -6,11 +6,13 @@ on:
       - master
       - release-frodo
       - release-frodo-next
+      - release-frodo-architecture
   pull_request:
     branches:
       - master
       - release-frodo
       - release-frodo-next
+      - release-frodo-architecture
 
 permissions:
   contents: read
@@ -26,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install system dependencies
         # ageland links -lcrypt as a 32-bit binary, so the i386 crypt development package is
@@ -48,11 +51,43 @@ jobs:
             python3 \
             rustc
 
+      # Reads the sources only, so a copied function is reported before the long build.
+      - name: Check for copied functions
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 scripts/copied_functions_tests.py
+          options=()
+          if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
+            options=(--base "$BASE_REVISION")
+          fi
+          python3 scripts/copied_functions.py "${options[@]}"
+
       - name: Configure build tree
         run: make configure
 
       - name: Run C++ unit tests
         run: make test
+
+      - name: Compile persistence benchmark
+        run: cmake --build build --target persistence_perf_benchmark
+
+      - name: Verify the deployed GNU Make build
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 scripts/makefile_parity.py build
+          python3 scripts/component_build_tests.py
+          python3 scripts/world_corpus_tests.py
+          # Each legacy link recorded since the base needs a reason. The build check below finds
+          # links that are not recorded.
+          if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
+            python3 scripts/component_graph.py --base "$BASE_REVISION"
+          fi
+          make -C src clean
+          make -C src all -j2 BIN_DIR=../build/make-bin
+          make -C src clean
+          python3 scripts/deploy_tests.py
 
       - name: Run account smoke flow
         # lib/world is git-ignored, so a plain checkout has no world for the smoke server to boot.
@@ -82,17 +117,44 @@ jobs:
         # Running as the runner's user keeps the build tree writable by later steps.
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
-          rots-dev:ci make configure
+          rots-dev:ci make configure CMAKE_CONFIGURE_ARGS="-DCMAKE_CXX_COMPILER=g++ -DROTS_SUPPRESS_TEST_WARNINGS=OFF"
 
       - name: Run C++ unit tests
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci make test
 
-  rots-net:
-    name: rots_net on ${{ matrix.os }}
-    # The socket layer builds on its own (src/net/CMakeLists.txt), natively and 64-bit, so its
-    # Linux, macOS and Windows code is compiled and tested without the rest of the server.
+      - name: Compile persistence benchmark
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci cmake --build build --target persistence_perf_benchmark
+
+      - name: Run the independent 32-bit component suites
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci cmake --build build --target check_components --parallel 2
+
+      # Measure object symbols on the same GCC and standard library used for the baseline.
+      # A legacy-to-legacy (Tier B) link that is not recorded fails, and the log has the line to
+      # add. A recorded link that is gone is a warning on the pull request.
+      - name: Check component dependencies
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci python3 scripts/component_graph.py build --annotate
+
+      # Last, because it rebuilds the component libraries without optimization: an optimized copy
+      # of a function cannot be compared with one that is not.
+      - name: Check inline functions that share a name
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci bash -c
+          'python3 scripts/inline_functions_tests.py &&
+          cmake -S src -B build -DROTS_LIBRARY_OPTIMIZATION=-O0 &&
+          cmake --build build --parallel 4 &&
+          python3 scripts/inline_functions.py build'
+
+  native-components:
+    name: Standalone C++ libraries on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -110,11 +172,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Configure rots_net
-        run: cmake -S src/net -B build-net -DCMAKE_BUILD_TYPE=Debug
-
-      - name: Build rots_net and its tests
-        run: cmake --build build-net --config Debug
-
-      - name: Run rots_net tests
-        run: ctest --test-dir build-net -C Debug --output-on-failure
+      - name: Build and test each component independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r component <&3 || [[ -n "$component" ]]; do
+            component=${component%$'\r'}
+            [[ "$component" =~ ^[a-z][a-z0-9_]*$ ]] || exit 1
+            count=$((count + 1))
+            tree="build-native/$component"
+            cmake -S "src/$component" -B "$tree" -DCMAKE_BUILD_TYPE=Debug
+            cmake --build "$tree" --config Debug --parallel 4
+            ctest --test-dir "$tree" -C Debug --no-tests=error --output-on-failure
+          done 3< src/components/standalone.txt
+          (( count > 0 ))

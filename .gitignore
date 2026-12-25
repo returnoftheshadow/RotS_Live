@@ -3,6 +3,7 @@
 *.lo
 *.o
 *.obj
+!tests/fixtures/persistence/world/obj/*.obj
 
 # Precompiled Headers
 *.gch
@@ -55,6 +56,7 @@ lib/accounts/
 lib/misc/maze.dat
 lib/misc/mdl
 lib/misc/mudlle.keys
+lib/misc/crimelist
 lib/misc/oldcrimelist
 lib/misc/pk*
 lib/misc/repair*

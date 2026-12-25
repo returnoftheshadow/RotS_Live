@@ -23,7 +23,7 @@ On your Unix based system you'll need to install the following packages.
 7. 32-bit C/C++ development support (The game build uses `-m32`). The machine must also be able to run 32-bit programs, because the unit tests run as one
 8. 32-bit libcrypt development files (Needed when linking the game)
 9. Rust and Cargo (Needed for the proxy and `make smoke-account`)
-10. python3 (Needed for the account smoke harness)
+10. Python 3 for the account smoke harness. Native Linux test builds require Python 3.8 or newer for the offline command checks.
 
 On Debian or Ubuntu, the missing build prerequisites usually look like this:
 
@@ -126,11 +126,13 @@ Or directly with CMake from the repository root:
 
 ```bash
 cmake -S src -B build -DCMAKE_CXX_COMPILER=g++
-cmake --build build --target ageland_tests
+cmake --build build --target ageland ageland_tests
 (cd build && ctest --output-on-failure)
 ```
 
 The tests build as a 32-bit program with the same code-generation settings as the server, so they check the code that ships.
+
+On Linux, `make test` also checks the offline tool's dependencies, test account creation and operational imports on disposable data. To repeat only those checks after building, run `(cd build && ctest -L rotstool --output-on-failure)`. The fixture check uses a separate test executable to simulate a failure reading back the second character's inventory. The dependency check fails if `rotstool` links any server code. To check one build, run `python3 tests/rotstool_isolation.py bin/rotstool`.
 
 #### Step 4b: Running the Account Smoke Test
 
@@ -320,10 +322,11 @@ sending at higher scale:
 ## GitHub Actions
 
 This repository includes a GitHub Actions workflow that runs on pushes to
-`master`, `release-frodo` and `release-frodo-next`, and on pull requests
-targeting them. It builds the game and runs the C++ unit tests. It skips the
-proxy-backed account smoke flow, because the world files are not in this
-repository, so run that by hand (Step 4b).
+`master`, `release-frodo`, `release-frodo-next` and
+`release-frodo-architecture`, and on pull requests targeting them. It builds the
+game and runs the C++ unit tests. It skips the proxy-backed account smoke flow,
+because the world files are not in this repository, so run that by hand
+(Step 4b).
 
 If you want GitHub to block merges until those checks pass, enable branch
 protection for `master` in the repository settings and mark the `Build, Unit
@@ -369,6 +372,12 @@ Each start logs the seed its random numbers began from, such as `Random numbers 
 ```
 
 The same seed repeats the dice only when everything else matches too: the server starts from the same `lib/` files, at the same in-game time, and gets the same commands at the same moments. The game's calendar follows the real clock, and some random draws at boot and in the weather depend on it, so a rerun on another day can still differ. This mostly helps automated tests and reproducing a bug on a copy of the game's files.
+
+## Offline data conversion
+
+See the [rotstool operator guide](docs/rotstool.md) to convert an offline snapshot
+of boards, mail, player kills and bans, export an offline object catalogue,
+verify the private result and investigate failed runs.
 
 ## Contributing
 

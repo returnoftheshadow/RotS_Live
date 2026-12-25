@@ -18,6 +18,7 @@ import pytest
 pytest.register_assert_rewrite(
     "rots_harness.accounts",
     "rots_harness.immortal_commands",
+    "rots_harness.inn",
     "rots_harness.saved_files",
     "rots_harness.shaping",
     "rots_harness.stat_reading",
@@ -524,6 +525,8 @@ class HarnessServer:
     entry_token: str | None = None
     # How many servers the test has booted: 1, and one more for each restart().
     boots: int = 1
+    # Whether stop() has stopped the server and restart() has not booted another.
+    stopped: bool = False
     # The SYSERRs the test's @pytest.mark.expect_syserr(...) names.
     expected_syserrs: ExpectedSyserrs = field(default_factory=ExpectedSyserrs)
 
@@ -604,18 +607,19 @@ class HarnessServer:
         session.quit()
         return self.login(session.character_name, session.client)
 
-    def restart(self) -> None:
+    def stop(self) -> None:
         """Stop the server with every session still logged in, as a service stop does.
-
-        Then boot a new server on the same lib.
 
         The sessions are closed rather than quit, so whatever the characters hold is saved by the
         stop. The stop is checked as the fixture checks its stop after the test, and a problem
-        fails the test here.
-        The stopped server's logs are kept beside the new server's as game.boot-<n>.log (and
-        stdout.boot-<n>.log). Characters log in again with login(), which reaches the new server.
+        fails the test here. The lib is then the test's to change until restart(), and a test may
+        end without one. Does nothing when the server is already stopped.
         """
+        if self.stopped:
+            return
+
         self.launcher.stop(self.handle)
+        self.stopped = True
         for game_session in self.sessions:
             game_session.close()
         self.sessions.clear()
@@ -625,10 +629,19 @@ class HarnessServer:
         problems = self.monitor.check_after_stop()
         if problems:
             self.crash_detected = True
-            pytest.fail("problems while stopping the server for the restart:\n" + "\n".join(problems))
+            pytest.fail("problems while stopping the server:\n" + "\n".join(problems))
+
+    def restart(self) -> None:
+        """Stop the server as stop() does, unless it is stopped, and boot a new one on the same lib.
+
+        The stopped server's logs are kept beside the new server's as game.boot-<n>.log (and
+        stdout.boot-<n>.log). Characters log in again with login(), which reaches the new server.
+        """
+        self.stop()
         set_aside_logs(self.run_dir, self.boots, (GAME_LOG_NAME, OUTPUT_LOG_NAME))
         self.boots += 1
         self.handle = start_on_a_free_port(self.launcher, self.run_dir, self.lib_dir, self.seed, schedule=self.schedule)
+        self.stopped = False
         self.monitor = CrashMonitor(self.handle, expected=self.expected_syserrs)
         if self.schedule is not None:
             self.time_control, self.entry_token = start_time_control(
@@ -865,7 +878,8 @@ def fail_on_server_crash(request: pytest.FixtureRequest):
     # so this check runs while the server is still up, before the server fixture quits sessions.
     harness_server = request.getfixturevalue("server") if "server" in request.fixturenames else None
     yield
-    if harness_server is not None:
+    # stop() has already checked a server the test left stopped, whose exit is no crash.
+    if harness_server is not None and not harness_server.stopped:
         problems = harness_server.monitor.check()
         if problems:
             harness_server.crash_detected = True

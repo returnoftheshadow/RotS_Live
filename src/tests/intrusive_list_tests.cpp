@@ -1,4 +1,4 @@
-#include "../intrusive/each.h"
+#include "rots/intrusive_lists/each.h"
 #include "../structs.h"
 
 #include <gtest/gtest.h>
@@ -229,7 +229,7 @@ TEST(IntrusiveList, RangeForVisitsTheSameNodesAsAHandWrittenLoop)
 TEST(IntrusiveList, AnEmptyListHasNoNodes)
 {
     char_data* no_one = nullptr;
-    auto no_people = intrusive::each<&char_data::next_in_room>(no_one);
+    room_view no_people = intrusive::each<&char_data::next_in_room>(no_one);
 
     EXPECT_TRUE(no_people.empty());
     EXPECT_TRUE(no_people.begin() == no_people.end());
@@ -247,7 +247,7 @@ TEST(IntrusiveList, ALiteralNullptrIsAnEmptyList)
 TEST(IntrusiveList, ASingleNodeListHasOneNode)
 {
     CharacterChain chain(1);
-    auto single_person = intrusive::each<&char_data::next_in_room>(chain.people());
+    room_view single_person = intrusive::each<&char_data::next_in_room>(chain.people());
 
     EXPECT_FALSE(single_person.empty());
     EXPECT_EQ(chain.people(), &single_person.front());
@@ -258,7 +258,7 @@ TEST(IntrusiveList, ASingleNodeListHasOneNode)
 TEST(IntrusiveList, WorksWithStandardAlgorithms)
 {
     CharacterChain chain(8);
-    auto people = intrusive::each<&char_data::next_in_room>(chain.people());
+    room_view people = intrusive::each<&char_data::next_in_room>(chain.people());
 
     EXPECT_EQ(8, std::distance(people.begin(), people.end()));
 
@@ -297,7 +297,7 @@ TEST(IntrusiveList, WorksWithStandardAlgorithms)
 TEST(IntrusiveList, CopiesOfAnIteratorAdvanceIndependently)
 {
     CharacterChain chain(5);
-    auto people = intrusive::each<&char_data::next_in_room>(chain.people());
+    room_view people = intrusive::each<&char_data::next_in_room>(chain.people());
 
     auto leader = people.begin();
     auto follower = leader;
@@ -329,7 +329,7 @@ TEST(IntrusiveList, AConstHeadYieldsConstReferences)
 {
     CharacterChain chain(4);
     const char_data* head = chain.people();
-    auto people = intrusive::each<&char_data::next_in_room>(head);
+    room_const_view people = intrusive::each<&char_data::next_in_room>(head);
     static_assert(std::is_same_v<decltype(*people.begin()), const char_data&>);
 
     int total = 0;

@@ -1,16 +1,24 @@
 #include "../comm.h"
 #include "../protocol.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "../structs.h"
 
+#include "scoped_socket.h"
 #include "scripted_socket.h"
+#include "socket_test_support.h"
+#include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 
+SocketType init_socket(sh_int port);
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
 void flush_queues(struct descriptor_data* descriptor);
@@ -268,3 +276,78 @@ TEST(ProcessInput, ReturnsMinusOneWhenTheSocketFailsDuringTheProxyHeader)
 }
 
 } // namespace
+
+namespace {
+// Record the descriptor only on the thread injecting the listen failure.
+thread_local bool fail_listen = false;
+thread_local int failed_handle = -1;
+}
+
+extern "C" int __real_listen(int handle, int backlog);
+
+extern "C" int __wrap_listen(int handle, int backlog)
+{
+    if (fail_listen) {
+        failed_handle = handle;
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return __real_listen(handle, backlog);
+}
+
+TEST(Listener, ClosesTheSocketAndReportsListenFailureSeparatelyFromBindFailure)
+{
+    failed_handle = -1;
+    fail_listen = true;
+    const rots_net::ListenerResult listener = rots_net::open_listener(htonl(INADDR_LOOPBACK), 0, 3);
+    fail_listen = false;
+    ASSERT_GE(failed_handle, 0);
+    if (rots_net::is_valid_socket(listener.handle)) {
+        rots_net::close_socket(listener.handle);
+        FAIL() << "listen failed but the adapter returned a socket";
+    }
+    EXPECT_EQ(rots_net::INVALID_SOCKET_HANDLE, listener.handle);
+    EXPECT_FALSE(listener.bind_failed);
+    EXPECT_STREQ("listen", listener.operation);
+    EXPECT_EQ(EOPNOTSUPP, listener.error);
+    const int flags = fcntl(failed_handle, F_GETFD);
+    const int error = errno;
+    EXPECT_EQ(-1, flags);
+    EXPECT_EQ(EBADF, error);
+}
+
+TEST(Listener, FailedListenNowStopsStartupInsteadOfReturningTheBoundSocket)
+{
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_TRUE(std::filesystem::create_directory("server"));
+    EXPECT_EXIT(
+        {
+            std::filesystem::current_path("server");
+            fail_listen = true;
+            const SocketType listener = init_socket(0);
+            rots_net::close_socket(listener);
+            std::_Exit(2);
+        },
+        ::testing::ExitedWithCode(1), "listen:");
+    EXPECT_FALSE(std::filesystem::exists(".killscript"));
+}
+
+TEST(Listener, OccupiedPortStillCreatesTheBindFailureMarker)
+{
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_TRUE(std::filesystem::create_directory("server"));
+    std::uint16_t port = 0;
+    const socket_test_support::ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    EXPECT_EXIT(
+        {
+            std::filesystem::current_path("server");
+            const SocketType duplicate = init_socket(static_cast<sh_int>(port));
+            rots_net::close_socket(duplicate);
+            std::_Exit(2);
+        },
+        ::testing::ExitedWithCode(1), "bind:");
+    EXPECT_TRUE(std::filesystem::is_regular_file(".killscript"));
+}

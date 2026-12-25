@@ -1,14 +1,15 @@
+#include "rots/text_formatting/argument_split.h"
 #include "banker.h"
 
 #include "../account_management_identity.h"
 #include "../account_management_storage.h"
-#include "../ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "../comm.h"
 #include "../db.h"
 #include "../game_boot_options.h"
 #include "../handler.h"
 #include "../interpre.h"
-#include "../json_utils.h"
+#include "rots/json/json_utils.h"
 #include "../roster_cache.h"
 #include "../structs.h"
 #include "../utils.h"
@@ -34,7 +35,6 @@ extern struct index_data* obj_index;
 extern struct time_info_data time_info;
 extern int generic_scalp;
 
-int get_number(char** name);
 
 int Crash_is_unrentable(const struct obj_data* obj);
 struct obj_data* Crash_obj2char(const struct char_data* ch, const struct obj_file_elem* object, const struct obj_file_extra& extra, const struct char_data* owner);
@@ -218,65 +218,100 @@ std::string serialize_bank_vault(const bank_vault& vault)
 
 bool deserialize_bank_vault(const std::string& json, bank_vault* vault, std::string* error)
 {
-    using json_utils::JsonReader;
+    using rots::json::JsonError;
+    using rots::json::JsonErrorCode;
+    using rots::json::JsonReader;
+    using rots::json::JsonResult;
+    using rots::json::JsonStatus;
     bank_vault parsed;
     int version = 0;
     bool saw_version = false, saw_coins = false, saw_slots = false;
     JsonReader reader(json);
-    bool ok = reader.parse_root_object(
-        [&](const std::string& key, JsonReader* r, std::string* e) {
-            if (key == "version")
-                return saw_version = true, r->parse_integer(&version, e);
-            if (key == "coins")
-                return saw_coins = true, r->parse_integer(&parsed.coins, e);
+    const JsonStatus root_status = reader.parse_root_object(
+        [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
+            if (key == "version") {
+                saw_version = true;
+                const JsonResult<int> parsed_version = nested_reader.parse_integer();
+                if (!parsed_version) {
+                    return JsonStatus::failure(*parsed_version.error());
+                }
+                version = *parsed_version.value();
+                return JsonStatus::success(std::monostate { });
+            }
+
+            if (key == "coins") {
+                saw_coins = true;
+                const JsonResult<int> parsed_coins = nested_reader.parse_integer();
+                if (!parsed_coins) {
+                    return JsonStatus::failure(*parsed_coins.error());
+                }
+                parsed.coins = *parsed_coins.value();
+                return JsonStatus::success(std::monostate { });
+            }
+
             if (key == "slots") {
                 saw_slots = true;
-                return r->parse_array(
-                    [&parsed](JsonReader* slot_reader, std::string* slot_error) {
+                return nested_reader.parse_array(
+                    [&parsed](JsonReader& slot_reader) -> JsonStatus {
                         bank_slot slot;
                         bool saw_deposited = false;
-                        if (!slot_reader->parse_object(
-                                [&slot, &saw_deposited](const std::string& slot_key, JsonReader* sr, std::string* se) {
-                                    if (slot_key == "deposited")
-                                        return saw_deposited = true, sr->parse_long(&slot.deposited, se);
-                                    if (slot_key == "objects")
-                                        return sr->parse_array(
-                                            [&slot](JsonReader* object_reader, std::string* object_error) {
-                                                objects_json::ObjectRecord record;
-                                                if (!objects_json::parse_object_record_json(object_reader, &record, object_error))
-                                                    return false;
-                                                slot.objects.push_back(record);
-                                                return true;
-                                            },
-                                            se);
-                                    return sr->skip_value(se);
-                                },
-                                slot_error))
-                            return false;
+                        const JsonStatus slot_status = slot_reader.parse_object(
+                            [&slot, &saw_deposited](std::string_view slot_key, JsonReader& slot_field_reader) -> JsonStatus {
+                                if (slot_key == "deposited") {
+                                    saw_deposited = true;
+                                    const JsonResult<long> parsed_deposited = slot_field_reader.parse_long();
+                                    if (!parsed_deposited) {
+                                        return JsonStatus::failure(*parsed_deposited.error());
+                                    }
+                                    slot.deposited = *parsed_deposited.value();
+                                    return JsonStatus::success(std::monostate { });
+                                }
+
+                                if (slot_key == "objects") {
+                                    return slot_field_reader.parse_array(
+                                        [&slot](JsonReader& object_reader) -> JsonStatus {
+                                            objects_json::ObjectRecord record;
+                                            std::string object_error;
+                                            if (!objects_json::parse_object_record_json(&object_reader, &record, &object_error)) {
+                                                return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, object_error });
+                                            }
+                                            slot.objects.push_back(record);
+                                            return JsonStatus::success(std::monostate { });
+                                        });
+                                }
+                                return slot_field_reader.skip_value();
+                            });
+                        if (!slot_status) {
+                            return slot_status;
+                        }
+
                         if (!saw_deposited || slot.deposited < 0) {
-                            *slot_error = "Vault slot has no valid deposit time.";
-                            return false;
+                            return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has no valid deposit time." });
                         }
+
                         if (slot.objects.empty() || slot.objects[0].wear_pos != 0) {
-                            *slot_error = "Vault slot has no item at depth 0.";
-                            return false;
+                            return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has no item at depth 0." });
                         }
-                        for (size_t i = 1; i < slot.objects.size(); ++i)
-                            if (slot.objects[i].wear_pos < 1 || slot.objects[i].wear_pos > slot.objects[i - 1].wear_pos + 1) {
-                                *slot_error = "Vault slot has an impossible nesting depth.";
-                                return false;
+
+                        for (size_t object_index = 1; object_index < slot.objects.size(); ++object_index) {
+                            if (slot.objects[object_index].wear_pos < 1 || slot.objects[object_index].wear_pos > slot.objects[object_index - 1].wear_pos + 1) {
+                                return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has an impossible nesting depth." });
                             }
+                        }
                         parsed.slots.push_back(slot);
-                        return true;
-                    },
-                    e);
+                        return JsonStatus::success(std::monostate { });
+                    });
             }
-            return r->skip_value(e);
-        },
-        error);
-    if (!ok) {
-        if (error && error->empty())
-            *error = "Vault file is not valid JSON.";
+            return nested_reader.skip_value();
+        });
+    if (!root_status) {
+        if (error) {
+            if (root_status.error()->message.empty()) {
+                *error = "Vault file is not valid JSON.";
+            } else {
+                *error = root_status.error()->message;
+            }
+        }
         return false;
     }
     if (!saw_version || version != BANK_VAULT_SCHEMA_VERSION) {
@@ -700,7 +735,7 @@ bool banker_admits(struct char_data* host, struct char_data* ch, const banker_co
 
 long long slot_fee(const banker_config& config, const bank_slot& slot, const struct char_data* host, const struct char_data* ch)
 {
-    int days = bank_days_stored(slot.deposited, bank_now(), boot_option(BOOT_DAILY_REBOOT_HOUR_UTC));
+    int days = bank_days_stored(slot.deposited, bank_now(), game_boot_options.running(rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC));
     /* Only what a withdrawal hands back is charged for: a stored object whose
      * prototype a builder has deleted since is dropped (bank_rebuild_records). */
     int items = 0;
@@ -728,8 +763,8 @@ void banker_balance(const struct char_data* host, const struct char_data* ch, co
     else
         send_to_char((greeting + "\n\r").c_str(), ch);
     std::string coins = money_message(customer.vault->coins, 0);
-    send_to_char(format_bank_balance(coins, boot_option(BOOT_BANK_COIN_LIMIT_GOLD), (int)customer.vault->slots.size(),
-                     boot_option(BOOT_BANK_SLOTS), rows, config.fee > 0)
+    send_to_char(format_bank_balance(coins, game_boot_options.running(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD), (int)customer.vault->slots.size(),
+                     game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS), rows, config.fee > 0)
                      .c_str(),
         ch);
 }
@@ -832,7 +867,7 @@ void bank_deposit_coins(struct char_data* host, struct char_data* ch, const bank
         vendor_tell(host, ch, "You don't have that much.");
         return;
     }
-    long long room = (long long)boot_option(BOOT_BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD - customer.vault->coins;
+    long long room = (long long)game_boot_options.running(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD - customer.vault->coins;
     if (room <= 0) {
         vendor_tell(host, ch, "Your vault can hold no more coins.");
         return;
@@ -894,7 +929,7 @@ void bank_deposit(struct char_data* host, struct char_data* ch, char* arg, const
         vendor_tell(host, ch, "I can't keep that for you.");
         return;
     }
-    if ((int)customer.vault->slots.size() >= boot_option(BOOT_BANK_SLOTS)) {
+    if ((int)customer.vault->slots.size() >= game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS)) {
         vendor_tell(host, ch, "Your vault is full.");
         return;
     }
@@ -1279,13 +1314,13 @@ std::string format_vault_view(const bank_account_ref&, const std::string&, int s
     char line[160];
     std::string coins = money_message(vault.coins, 0);
     snprintf(line, sizeof(line), "%s vault: %s, %d of %d slots\n\r", side_title(side), coins.c_str(),
-        (int)vault.slots.size(), boot_option(BOOT_BANK_SLOTS));
+        (int)vault.slots.size(), game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS));
     std::string out = line;
     if (vault.slots.empty())
         return out + "  (empty)\n\r";
     for (size_t i = 0; i < vault.slots.size(); ++i) {
         const bank_slot& slot = vault.slots[i];
-        int days = bank_days_stored(slot.deposited, bank_now(), boot_option(BOOT_DAILY_REBOOT_HOUR_UTC));
+        int days = bank_days_stored(slot.deposited, bank_now(), game_boot_options.running(rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC));
         snprintf(line, sizeof(line), "%2d  %-40.40s stored %d day%s\n\r", (int)(i + 1), stored_name(slot.objects[0]).c_str(),
             days, days == 1 ? "" : "s");
         out += line;
@@ -1359,7 +1394,7 @@ std::string vault_side_text(const bank_account_ref& account, const std::string& 
         return format_vault_view(account, character, side, *vault);
     char line[160];
     snprintf(line, sizeof(line), "%s vault: %s, %d of %d slots\n\r", side_title(side),
-        money_message(vault->coins, 0), (int)vault->slots.size(), boot_option(BOOT_BANK_SLOTS));
+        money_message(vault->coins, 0), (int)vault->slots.size(), game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS));
     return line;
 }
 
@@ -1509,7 +1544,7 @@ void vault_change(struct char_data* ch, bool take, const char* text)
                 send_to_char("You don't have that much.\n\r", ch);
                 return;
             }
-            if (vault->coins + copper > (long long)boot_option(BOOT_BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD) {
+            if (vault->coins + copper > (long long)game_boot_options.running(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD) {
                 send_to_char("That would pass the vault's coin limit.\n\r", ch);
                 return;
             }
@@ -1600,7 +1635,7 @@ void vault_change(struct char_data* ch, bool take, const char* text)
         send_to_char("The bank can't hold that.\n\r", ch);
         return;
     }
-    if ((int)vault->slots.size() >= boot_option(BOOT_BANK_SLOTS)) {
+    if ((int)vault->slots.size() >= game_boot_options.running(rots::boot_options::OptionId::BANK_SLOTS)) {
         send_to_char("That vault is full.\n\r", ch);
         return;
     }

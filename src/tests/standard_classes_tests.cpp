@@ -1,6 +1,6 @@
 #include "standard_classes.h"
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
 #include "owned_character.h"
 #include "profession_points.h"
@@ -97,7 +97,7 @@ TEST(StandardClasses, FindStandardClassMatchingFindsEachStandardClass)
         owned_character character;
         const StandardClass* const standard_class = find_standard_class(named_class.letter);
         ASSERT_NE(standard_class, nullptr) << named_class.letter;
-        standard_class->points.apply_to(*character);
+        set_profession_points(*character, standard_class->points);
 
         const StandardClass* const matched = find_standard_class_matching(*character);
         EXPECT_EQ(matched, standard_class) << named_class.letter;
@@ -114,7 +114,7 @@ TEST(StandardClasses, FindStandardClassMatchingIsNullForACustomSplit)
     std::string error_message;
     const std::optional<ProfessionPoints> points = ProfessionPoints::create(split, error_message);
     ASSERT_TRUE(points.has_value()) << error_message;
-    points->apply_to(*character);
+    set_profession_points(*character, *points);
 
     const StandardClass* const matched = find_standard_class_matching(*character);
     EXPECT_EQ(matched, nullptr);

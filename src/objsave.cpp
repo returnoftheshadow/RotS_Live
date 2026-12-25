@@ -16,7 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ascii.h"
+#include "rots/storage_keys/player_paths.h"
+#include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
 #include "damage_meters.h"
 #include "comm.h"
@@ -335,47 +336,8 @@ int Crash_get_filename(const char* orig_name, char* filename)
     for (ptr = name; *ptr; ptr++)
         *ptr = ascii::to_lower(*ptr);
 
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "plrobjs/A-E/%s.obj", name);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "plrobjs/F-J/%s.obj", name);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "plrobjs/K-O/%s.obj", name);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "plrobjs/P-T/%s.obj", name);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "plrobjs/U-Z/%s.obj", name);
-        break;
-    default:
-        sprintf(filename, "plrobjs/ZZZ/%s.obj", name);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(name));
+    sprintf(filename, "plrobjs/%s/%s%s", folder.c_str(), name, rots::storage_keys::LEGACY_INVENTORY_SUFFIX);
     return 1;
 }
 
@@ -1587,16 +1549,6 @@ static void extract_rented_npc(char_data* npc)
         following = ch->followers;
     }
     return true;
-}
-
-void free_aliases(char_data& character)
-{
-    while (character.specials.alias != nullptr) {
-        alias_list* first = character.specials.alias;
-        character.specials.alias = first->next;
-        RELEASE(first->command);
-        RELEASE(first);
-    }
 }
 
 // Reads board read pointers and null-terminated aliases (up to MAX_ALIAS + 1) from fp into ch;

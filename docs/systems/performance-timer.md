@@ -8,8 +8,9 @@ once, `1` switches it back on.
 
 | File | What it holds |
 |---|---|
-| `src/perf_stats.*` | The counters |
-| `src/perf_text.*` | Log lines, history rows and the `perf` and `perf days` screens |
+| `src/pulse_timing/perf_stats.*` | The counters |
+| `src/pulse_timing/perf_text.*` | Log lines, history rows and the `perf` and `perf days` screens |
+| `src/pulse_timing/script_place.*` | Which script or mob program is running, for a hang's report |
 | `src/perf_monitor.*` | The live timer: clock, log, file, players, network and server; `do_perf` (level 93, as for shaping scripts) |
 
 ## What is timed

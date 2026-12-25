@@ -11,14 +11,16 @@ from rots_harness import world
 from rots_harness.accounts import (
     ACCOUNT_MENU_NEW_CHARACTER,
     NEW_CHARACTER_NAME_PROMPT,
+    ROLEPLAY_QUESTION_FORMAT,
     account_connection,
     closes_within,
+    new_name_answer,
     playing_connection,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
 from rots_harness.immortal_commands import load_mob
 from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT
-from test_account_menu import FREE_NEW_NAME, ROLEPLAY_QUESTION_FORMAT, new_name_answer
+from test_account_menu import FREE_NEW_NAME
 
 pytestmark = [pytest.mark.scenario, pytest.mark.account_menu, pytest.mark.real_login]
 

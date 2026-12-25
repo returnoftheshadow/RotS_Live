@@ -1,5 +1,3 @@
-/* perf_monitor.cpp */
-
 #include "perf_monitor.h"
 
 #include "platdef.h"
@@ -11,9 +9,11 @@
 
 #include "comm.h"
 #include "game_boot_options.h"
-#include "input_command_list.h"
 #include "interpre.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
+#include "rots/pulse_timing/log_limiter.h"
+#include "rots/pulse_timing/script_place.h"
+#include "rots/typed_commands/input_command_list.h"
 #include "signal_requests.h"
 #include "structs.h"
 #include "utils.h"
@@ -24,6 +24,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -31,11 +32,16 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <optional>
 
 extern struct descriptor_data* descriptor_list;
 extern int has_proxy;
 extern long boot_time;
 extern int running_mob_vnum;
+
+using namespace rots::pulse_timing;
+using rots::boot_options::OptionId;
+using rots::typed_commands::COMMAND_NAMES;
 
 namespace {
 constexpr int64_t US_PER_SECOND = 1000000;
@@ -93,17 +99,15 @@ constexpr size_t BUILD_TEXT_SIZE = 32;
 // Room for a log line's date, time and separator.
 constexpr size_t DATE_TEXT_SIZE = 32;
 
-// Where the game is, for perf_stuck_alarm(): the only state it shares with the game loop. Each is
-// one lock-free atomic number, so the handler can never see half of one, even when it runs on
-// another thread, as it can under the integration harness (see signal_requests.cpp).
+// Where the game is, for perf_stuck_alarm(): with running_script(), the only state it shares with
+// the game loop. Each is one lock-free atomic number, so the handler can never see half of one,
+// even when it runs on another thread, as it can under the integration harness (see
+// signal_requests.cpp).
 static_assert(std::atomic<int>::is_always_lock_free, "a signal handler needs a lock-free int");
 std::atomic<int> place_watched(0);
 std::atomic<int> place_step(0);
 std::atomic<int> place_utc_offset(0);
 std::atomic<int> place_command(0);
-std::atomic<int> place_script_kind(0);
-std::atomic<int> place_script_number(0);
-std::atomic<int> place_script_line(0);
 
 // What std::chrono::steady_clock reads on Linux, asked for directly: this runs hundreds of times a
 // pulse, and the server is built without optimizing, where going through std::chrono costs more.
@@ -161,7 +165,7 @@ struct MonitorState {
     bool action_open = false;
     int64_t action_start_us = 0;
     PerfAction action;
-    PerfAction slowest_actions[PERF_STEP_COUNT];
+    std::array<PerfAction, PERF_STEP_COUNT> slowest_actions;
 
     PerfWindow since_boot;
     // The longest pulse of those, without what the server did.
@@ -491,18 +495,23 @@ void read_network(int64_t now_us)
         state.typical_sum_ms += state.network.typical_ms;
         state.hour_worst_ms = std::max(state.hour_worst_ms, state.network.worst_ms);
     }
-    if (perf_network_is_slow(state.network) && state.network_lines.allow(now_us, nullptr)) {
-        char line[PERF_TEXT_SIZE];
-        perf_network_line(line, sizeof(line), state.network);
-        log_perf_line(line);
+
+    if (perf_network_is_slow(state.network)) {
+        const std::optional<std::uint32_t> skipped = state.network_lines.allow(now_us);
+        if (skipped.has_value()) {
+            char line[PERF_TEXT_SIZE];
+            perf_network_line(line, sizeof(line), state.network);
+            log_perf_line(line);
+        }
     }
 }
 
-void add_percent(PerfPercent& percent, double value)
+// Adds one reading to an hour's percentage.
+void add_percent(PerfPercent& out_percent, double value)
 {
-    ++percent.count;
-    percent.sum += value;
-    percent.worst = std::max(percent.worst, value);
+    ++out_percent.count;
+    out_percent.sum += value;
+    out_percent.worst = std::max(out_percent.worst, value);
 }
 
 // Reads the server's counters and the game's processor time, and adds what they came to since the
@@ -584,7 +593,7 @@ bool begin_action(int zone_number, int mob_number, int program_number)
     action.zone = zone_number;
     action.mob = mob_number;
     action.program = program_number;
-    action.script.kind = PerfScriptKind::None;
+    action.script.kind = PerfScriptKind::NONE;
     action.script.took_us = -1;
     action.command = nullptr;
     action.command_us = -1;
@@ -592,11 +601,12 @@ bool begin_action(int zone_number, int mob_number, int program_number)
     return true;
 }
 
+// Finishes the action begin_action() started, and keeps it if it is its step's slowest.
 void end_action()
 {
     state.action_open = false;
     const int64_t took_us = active_clock->steady_us() - state.action_start_us;
-    PerfAction& slowest = state.slowest_actions[static_cast<int>(state.action.step)];
+    PerfAction& slowest = state.slowest_actions[static_cast<std::size_t>(state.action.step)];
     if (took_us > slowest.took_us) {
         state.action.took_us = took_us;
         slowest = state.action;
@@ -670,7 +680,7 @@ PerfPulseReport report_what_ran()
     report.command = perf_command_name(state.slowest_command_number);
     report.command_us = state.slowest_command_us;
     report.command_script = state.slowest_command_script;
-    std::copy(std::begin(state.slowest_actions), std::end(state.slowest_actions), report.actions);
+    report.actions = state.slowest_actions;
     return report;
 }
 
@@ -694,13 +704,13 @@ void log_hang(int64_t now_us)
 
 void log_slow_pulse(int64_t now_us)
 {
-    uint32_t skipped = 0;
-    if (!state.slow_lines.allow(now_us, &skipped, state.sample.total_us)) {
+    const std::optional<std::uint32_t> skipped = state.slow_lines.allow(now_us, state.sample.total_us);
+    if (!skipped.has_value()) {
         return;
     }
 
     char line[PERF_TEXT_SIZE];
-    perf_slow_line(line, sizeof(line), report_pulse(now_us, skipped));
+    perf_slow_line(line, sizeof(line), report_pulse(now_us, *skipped));
     log_perf_line(line);
 }
 
@@ -726,7 +736,7 @@ bool read_proc_text(const char* name, char (&out_text)[PROC_TEXT_SIZE])
 }
 
 // Reads the server's memory and load as they are now. What cannot be read stays unknown.
-void read_server_now(PerfScreen& screen)
+void read_server_now(PerfScreen& out_screen)
 {
     char text[PROC_TEXT_SIZE];
     long total_kb = 0;
@@ -734,12 +744,12 @@ void read_server_now(PerfScreen& screen)
     if (read_proc_text("meminfo", text)
         && sscanf(text, "MemTotal: %ld kB MemFree: %*d kB MemAvailable: %ld kB", &total_kb, &available_kb) == 2
         && available_kb >= 0 && total_kb >= available_kb) {
-        screen.server_memory_total_kb = total_kb;
-        screen.server_memory_used_kb = total_kb - available_kb;
+        out_screen.server_memory_total_kb = total_kb;
+        out_screen.server_memory_used_kb = total_kb - available_kb;
     }
     double load = 0;
     if (read_proc_text("loadavg", text) && sscanf(text, "%lf", &load) == 1) {
-        screen.server_load = load;
+        out_screen.server_load = load;
     }
 }
 
@@ -766,9 +776,9 @@ void show_now(char (&out_text)[PERF_TEXT_SIZE])
     perf_screen(out_text, sizeof(out_text), screen);
 }
 
-// Adds row to the day its date is of, if that is one of days. The text of row is cut up; header is
-// copied first.
-void add_row_to_days(PerfDay (&days)[PERF_DAYS], const char (&dates)[PERF_DAYS][DATE_TEXT_SIZE],
+// Adds row to the day its date is of, if that is one of out_days. The text of row is cut up;
+// header is copied first.
+void add_row_to_days(std::array<PerfDay, PERF_DAYS>& out_days, const char (&dates)[PERF_DAYS][DATE_TEXT_SIZE],
     const char* header, char* row)
 {
     for (int i = 0; i < PERF_DAYS; ++i) {
@@ -776,14 +786,14 @@ void add_row_to_days(PerfDay (&days)[PERF_DAYS], const char (&dates)[PERF_DAYS][
         if (length > 0 && strncmp(row, dates[i], length) == 0) {
             char names[PERF_TEXT_SIZE];
             snprintf(names, sizeof(names), "%s", header);
-            perf_add_row_to_day(days[i], names, row);
+            perf_add_row_to_day(out_days[static_cast<std::size_t>(i)], names, row);
             return;
         }
     }
 }
 
-// Reads the end of the history file into days. No file yet is no history.
-void read_history(PerfDay (&days)[PERF_DAYS], const char (&dates)[PERF_DAYS][DATE_TEXT_SIZE])
+// Adds the rows at the end of the history file to out_days. No file yet is no history.
+void read_history(std::array<PerfDay, PERF_DAYS>& out_days, const char (&dates)[PERF_DAYS][DATE_TEXT_SIZE])
 {
     FILE* file = fopen(history_path, "r");
     if (file == nullptr) {
@@ -806,7 +816,7 @@ void read_history(PerfDay (&days)[PERF_DAYS], const char (&dates)[PERF_DAYS][DAT
             if (is_header(row)) {
                 snprintf(header, sizeof(header), "%s", row);
             } else {
-                add_row_to_days(days, dates, header, row);
+                add_row_to_days(out_days, dates, header, row);
             }
         }
     }
@@ -816,7 +826,7 @@ void read_history(PerfDay (&days)[PERF_DAYS], const char (&dates)[PERF_DAYS][DAT
 // Writes the perf days screen: the history file's last days and the hour being filled.
 void show_days(char (&out_text)[PERF_TEXT_SIZE])
 {
-    PerfDay days[PERF_DAYS];
+    std::array<PerfDay, PERF_DAYS> days;
     char dates[PERF_DAYS][DATE_TEXT_SIZE] = {};
     const time_t now = active_clock->wall();
     const struct tm* parts = localtime(&now);
@@ -828,7 +838,7 @@ void show_days(char (&out_text)[PERF_TEXT_SIZE])
             day.tm_mday -= PERF_DAYS - 1 - i;
             day.tm_hour = 12;
             day.tm_isdst = -1;
-            days[i].when = mktime(&day);
+            days[static_cast<std::size_t>(i)].when = mktime(&day);
             strftime(dates[i], sizeof(dates[i]), "%Y-%m-%d", &day);
         }
     }
@@ -847,7 +857,7 @@ void show_days(char (&out_text)[PERF_TEXT_SIZE])
 //============================================================================
 void perf_note_wake(std::chrono::steady_clock::time_point due)
 {
-    if (boot_option(BOOT_PERF_TIMER) == 0) {
+    if (game_boot_options.running(OptionId::PERF_TIMER) == 0) {
         return;
     }
     const int64_t due_us = std::chrono::duration_cast<std::chrono::microseconds>(due.time_since_epoch()).count();
@@ -858,19 +868,19 @@ void perf_note_wake(std::chrono::steady_clock::time_point due)
     }
 
     count_late(late_us);
-    uint32_t skipped = 0;
-    if (!state.late_lines.allow(now_us, &skipped, late_us)) {
+    const std::optional<std::uint32_t> skipped = state.late_lines.allow(now_us, late_us);
+    if (!skipped.has_value()) {
         return;
     }
     char line[PERF_TEXT_SIZE];
-    perf_late_line(line, sizeof(line), late_us, server_use_now(now_us), count_playing(), skipped);
+    perf_late_line(line, sizeof(line), late_us, server_use_now(now_us), count_playing(), *skipped);
     log_perf_line(line);
 }
 
 //============================================================================
 void perf_begin_pulse()
 {
-    if (boot_option(BOOT_PERF_TIMER) == 0) {
+    if (game_boot_options.running(OptionId::PERF_TIMER) == 0) {
         forget_readings();
         return;
     }
@@ -890,13 +900,13 @@ void perf_begin_pulse()
         slowest.took_us = -1;
     }
 
-    place_step = static_cast<int>(PerfStep::Other);
+    place_step = static_cast<int>(PerfStep::OTHER);
     place_watched = 1;
     alarm(HANG_SECONDS);
 
     run_housekeeping(state.pulse_start_us);
     // The timer's own work is not part of the first step.
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
 }
 
 //============================================================================
@@ -914,11 +924,12 @@ void perf_end_step(PerfStep step)
     }
 
     const int64_t now_us = active_clock->steady_us();
-    state.sample.step_us[index] += now_us - state.last_boundary_us;
-    state.sample.step_ran[index] = true;
+    const std::size_t slot = static_cast<std::size_t>(index);
+    state.sample.step_us[slot] += now_us - state.last_boundary_us;
+    state.sample.step_ran[slot] = true;
     state.last_boundary_us = now_us;
     // Until the next step is entered, what runs is not part of one.
-    place_step = static_cast<int>(PerfStep::Other);
+    place_step = static_cast<int>(PerfStep::OTHER);
 }
 
 //============================================================================
@@ -1021,54 +1032,47 @@ PerfCommandScope::~PerfCommandScope()
 }
 
 //============================================================================
-PerfScriptScope::PerfScriptScope(PerfScriptKind kind, int number)
-    : outer_kind(place_script_kind)
-    , outer_number(place_script_number)
-    , outer_line(place_script_line)
-    , started_us(-1)
-    , owns_action(false)
+PerfTimedScriptScope::PerfTimedScriptScope(PerfScriptKind kind, int number)
+    : is_timed(state.pulse_open && running_script().kind == PerfScriptKind::NONE)
+    , owns_action(is_timed && begin_action_of_running_mob())
+    , started_us(is_timed ? active_clock->steady_us() : -1)
+    , place(kind, number)
 {
-    if (outer_kind == static_cast<int>(PerfScriptKind::None) && state.pulse_open) {
-        owns_action = begin_action_of_running_mob();
-        started_us = active_clock->steady_us();
-    }
-    place_script_kind = static_cast<int>(kind);
-    place_script_number = number;
-    place_script_line = 0;
 }
 
 //============================================================================
-PerfScriptScope::~PerfScriptScope()
+PerfTimedScriptScope::~PerfTimedScriptScope()
 {
-    if (started_us >= 0) {
-        PerfScriptRun run;
-        run.kind = static_cast<PerfScriptKind>(static_cast<int>(place_script_kind));
-        run.number = place_script_number;
-        run.program = run.kind == PerfScriptKind::MobProgram ? static_cast<int>(place_script_line) : -1;
-        run.took_us = active_clock->steady_us() - started_us;
-        if (state.command_open && run.took_us > state.command_script.took_us) {
-            state.command_script = run;
-        }
-        if (state.action_open && run.took_us > state.action.script.took_us) {
-            state.action.script = run;
-        }
-        // A program that is an action of its own is its mob's; within another it is not.
-        if (owns_action && run.kind == PerfScriptKind::MobProgram && state.action.mob < 0) {
-            state.action.mob = run.number;
-        }
+    if (!is_timed) {
+        return;
+    }
+
+    // Still this scope's own: place gives the outer one's back only after this.
+    const RunningScript script = running_script();
+    PerfScriptRun run;
+    run.kind = script.kind;
+    run.number = script.number;
+    run.program = script.kind == PerfScriptKind::MOB_PROGRAM ? script.line : -1;
+    run.took_us = active_clock->steady_us() - started_us;
+    if (state.command_open && run.took_us > state.command_script.took_us) {
+        state.command_script = run;
+    }
+    if (state.action_open && run.took_us > state.action.script.took_us) {
+        state.action.script = run;
+    }
+    // A program that is an action of its own is its mob's; within another it is not.
+    if (owns_action && run.kind == PerfScriptKind::MOB_PROGRAM && state.action.mob < 0) {
+        state.action.mob = run.number;
     }
     if (owns_action) {
         end_action();
     }
-    place_script_kind = outer_kind;
-    place_script_number = outer_number;
-    place_script_line = outer_line;
 }
 
 //============================================================================
-void PerfScriptScope::at_line(int line)
+void PerfTimedScriptScope::at_line(int line)
 {
-    place_script_line = line;
+    place.at_line(line);
 }
 
 //============================================================================
@@ -1102,7 +1106,7 @@ PerfLogWriteScope::PerfLogWriteScope()
     : started_us(-1)
 {
     // Before the first pulse there is nothing to charge the time to.
-    if (state.hour_known && boot_option(BOOT_PERF_TIMER) != 0) {
+    if (state.hour_known && game_boot_options.running(OptionId::PERF_TIMER) != 0) {
         started_us = active_clock->steady_us();
     }
 }
@@ -1136,8 +1140,8 @@ PerfServerCounters perf_read_server_counters()
                &ticks[3], &ticks[4], &ticks[5], &ticks[6], &ticks[7])
             == 8) {
         counters.cpu_known = true;
-        for (const unsigned long long one : ticks) {
-            counters.total_ticks += one;
+        for (const unsigned long long tick_count : ticks) {
+            counters.total_ticks += tick_count;
         }
         counters.host_ticks = ticks[7];
         counters.busy_ticks = counters.total_ticks - ticks[3] - ticks[4] - ticks[7];
@@ -1194,9 +1198,7 @@ void perf_stuck_alarm(int)
     place.local_time = now < 0 ? -1 : static_cast<int64_t>(now) + place_utc_offset;
     place.step = place_step;
     place.command = perf_command_name(place_command);
-    place.kind = static_cast<PerfScriptKind>(static_cast<int>(place_script_kind));
-    place.number = place_script_number;
-    place.line = place_script_line;
+    place.script = running_script();
     char line[STUCK_LINE_SIZE];
     const size_t length = perf_stuck_line(line, sizeof(line), place);
     // A line that cannot be written is lost; there is nothing more to do from here.
@@ -1304,7 +1306,7 @@ ACMD(do_perf)
     if (IS_NPC(ch)) {
         return;
     }
-    if (boot_option(BOOT_PERF_TIMER) == 0) {
+    if (game_boot_options.running(OptionId::PERF_TIMER) == 0) {
         send_to_char("The performance timer is off (gameoptions perf_timer).\n\r", ch);
         return;
     }

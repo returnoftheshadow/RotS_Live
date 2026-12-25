@@ -16,21 +16,38 @@ import pytest
 
 from rots_harness import world
 from rots_harness.accounts import (
+    ACCOUNT_MENU_LOG_OUT,
     ACCOUNT_MENU_NEW_CHARACTER,
+    ATTEMPTS_ALLOWED,
+    CHARACTER_MENU_BACK,
+    CLOSE_TIMEOUT_SECONDS,
+    GOODBYE_REPLY,
     INVALID_CREDENTIALS_REPLY,
+    INVALID_RESET_CODE_REPLY,
+    NAME_ALREADY_LINKED_REPLY,
     NEW_CHARACTER_NAME_PROMPT,
+    NEW_PASSWORD_PROMPT,
+    PASSWORD_UPDATED_LINES,
+    RESET_CODE_PROMPT,
+    RESET_MENU_LINES,
+    RESET_MENU_RESET,
+    RETYPE_PASSWORD_PROMPT,
+    ROLEPLAY_QUESTION_FORMAT,
     SHORT_PASSWORD_REPLY,
     UNREADABLE_ROW_PART,
+    WRONG_PASSWORD,
     account_connection,
     account_show_characters,
     closes_within,
+    new_name_answer,
     playing_connection,
+    take_mailed_code,
 )
-from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
+from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character, ProfessionPoints
 from rots_harness.game_log import log_lines_holding, read_game_log
 from rots_harness.game_text import QUIT_DROP_REPLY
 from rots_harness.immortal_commands import give_new_object, goto, wizset
-from rots_harness.launcher import LOGIN_EMAIL_PROMPT
+from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FILE, account_file, stored_account
 from rots_harness.session import (
     ACCOUNT_MENU_PLAY,
@@ -51,10 +68,8 @@ ROOM_URUK_IDLE = 1190
 # The name look shows for ROOM_URUK_IDLE.
 ROOM_URUK_IDLE_NAME = "Uruk Idle"
 
-# A password the harness account does not have.
-WRONG_PASSWORD = "Wrongpass9"
 # A reset code that can never match: the game's codes are six digits
-# (generate_numeric_verification_code, account_management.cpp).
+# (generate_numeric_verification_code, account_management_identity.cpp).
 WRONG_RESET_CODE = "notacode"
 # The password a completed reset sets; it passes is_valid_password
 # (account_management_identity.cpp).
@@ -63,10 +78,6 @@ NEW_PASSWORD = "Newpass77x"
 SHORT_PASSWORD = "Short1"
 # A valid password that differs from NEW_PASSWORD, for the retype prompt.
 MISMATCHED_PASSWORD = "Newpass88x"
-# The account menu's log-out choice (show_account_menu, interpre.cpp).
-ACCOUNT_MENU_LOG_OUT = "0"
-# The character menu's back-to-the-account-menu choice (show_character_menu_impl, interpre.cpp).
-CHARACTER_MENU_BACK = "0"
 # What a character whose saved objects are missing reads as it enters the game (Crash_load,
 # objsave.cpp).
 EQUIPMENT_LOST = "Your equipment was lost!"
@@ -74,51 +85,30 @@ EQUIPMENT_LOST = "Your equipment was lost!"
 CHANGED_COPPER = 7000
 # The experience LEAVER is given with it.
 CHANGED_EXPERIENCE = 650000
-# The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
-RESET_MENU_RESET = "1"
-# Wrong passwords before the reset menu, and wrong reset codes before the connection closes
-# (nanny, interpre.cpp).
-ATTEMPTS_ALLOWED = 5
-# Seconds a connection is given to close after its last line: the game loop closes it in the
-# CON_CLOSE sweep of a later pass (game_loop, comm.cpp).
-CLOSE_TIMEOUT_SECONDS = 3.0
 # Seconds start_password_reset waits before it sends another code
-# (PASSWORD_RESET_RESEND_COOLDOWN_SECONDS, account_management_types.h).
+# (CODE_RESEND_COOLDOWN_SECONDS, account_domain/mailed_code.h).
 RESET_RESEND_COOLDOWN_SECONDS = 60
 # The longest the cooldown scenario may take between its two requests: the cooldown less a margin
 # for the server clock's whole seconds.
 RESET_REQUESTS_TIME_ALLOWED = RESET_RESEND_COOLDOWN_SECONDS - 5
 
-# What account log-out prints before the connection closes (CON_ACCTMENU in nanny, interpre.cpp).
-GOODBYE_REPLY = "Goodbye."
+# The longest the server may take from the last wrong password to the reset code asked for next, in
+# its clock's whole seconds.
+RESET_AFTER_FAILURE_SECONDS = 30
+# Who verified the harness account's address (fixture_lib_writer.cpp, tools/rotstool).
+FIXTURE_VERIFIER = "rotstool"
+
 # The line every account menu opens with (show_account_menu, interpre.cpp).
 ACCOUNT_MENU_HEADER = f"Account: {HARNESS_EMAIL}"
-# The reset menu shown instead of the password prompt after the last wrong password
-# (show_account_reset_menu, interpre.cpp).
-RESET_MENU_LINES = (
-    "1) Reset your account password",
-    "0) Disconnect",
-    "This menu will close in 90 seconds.",
-)
 # What a reset request prints whether or not a code was sent (CON_ACCTPWDFAIL in nanny).
 RESET_REQUESTED_LINES = (
     "If an account exists for that address, a reset code has been sent to it.",
     "The code is valid for 15 minutes.",
 )
-# The prompt for the emailed reset code (CON_ACCTPWDFAIL and CON_ACCTFORGOTCODE in nanny).
-RESET_CODE_PROMPT = "Reset code:"
-# What each wrong reset code but the last prints (CON_ACCTFORGOTCODE in nanny).
-INVALID_RESET_CODE_REPLY = "That reset code is invalid."
 # What the last wrong reset code prints before the connection closes (CON_ACCTFORGOTCODE).
 TOO_MANY_RESET_CODES_LINES = ("Too many invalid reset codes.", "Please reconnect and try again.")
-# The prompt after a correct reset code (CON_ACCTFORGOTCODE in nanny).
-NEW_PASSWORD_PROMPT = "New account password:"
-# The prompt after the new password (CON_ACCTFORGOTNEW in nanny).
-RETYPE_PASSWORD_PROMPT = "Retype the new password:"
 # What a retyped password that differs prints (CON_ACCTFORGOTCNF in nanny).
 PASSWORD_MISMATCH_REPLY = "Passwords don't match... start over."
-# What a completed reset prints before the connection closes (CON_ACCTFORGOTCNF).
-PASSWORD_UPDATED_LINES = ("Your password has been updated.", "Please log in again with your new password.")
 # The game.log lines a reset request writes (mudlog_account_event, interpre.cpp): requested when
 # start_password_reset succeeds, which includes a request inside the cooldown, send failed when
 # the server could not mail the code.
@@ -139,14 +129,8 @@ FAILED_LOGIN_PLURAL_WORD = "ATTEMPTS"
 # The words every failed-login notice contains, whatever the count.
 FAILED_LOGIN_NOTICE_WORDS = "SINCE YOUR LAST SUCCESSFUL LOGIN."
 
-# What a name another account (or this one) already links prints (CON_ACCTNEWCHAR in nanny).
-NAME_ALREADY_LINKED_REPLY = "That character name is already linked to an account."
 # What a name with anything but letters prints (CON_ACCTNEWCHAR, _parse_name in interpre.cpp).
 INVALID_NAME_REPLY = "Invalid character name."
-# The end of the question a free name gets (CON_ACCTNEWCHAR in nanny).
-ROLEPLAY_QUESTION_END = "a suitable name for roleplay in Middle-earth (Y/N)?"
-# The full question a free name gets; format with the name (CON_ACCTNEWCHAR in nanny).
-ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (Y/N)?"
 # A free name for a new character: letters only, unused in every test world.
 FREE_NEW_NAME = "Thorin"
 # A name _parse_name refuses for its digit.
@@ -157,20 +141,22 @@ MALFORMED_NEW_NAME = "Bad1"
 ROSTER_SELECTION_ERROR_REPLY = "Select a linked character by number or name, or enter 0 to return to the account menu."
 # One roster row, `%zu) [%3d %s] %-12.12s`, or `%zu) [ ?? ???] %-12.12s` for a character whose
 # file cannot be read: row, level, race, name (format_account_character_short_entry,
-# account_management.cpp).
+# account_management_presentation.cpp).
 ROSTER_ROW_PATTERN = re.compile(r"(\d+)\) \[ *(\d+|\?\?) (\w+|\?\?\?)\] (\w+)")
-# The side sort's header for the gods (side_section_label, account_management.cpp).
+# The side sort's header for the gods (side_section_label, account_management_presentation.cpp).
 GODS_SECTION_HEADER = "-- Gods --"
 # The side sort's header for the good side.
 GOOD_SECTION_HEADER = "-- Good --"
 # The side sort's header for the evil side.
 EVIL_SECTION_HEADER = "-- Evil --"
+# The side sort's header for the races neither good nor evil.
+THIRD_SECTION_HEADER = "-- Third Side --"
 # The side sort's header for characters whose file cannot be read.
 UNAVAILABLE_SECTION_HEADER = "-- Unavailable --"
 # Side names the roster's headers must never use.
 FORBIDDEN_SIDE_WORDS = ("Lights", "Darks")
 # What a filter that matches no linked character prints instead of rows
-# (format_account_character_short_roster, account_management.cpp).
+# (format_account_character_short_roster, account_management_presentation.cpp).
 NO_FILTER_MATCH_REPLY = "No linked characters match that filter."
 # The footer of an unfiltered one-character roster (format_account_character_short_roster).
 ONE_CHARACTER_FOOTER = "1 character displayed."
@@ -206,17 +192,32 @@ ROSTER_URUK = Character(
 ROSTER_MYSTIC = Character(
     name="Helwyn", race="human", sex="female", level=8, load_room=world.ROOM_ARENA_CENTRE, class_name="mystic"
 )
+# The roster's sixth: a haradrim of the orc's level, as strong a ranger as a warrior. Its name comes
+# before the orc's, which the account links first.
+ROSTER_HARADRIM = Character(
+    name="Dharan",
+    race="haradrim",
+    sex="male",
+    level=18,
+    load_room=world.ROOM_ARENA_CENTRE,
+    points=ProfessionPoints(mage=20, mystic=20, ranger=50, warrior=50),
+)
 # The roster's characters, in the order the account links them: the marker's order. Each sort key
 # and each filter key shows them in an order no other key gives. The mage, the ranger and the uruk
 # each start in a room no other roster character does, so entering the game shows which of them
 # was selected.
-ROSTER = (ROSTER_MAGE, ROSTER_ORC, ROSTER_RANGER, ROSTER_URUK, ROSTER_MYSTIC)
+ROSTER = (ROSTER_MAGE, ROSTER_ORC, ROSTER_RANGER, ROSTER_URUK, ROSTER_MYSTIC, ROSTER_HARADRIM)
 # The account's link order, which the roster shows until a sort key is pressed.
 LINK_ORDER = [character.name for character in ROSTER]
-# Level order, highest first (ordered_roster_indices, account_management.cpp).
-LEVEL_ORDER = ["Tarwen", "Aswin", "Grishak", "Mordak", "Helwyn"]
-# The two warriors in race order: uruk-hai (11) before orc (13), the reverse of their link order.
-WARRIORS_IN_RACE_ORDER = ["Mordak", "Grishak"]
+# Name order.
+NAME_ORDER = ["Aswin", "Dharan", "Grishak", "Helwyn", "Mordak", "Tarwen"]
+# Level order, highest first, and equal levels in link order (ordered_roster_indices,
+# account_management.cpp).
+LEVEL_ORDER = ["Tarwen", "Aswin", "Grishak", "Dharan", "Mordak", "Helwyn"]
+# The characters no other profession of theirs outdoes as a warrior, in link order.
+WARRIORS = ["Grishak", "Mordak", "Dharan"]
+# WARRIORS in race order: uruk-hai (11) before orc (13), the reverse of their link order.
+WARRIORS_IN_RACE_ORDER = ["Mordak", "Grishak", "Dharan"]
 
 # A level-20 human warrior who quits to the character menu and logs out from there.
 LEAVER = Character(
@@ -295,13 +296,6 @@ def enter_selected_character(connection: GameSession) -> str:
     connection.expect([ENTER_GAME_REPLY])
     looked = connection.command("look")
     return looked.room_name()
-
-
-def new_name_answer(connection: GameSession, name: str) -> str:
-    """Send name at the new character name prompt and return the reply up to the next prompt."""
-    connection.send_line(name)
-    outcomes = [NEW_CHARACTER_NAME_PROMPT, ROLEPLAY_QUESTION_END, ACCOUNT_MENU_PROMPT, LOGIN_EMAIL_PROMPT]
-    return connection.expect(outcomes)
 
 
 def start_new_character(connection: GameSession) -> None:
@@ -466,7 +460,7 @@ def test_five_wrong_reset_codes_end_the_reset_and_close_the_connection(server) -
     """Pins wrong reset codes: four prompt again and the fifth closes the connection.
 
     The codes follow a reset request. The request's reply is the same whether or not a code was
-    sent; the harness's server has no mail program, so none is.
+    sent. The harness captures that message in the run directory.
     """
     with account_connection(server.handle, server.run_dir, "resetcode") as connection:
         request_reset(connection)
@@ -498,7 +492,7 @@ def test_five_wrong_reset_codes_clear_the_stored_code_but_keep_when_it_was_sent(
     """Pins the record after five wrong codes: the code goes, its attempts and send time stay.
 
     The account record keeps the spent attempts and when the code was sent, clears the code and
-    its expiry, and counts the five wrong passwords before it.
+    its expiry, and holds the count, the time and the host of the five wrong passwords before it.
     """
     spend_reset_code(server, "spentcode")
     account = stored_account(server.lib_dir)
@@ -515,7 +509,27 @@ def test_five_wrong_reset_codes_clear_the_stored_code_but_keep_when_it_was_sent(
         "password_reset_code_expires_at": 0,
         "failed_login_count": ATTEMPTS_ALLOWED,
     }, account
-    assert account["password_reset_code_sent_at"] > 0, account
+    # The last wrong password came just before the request for the code.
+    last_failure_at = account["failed_login_last_at"]
+    assert 0 <= account["password_reset_code_sent_at"] - last_failure_at <= RESET_AFTER_FAILURE_SECONDS, account
+    assert account["failed_login_last_host"] != "", account
+
+
+def assert_reset_withdrawn(account: dict) -> None:
+    """Assert the account's record holds no reset code: no hash, times or wrong answers."""
+    reset_fields = (
+        "password_reset_code_hash",
+        "password_reset_code_sent_at",
+        "password_reset_code_expires_at",
+        "password_reset_attempt_count",
+    )
+    assert [account[field_name] for field_name in reset_fields] == ["", 0, 0, 0], account
+
+
+def assert_no_login_failures(account: dict) -> None:
+    """Assert the account's record holds no failed login: no count, time or host."""
+    failure_fields = ("failed_login_count", "failed_login_last_at", "failed_login_last_host")
+    assert [account[field_name] for field_name in failure_fields] == [0, 0, ""], account
 
 
 @pytest.mark.account_menu_passwords
@@ -524,12 +538,11 @@ def test_a_second_reset_request_within_a_minute_sends_no_new_code(server) -> Non
     """Pins the reset cooldown: a second request inside it reads like the first but sends no code.
 
     The second request, inside the 60-second cooldown, leaves the stored send time alone and logs a
-    request; the next login counts all ten wrong passwords. The first request logs `send failed`
-    when the server has no mail program and `requested` when it has one; the cooldown's request logs
-    `requested` either way.
+    request. Only the first request produces mail. The next login counts all ten wrong passwords.
     """
     first_request_started = time.monotonic()
     spend_reset_code(server, "cooldownfirst")
+    take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
     first_account = stored_account(server.lib_dir)
     first_sent_at = first_account["password_reset_code_sent_at"]
     with account_connection(server.handle, server.run_dir, "cooldownsecond") as connection:
@@ -542,12 +555,13 @@ def test_a_second_reset_request_within_a_minute_sends_no_new_code(server) -> Non
             )
 
     account = stored_account(server.lib_dir)
+    assert not (server.run_dir / MAIL_CAPTURE).exists()
     assert account["password_reset_code_sent_at"] == first_sent_at, account
     assert account["failed_login_count"] == 2 * ATTEMPTS_ALLOWED, account
     log_text = read_game_log(server.handle.log_path)
     log_lines = log_text.splitlines()
     request_lines = [line for line in log_lines if is_reset_request_line(line)]
-    assert len(request_lines) == 2 and RESET_REQUEST_LOG_LINES[0] in request_lines[1], request_lines
+    assert len(request_lines) == 2 and all(RESET_REQUEST_LOG_LINES[0] in line for line in request_lines), request_lines
 
     with account_connection(server.handle, server.run_dir, "cooldownlogin") as connection:
         login = sign_in(connection)
@@ -559,36 +573,20 @@ def is_reset_request_line(log_line: str) -> bool:
     return any(marker in log_line for marker in RESET_REQUEST_LOG_LINES)
 
 
-def open_reset_with_known_code(server, connection: GameSession) -> None:
-    """Request a reset code, then store the account's own password hash as the code's hash.
-
-    The server mails the code and keeps only its hash, both made by the same crypt call
-    (generate_hash_for_secret, account_management.cpp), and re-reads the record for every code it
-    checks; the account's password is then the code.
-    """
-    request_reset(connection)
-    account_path = server.lib_dir / HARNESS_ACCOUNT_FILE
-    record = account_path.read_text(encoding="utf-8")
-    account = json.loads(record)
-    assert account["password_reset_code_hash"] and account["password_reset_code_expires_at"] > 0, account
-    stored_code = f'"password_reset_code_hash": "{account["password_reset_code_hash"]}"'
-    assert record.count(stored_code) == 1, record
-    known_code = f'"password_reset_code_hash": "{account["password_hash"]}"'
-    rewritten = record.replace(stored_code, known_code)
-    account_path.write_text(rewritten, encoding="utf-8")
-
-
 @pytest.mark.account_menu_passwords
 @pytest.mark.characters(IMPLEMENTOR)
 def test_a_correct_reset_code_sets_a_new_password_and_the_old_one_stops_working(server) -> None:
     """Pins a completed reset: the new password signs in and the old one is refused.
 
     A correct reset code asks for a new password twice, says it was updated and closes the
-    connection; afterwards the old password is refused and the new one signs in.
+    connection; afterwards the old password is refused and the new one signs in. The record keeps
+    neither the code nor the failed logins, and an address verified before stays as it was verified.
     """
+    verified_at = stored_account(server.lib_dir)["email_verified_at"]
     with account_connection(server.handle, server.run_dir, "resetdone") as connection:
-        open_reset_with_known_code(server, connection)
-        connection.send_line(HARNESS_PASSWORD)
+        request_reset(connection)
+        code = take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
+        connection.send_line(code)
         code_outcomes = [NEW_PASSWORD_PROMPT, RESET_CODE_PROMPT, TOO_MANY_RESET_CODES_LINES[1]]
         code_accepted = connection.expect(code_outcomes)
         assert NEW_PASSWORD_PROMPT in code_accepted and INVALID_RESET_CODE_REPLY not in code_accepted, code_accepted
@@ -604,6 +602,11 @@ def test_a_correct_reset_code_sets_a_new_password_and_the_old_one_stops_working(
 
     reset_account = stored_account(server.lib_dir)
     assert reset_account["password_reset_by"] == "forgot-password", reset_account
+    assert_reset_withdrawn(reset_account)
+    assert_no_login_failures(reset_account)
+    assert reset_account["email_verified"] is True, reset_account
+    assert reset_account["email_verified_by"] == FIXTURE_VERIFIER, reset_account
+    assert reset_account["email_verified_at"] == verified_at, reset_account
 
     with account_connection(server.handle, server.run_dir, "resetlogin") as connection:
         enter_email(connection)
@@ -622,8 +625,9 @@ def test_a_reset_refuses_a_short_new_password_and_a_mismatched_retype(server) ->
     say why and ask for the new password again.
     """
     with account_connection(server.handle, server.run_dir, "resetrefused") as connection:
-        open_reset_with_known_code(server, connection)
-        connection.send_line(HARNESS_PASSWORD)
+        request_reset(connection)
+        code = take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
+        connection.send_line(code)
         connection.expect([NEW_PASSWORD_PROMPT])
         connection.send_line(SHORT_PASSWORD)
         short = connection.expect([NEW_PASSWORD_PROMPT, RETYPE_PASSWORD_PROMPT])
@@ -674,13 +678,14 @@ def test_one_failed_login_is_reported_in_the_singular(server) -> None:
 @pytest.mark.account_menu_passwords
 @pytest.mark.characters(IMPLEMENTOR)
 def test_the_failed_login_notice_is_shown_only_once(server) -> None:
-    """Pins that the login showing the failed-login notice clears the count; the next shows none."""
+    """Pins that the login showing the failed-login notice clears the failures; the next shows none."""
     with account_connection(server.handle, server.run_dir, "noticefirst") as connection:
         enter_email(connection)
         wrong = answer_password(connection, WRONG_PASSWORD)
         assert INVALID_CREDENTIALS_REPLY in wrong, wrong
         first_login = answer_password(connection, HARNESS_PASSWORD)
         assert FAILED_LOGIN_NOTICE_WORDS in first_login, first_login
+        assert_no_login_failures(stored_account(server.lib_dir))
         connection.send_line(ACCOUNT_MENU_LOG_OUT)
         connection.expect([GOODBYE_REPLY])
 
@@ -794,11 +799,11 @@ def test_the_roster_rejects_the_start_of_a_name(server) -> None:
 @pytest.mark.parametrize(
     ("sort_key", "expected_names"),
     [
-        pytest.param("A", ["Aswin", "Grishak", "Helwyn", "Mordak", "Tarwen"], id="name"),
-        pytest.param("a", ["Aswin", "Grishak", "Helwyn", "Mordak", "Tarwen"], id="name-lower-case"),
+        pytest.param("A", NAME_ORDER, id="name"),
+        pytest.param("a", NAME_ORDER, id="name-lower-case"),
         pytest.param("L", LEVEL_ORDER, id="level"),
         pytest.param("l", LEVEL_ORDER, id="level-lower-case"),
-        pytest.param("C", ["Aswin", "Helwyn", "Tarwen", "Mordak", "Grishak"], id="race"),
+        pytest.param("C", ["Aswin", "Helwyn", "Tarwen", "Mordak", "Grishak", "Dharan"], id="race"),
     ],
 )
 @pytest.mark.characters(*ROSTER)
@@ -806,8 +811,8 @@ def test_a_sort_key_reorders_the_roster(server, sort_key: str, expected_names: S
     """Pins the sort keys: the roster shows link order until a key, in either case, reorders it.
 
     The rows stay numbered from 1 in the order shown. Race order follows the game's race numbers
-    (human 1, wood elf 3, uruk-hai 11, orc 13), in link order between equals. The side key has its
-    own test, with its headers.
+    (human 1, wood elf 3, uruk-hai 11, orc 13, haradrim 18). Equal races, and equal levels, stay in
+    link order. The side key has its own test, with its headers.
     """
     with account_connection(server.handle, server.run_dir, f"sort{sort_key}") as connection:
         first_rendering = open_roster(connection)
@@ -821,18 +826,21 @@ def test_a_sort_key_reorders_the_roster(server, sort_key: str, expected_names: S
 @pytest.mark.account_menu_roster
 @pytest.mark.characters(*ROSTER)
 def test_the_side_sort_lists_good_then_evil_under_their_headers(server) -> None:
-    """Pins the side sort: Good, then Evil, A-Z within each, under their own headers.
+    """Pins the side sort: Good, Evil, then Third Side, A-Z within each, under their own headers.
 
-    The headers are -- Good -- and -- Evil --, never Lights or Darks; row numbers run on across
-    the headers.
+    The headers are -- Good --, -- Evil -- and -- Third Side --, never Lights or Darks; row numbers
+    run on across the headers. A haradrim is on the third side.
     """
     with account_connection(server.handle, server.run_dir, "sideheaders") as connection:
         open_roster(connection)
         rendering = roster_answer(connection, "S")
         assert GOOD_SECTION_HEADER in rendering and EVIL_SECTION_HEADER in rendering, rendering
-        good_section, evil_section = rendering.split(EVIL_SECTION_HEADER)
+        assert THIRD_SECTION_HEADER in rendering, rendering
+        good_section, other_sections = rendering.split(EVIL_SECTION_HEADER)
+        evil_section, third_section = other_sections.split(THIRD_SECTION_HEADER)
         assert roster_names(good_section) == ["Aswin", "Helwyn", "Tarwen"], rendering
         assert roster_names(evil_section) == ["Grishak", "Mordak"], rendering
+        assert roster_names(third_section) == ["Dharan"], rendering
         assert_rows_numbered_from_one(rendering)
         for forbidden_word in FORBIDDEN_SIDE_WORDS:
             assert forbidden_word not in rendering, rendering
@@ -842,9 +850,9 @@ def test_the_side_sort_lists_good_then_evil_under_their_headers(server) -> None:
 @pytest.mark.parametrize(
     ("filter_key", "label", "expected_names"),
     [
-        pytest.param("W", "Warrior", ["Grishak", "Mordak"], id="warrior"),
-        pytest.param("w", "Warrior", ["Grishak", "Mordak"], id="warrior-lower-case"),
-        pytest.param("R", "Ranger", ["Aswin"], id="ranger"),
+        pytest.param("W", "Warrior", WARRIORS, id="warrior"),
+        pytest.param("w", "Warrior", WARRIORS, id="warrior-lower-case"),
+        pytest.param("R", "Ranger", ["Aswin", "Dharan"], id="ranger"),
         pytest.param("T", "Mystic", ["Helwyn"], id="mystic"),
         pytest.param("M", "Mage", ["Tarwen"], id="mage"),
     ],
@@ -856,7 +864,8 @@ def test_a_filter_key_shows_only_that_class_and_counts_them(
     """Pins the filter keys: each lists only its class, numbered from 1, and a footer counts them.
 
     A filter key, in either case, lists only the characters whose strongest profession it names,
-    and the footer counts them against the whole roster.
+    and the footer counts them against the whole roster. A character with two equally strong
+    professions is listed for both.
     """
     with account_connection(server.handle, server.run_dir, f"filter{filter_key}") as connection:
         open_roster(connection)
@@ -872,7 +881,7 @@ def test_a_filter_key_shows_only_that_class_and_counts_them(
 def test_a_filter_after_a_sort_lists_that_class_in_the_sorted_order(server) -> None:
     """Pins that a filter keeps the active sort, renumbered from 1, with the filter's footer.
 
-    Under the race sort the warriors show uruk before orc.
+    Under the race sort the warriors show uruk before orc before haradrim.
     """
     with account_connection(server.handle, server.run_dir, "sortthenfilter") as connection:
         open_roster(connection)
@@ -880,7 +889,7 @@ def test_a_filter_after_a_sort_lists_that_class_in_the_sorted_order(server) -> N
         filtered = roster_answer(connection, "W")
         assert roster_names(filtered) == WARRIORS_IN_RACE_ORDER, filtered
         assert_rows_numbered_from_one(filtered)
-        assert FILTER_FOOTER_FORMAT.format(2, len(ROSTER), "Warrior", "W") in filtered, filtered
+        assert FILTER_FOOTER_FORMAT.format(len(WARRIORS), len(ROSTER), "Warrior", "W") in filtered, filtered
 
 
 @pytest.mark.account_menu_roster
@@ -893,7 +902,7 @@ def test_a_number_under_a_filter_selects_the_row_shown_with_that_number(server) 
     with account_connection(server.handle, server.run_dir, "filterednumber") as connection:
         open_roster(connection)
         filtered = roster_answer(connection, "W")
-        assert roster_names(filtered) == ["Grishak", "Mordak"], filtered
+        assert roster_names(filtered) == WARRIORS, filtered
         selected = roster_answer(connection, "2")
         assert CHARACTER_MENU_PROMPT in selected, selected
         entered_room = enter_selected_character(connection)
@@ -950,7 +959,7 @@ def test_pressing_a_filter_key_again_clears_the_filter(server) -> None:
     with account_connection(server.handle, server.run_dir, "clearfilter") as connection:
         open_roster(connection)
         filtered = roster_answer(connection, "W")
-        assert roster_names(filtered) == ["Grishak", "Mordak"], filtered
+        assert roster_names(filtered) == WARRIORS, filtered
         cleared = roster_answer(connection, "W")
         assert roster_names(cleared) == LINK_ORDER, cleared
         assert f"{len(ROSTER)} characters displayed." in cleared, cleared

@@ -19,7 +19,7 @@
 #include "platdef.h" /* For sh_int, ush_int, byte, etc. */
 
 #include "protocol.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 #include <algorithm>
 #include <assert.h>
 #include <map>
@@ -33,8 +33,6 @@ const int constexpr MAX_SPIRITS = 90000;
 
 const int constexpr ENE_TO_HIT = 1200;
 const int constexpr BAREHANDED_DAMAGE = 2;
-const int constexpr PRACS_PER_LEVEL = 3;
-const int constexpr LEA_PRAC_FACTOR = 5;
 const int constexpr LIGHT_WEAPON_WEIGHT_CUTOFF = 235;
 
 const int constexpr PLAYER_RACE_MAX = 100;
@@ -1349,7 +1347,7 @@ struct char_prof_data {
     // Legacy packed colors (3 bits per slot, first 10 slots); migrated into colors[] on load.
     long color_mask;
     char colors[16]; // Legacy per-category ANSI color codes.
-    color_slot_data color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
+    ColorSlotData color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
     int specialization; // Active player_specs / PLRSPEC_* ID.
 };
 

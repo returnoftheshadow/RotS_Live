@@ -1,6 +1,7 @@
 #include "roster_cache.h"
 
 #include "account_management.h"
+#include "rots/class_catalog/profession_coefficient.h"
 
 #include <algorithm>
 #include <string>
@@ -40,14 +41,11 @@ namespace {
 
     ReaderFn g_reader = &default_reader;
 
-    // Clamps a profession coefficient to the 0..170 domain of square_root[] in consts.cpp.
+    // Clamps profession points to the range class_catalog has coefficients for.
     short clamp_coefficient(int value)
     {
-        if (value < 0)
-            return 0;
-        if (value > 170)
-            return 170;
-        return static_cast<short>(value);
+        const int clamped = std::clamp(value, 0, rots::class_catalog::MAX_COEFFICIENT_POINTS);
+        return static_cast<short>(clamped);
     }
 
     // Extracts the roster-relevant fields from a loaded character record and marks it readable.

@@ -1,5 +1,6 @@
 // Divination: the report a mystic gets of the room they stand in.
 
+#include "../handler.h"
 #include "../spells.h"
 #include "../structs.h"
 #include "../utils.h"

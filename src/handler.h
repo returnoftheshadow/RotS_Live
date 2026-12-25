@@ -11,6 +11,7 @@
 #ifndef HANDLER_H
 #define HANDLER_H
 
+#include "rots/text_formatting/argument_split.h"
 #include "platdef.h" /* For sh_int, ush_int, byte, etc. */
 #include "structs.h" /* For the RENT_CRASH macro */
 
@@ -106,6 +107,8 @@ enum class gear_change {
  * the inventory, and one a death stripped off lies in the corpse. */
 bool equip_char(struct char_data* ch, struct obj_data* obj, int pos,
     gear_change change = gear_change::cast);
+// True for a spell that handles SPELL_TYPE_ANTI when its granting item is removed.
+bool item_spell_handles_removal(int spell_number);
 // Takes the item in <pos> off <ch> and returns it; logs and returns null when nothing is worn
 // there. The item is left for the caller to put somewhere. Only item_spell_handles_removal
 // spells run their removal effect (see gear_change::quiet). With gear_change::cast, poison
@@ -235,9 +238,6 @@ struct obj_data* get_obj_vis(const struct char_data* ch, const char* name);
 struct obj_data* get_object_in_equip_vis(const struct char_data* ch,
     const char* arg, struct obj_data* equipment[], int* j);
 
-/* Splits "N.name": returns N (1 with no number, 0 if N is not a number)
- * and leaves just the keyword in *name. */
-int get_number(char** name);
 /* A container named by arg for put, get, look and examine: generic_find
  * with bits and FIND_OBJ_BELT_KEYRING. */
 int find_container(struct char_data* ch, const char* arg, int bits,
@@ -269,14 +269,6 @@ inline constexpr int FOLLOW_MOVE = 1;
 inline constexpr int FOLLOW_GROUP = 2;
 inline constexpr int FOLLOW_REFOL = 3;
 
-// Parses "all" / "all.<kw>" / "<kw>" in arg (stripping leading "all." in place) and returns
-// FIND_ALL, FIND_ALLDOT, or FIND_INDIV.
-int find_all_dots(char* arg);
-
-// Return values of find_all_dots().
-inline constexpr int FIND_INDIV = 0;
-inline constexpr int FIND_ALL = 1;
-inline constexpr int FIND_ALLDOT = 2;
 
 // Searches scopes selected in bitvector (FIND_*) for arg on behalf of ch, writing *tar_ch or
 // *tar_obj and returning the matching FIND_* bit (or 0 if not found).

@@ -2,7 +2,8 @@
 #include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
-#include "../ascii.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/text_formatting/ascii.h"
 #include "../char_utils.h"
 #include "../color.h"
 #include "../db.h"
@@ -22,6 +23,7 @@
 #include "scoped_global.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
@@ -62,6 +64,13 @@ extern int top_of_objt;
 extern struct char_data* mob_proto;
 extern struct index_data* mob_index;
 extern int top_of_mobt;
+extern int number_of_shops;
+extern struct time_info_data time_info;
+void boot_the_shops(FILE* file, const char* filename);
+void assign_the_shopkeepers();
+SPECIAL(shop_keeper);
+int is_ok(char_data* keeper, char_data* customer, int shop_number);
+int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
 extern long top_idnum;
@@ -306,12 +315,12 @@ char_file_u make_stored_character(const char* name = "aragorn")
     stored_character.specials2.two_handed = 1;
     stored_character.profs.colors[COLOR_MAGIC] = CBMAG;
     stored_character.profs.colors[COLOR_WEATHER] = CBCYN;
-    stored_character.profs.color_settings[COLOR_MAGIC].foreground.mode = COLOR_VALUE_TRUECOLOR;
+    stored_character.profs.color_settings[COLOR_MAGIC].foreground.mode = ColorValueMode::TRUECOLOR;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.ansi = CBMAG;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.red = 180;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.green = 80;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.blue = 255;
-    stored_character.profs.color_settings[COLOR_WEATHER].background.mode = COLOR_VALUE_TRUECOLOR;
+    stored_character.profs.color_settings[COLOR_WEATHER].background.mode = ColorValueMode::TRUECOLOR;
     stored_character.profs.color_settings[COLOR_WEATHER].background.ansi = CBBLU;
     stored_character.profs.color_settings[COLOR_WEATHER].background.red = 10;
     stored_character.profs.color_settings[COLOR_WEATHER].background.green = 20;
@@ -675,12 +684,12 @@ TEST_F(DbLoader, LegacyPlayerTextRoundTripPreservesStructuredColorSettings)
     ASSERT_EQ(load_player_from_text(player_name, player_text.c_str(), &loaded), 1);
 
     EXPECT_EQ(loaded.profs.colors[COLOR_MAGIC], original.profs.colors[COLOR_MAGIC]);
-    EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.ansi, original.profs.color_settings[COLOR_MAGIC].foreground.ansi);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.red, original.profs.color_settings[COLOR_MAGIC].foreground.red);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.green, original.profs.color_settings[COLOR_MAGIC].foreground.green);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.blue, original.profs.color_settings[COLOR_MAGIC].foreground.blue);
-    EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.ansi, original.profs.color_settings[COLOR_WEATHER].background.ansi);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.red, original.profs.color_settings[COLOR_WEATHER].background.red);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.green, original.profs.color_settings[COLOR_WEATHER].background.green);
@@ -1320,8 +1329,8 @@ TEST_F(DbLoader, TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexF
     ASSERT_EQ(mkdir("players/U-Z", 0700), 0);
     ASSERT_EQ(mkdir("accounts", 0700), 0);
 
-    const std::string longest_email = std::string(account::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
-    ASSERT_EQ(longest_email.length(), static_cast<std::size_t>(account::MAX_EMAIL_LENGTH));
+    const std::string longest_email = std::string(rots::account_domain::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
+    ASSERT_EQ(longest_email.length(), rots::account_domain::MAX_EMAIL_LENGTH);
     const char longest_character_name[] = "abcdefghijkl";
     ASSERT_EQ(std::strlen(longest_character_name), static_cast<std::size_t>(MAX_NAME_LENGTH));
 
@@ -2180,6 +2189,36 @@ TEST_F(DbLoader, RecordsOldEnchantsOnlyOnWeaponsThatWereCastOn)
     both.objects.push_back(cast_on_before_records(1001, ITEM_ANTI_GOOD | ITEM_ANTI_EVIL));
     EXPECT_EQ(record_old_object_enchants(&both), 1);
     EXPECT_EQ(both.objects[0].enchants[0].align, ENCHANT_ALIGN_GOOD);
+}
+
+// The three weapons built +6 OB and magic look cast on in a save, so each is left alone by number.
+TEST_F(DbLoader, NeverRecordsAnOldEnchantOnAWeaponBuiltWithSixOb)
+{
+    for (const int built_vnum : { 5039, 5410, 5614 }) {
+        ScopedObjectPrototypeTable object_prototypes;
+        obj_index[1].virt = built_vnum;
+        obj_proto[1].obj_flags.type_flag = ITEM_WEAPON;
+
+        objects_json::ObjectSaveData data;
+        data.objects.push_back(cast_on_before_records(built_vnum, ITEM_ANTI_EVIL));
+
+        EXPECT_EQ(record_old_object_enchants(&data), 0) << built_vnum;
+        EXPECT_TRUE(data.objects[0].enchants.empty()) << built_vnum;
+    }
+}
+
+// When the prototype holds both alignment flags, neither can be the caster's.
+TEST_F(DbLoader, RecordsANeutralOldEnchantWhenThePrototypeHoldsBothAlignmentFlags)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    obj_proto[0].obj_flags.type_flag = ITEM_WEAPON;
+    obj_proto[0].obj_flags.extra_flags = ITEM_ANTI_GOOD | ITEM_ANTI_EVIL;
+
+    objects_json::ObjectSaveData data;
+    data.objects.push_back(cast_on_before_records(1001, ITEM_ANTI_GOOD | ITEM_ANTI_EVIL));
+
+    ASSERT_EQ(record_old_object_enchants(&data), 1);
+    EXPECT_EQ(data.objects[0].enchants[0].align, ENCHANT_ALIGN_NEUTRAL);
 }
 
 TEST_F(DbLoader, LoginRecordsOldEnchantsFromAFileOfTheOlderSchemaAndNeverFromACurrentOne)
@@ -5100,6 +5139,42 @@ TEST_F(DbLoader, RecordsTheNamechangeExploitForAnAccountNativeCharacter)
         << "recorded as: " << records[0].chVictimName;
 }
 
+TEST_F(DbLoader, RenamingACharacterNoAccountOwnsMovesItsExploitsToTheNewNamesFolder)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    ensure_test_world_room(3001);
+    for (const char* folder : { "players/A-E", "plrobjs/A-E", "exploits/A-E", "exploits/P-T" }) {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const std::string old_player_file = "players/A-E/aragorn.12.1.1234.1700000000.0";
+    std::ofstream(old_player_file) << "saved";
+    const std::string old_object_file = "plrobjs/A-E/aragorn.obj";
+    std::ofstream(old_object_file) << "belongings";
+    std::snprintf(player_table[0].ch_file, sizeof(player_table[0].ch_file), "%s",
+        old_player_file.c_str());
+
+    char_file_u stored_character = make_stored_character("aragorn");
+    LoadedCharacter character;
+    store_to_char(&stored_character, character);
+    descriptor_data descriptor { };
+    // Outside the test world, a log line would overwrite the shared buffer the rename still needs.
+    character->in_room = 0;
+    character->desc = &descriptor;
+
+    char new_name[] = "Strider";
+    ASSERT_EQ(rename_char(character, new_name), 1);
+
+    // The rename records itself under the old name first, so there is always a file to move.
+    std::error_code error;
+    EXPECT_FALSE(std::filesystem::exists("exploits/A-E/aragorn.exploits", error));
+    EXPECT_TRUE(std::filesystem::is_regular_file("exploits/P-T/strider.exploits", error));
+    EXPECT_FALSE(std::filesystem::exists(old_player_file, error));
+    EXPECT_FALSE(std::filesystem::exists(old_object_file, error));
+}
+
 TEST_F(DbLoader, RefusesARenameWhoseAccountNativePathWouldNotFitThePlayerIndex)
 {
     // rename_char must reject a new account-native path that does not fit player_table[].ch_file
@@ -5834,6 +5909,44 @@ TEST_F(DbLoader, FileToStringAllocRefusesADirectoryWithASyserr)
 
 namespace {
 
+void check_shop_fixture()
+{
+    const std::filesystem::path path = rots_tests::world_fixture("shp/11.shp");
+    std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(path.string().c_str(), "rb"), &std::fclose);
+    ASSERT_NE(nullptr, file) << path;
+
+    // The legacy assignment indexes even a failed lookup (-1). Give that
+    // slot backing storage so a wrong keeper produces an assertion failure.
+    index_data keepers[3] {};
+    mob_index = keepers + 1;
+    mob_index[1].virt = 1105;
+    top_of_mobt = 1;
+    number_of_shops = 0;
+    time_info.hours = 0;
+    boot_the_shops(file.get(), "11.shp");
+    ASSERT_EQ(1, number_of_shops);
+    ensure_test_world_room(1102);
+    assign_the_shopkeepers();
+    EXPECT_EQ(&shop_keeper, mob_index[1].func);
+    EXPECT_EQ(nullptr, mob_index[0].func);
+    const auto open_at = [](int hour) {
+        time_info.hours = hour;
+        return is_ok(nullptr, nullptr, 0) != 0;
+    };
+    EXPECT_FALSE(open_at(7));
+    EXPECT_TRUE(open_at(8));
+    EXPECT_FALSE(open_at(12));
+    EXPECT_TRUE(open_at(13));
+    EXPECT_FALSE(open_at(18));
+
+    obj_data item {};
+    item.obj_flags.cost = 10;
+    item.obj_flags.type_flag = 5;
+    EXPECT_TRUE(trade_with(&item, 0));
+    item.obj_flags.type_flag = 6;
+    EXPECT_FALSE(trade_with(&item, 0));
+}
+
 // The text fread_string reads from 'contents', which must hold a '~'-terminated string.
 std::string read_tilde_terminated_string(std::string_view contents)
 {
@@ -5919,11 +6032,28 @@ TEST_F(DbLoader, FreadStringSkipsLeadingBlankLines)
     EXPECT_EQ(read_tilde_terminated_string("\n\nA dusty hall.\n~\n"), "A dusty hall.\n\r");
 }
 
+TEST_F(DbLoader, ShopFixtureLoadsTradingRulesAndBothOpeningIntervals)
+{
+    rots_tests::expect_world_fixture(check_shop_fixture);
+}
+
 TEST_F(DbLoader, FreadStringStopsAtTheTildeTerminator)
 {
     EXPECT_EQ(read_tilde_terminated_string("A dusty hall.\n~\nignored\n"), "A dusty hall.\n\r");
     EXPECT_EQ(read_tilde_terminated_string("A dusty hall.~\n"), "A dusty hall.");
     EXPECT_EQ(read_tilde_terminated_string("~\n"), "");
+}
+
+TEST_F(DbLoader, FreadStringKeepsEmbeddedTildesAndMixedLineEndings)
+{
+    EXPECT_EQ("first ~ line\r\n\rsecond\n\rlast",
+        read_tilde_terminated_string("first ~ line\r\nsecond\nlast~  \t\r\nignored\n"));
+}
+
+TEST_F(DbLoader, FreadStringReportsMissingTerminatorEvenThoughItExitsWithZero)
+{
+    EXPECT_EXIT(read_tilde_terminated_string("unterminated\n"), ::testing::ExitedWithCode(0),
+        "fread_string: format error at or near db_loader_tests");
 }
 
 TEST_F(DbLoader, FreadStringLoadsTheLargestStringThatFits)

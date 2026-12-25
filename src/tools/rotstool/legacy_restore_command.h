@@ -1,5 +1,5 @@
-#ifndef LEGACY_RESTORE_COMMAND_H
-#define LEGACY_RESTORE_COMMAND_H
+#ifndef ROTS_ROTSTOOL_LEGACY_RESTORE_COMMAND_H
+#define ROTS_ROTSTOOL_LEGACY_RESTORE_COMMAND_H
 
 #include <iosfwd>
 #include <string>
@@ -17,12 +17,13 @@ inline constexpr std::string_view LEGACY_RESTORE_USAGE
       "and exploits/ while keeping the archive intact. Refuses to restore while the character is\n"
       "linked to an account unless --unlink is given (which backs up the account-native JSON files,\n"
       "and any plrobjs/ and exploits/ files its saves left, under <dir>/legacy_archive/ and then\n"
-      "deletes the account copy). Refuses to overwrite other live legacy files or restore a\n"
-      "character whose idnum collides with another live character.";
+      "deletes the account copy). Refuses to restore while the character has other live legacy\n"
+      "files, when its idnum collides with another live character, or when an interrupted run left\n"
+      "files to recover first.";
 
 // Runs rotstool legacy restore; exit codes as in rotstool_command.h.
 int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& out, std::ostream& err);
 
 } // namespace rotstool
 
-#endif // LEGACY_RESTORE_COMMAND_H
+#endif // ROTS_ROTSTOOL_LEGACY_RESTORE_COMMAND_H
