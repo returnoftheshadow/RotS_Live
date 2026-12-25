@@ -2278,38 +2278,38 @@ int process_input(struct descriptor_data* t)
     return 1;
 }
 
-char perform_subst_pnew[MAX_INPUT_LENGTH + 5];
-
-// Applies a ^old^new history substitution to orig and writes the result into subst.
-// Returns 0 on success, 1 on invalid pattern.
-// Bug: builds into perform_subst_pnew[MAX_INPUT_LENGTH + 5] and copies to subst without
-// checking length against MAX_INPUT_LENGTH.
+// Applies the ^old^new correction in subst to orig, the previous line, and writes the corrected
+// line back into subst. Returns 0 on success. Returns 1, after telling the player why, when the
+// correction has no second '^', orig does not hold the old text, or the corrected line would not
+// fit descriptor_data::last_input, where the caller stores it.
 int perform_subst(struct descriptor_data* t, char* orig, char* subst)
 {
-    char* pnew = perform_subst_pnew;
+    const std::string_view previous_line(orig);
+    const std::string_view correction = std::string_view(subst).substr(1);
 
-    char *first, *second, *strpos;
-
-    first = subst + 1;
-    if (!(second = strchr(first, '^'))) {
+    const std::size_t separator_position = correction.find('^');
+    if (separator_position == std::string_view::npos) {
         SEND_TO_Q("Invalid substitution.\n\r", t);
         return 1;
     }
 
-    *(second++) = '\0';
+    const std::string_view old_text = correction.substr(0, separator_position);
+    const std::string_view new_text = correction.substr(separator_position + 1);
 
-    if (!(strpos = strstr(orig, first))) {
+    const std::size_t match_position = previous_line.find(old_text);
+    if (match_position == std::string_view::npos) {
         SEND_TO_Q("Invalid substitution.\n\r", t);
         return 1;
     }
 
-    strncpy(pnew, orig, (strpos - orig));
-    pnew[(strpos - orig)] = '\0';
-    strcat(pnew, second);
-    if (((strpos - orig) + strlen(first)) < strlen(orig))
-        strcat(pnew, strpos + strlen(first));
-    strcpy(subst, pnew);
+    std::string corrected_line(previous_line);
+    corrected_line.replace(match_position, old_text.size(), new_text);
+    if (corrected_line.size() >= sizeof(t->last_input)) {
+        SEND_TO_Q("That would make the line too long.\n\r", t);
+        return 1;
+    }
 
+    strcpy(subst, corrected_line.c_str());
     return 0;
 }
 

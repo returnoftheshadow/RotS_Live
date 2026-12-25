@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -21,6 +22,9 @@ using socket_test_support::ScriptedSocket;
 
 // IAC NOP: a telnet command the protocol layer drops without answering.
 constexpr std::string_view TELNET_NO_OPERATION("\xff\xf1", 2);
+
+// The longest line descriptor_data::last_input holds, leaving room for its NUL.
+constexpr std::size_t LONGEST_HISTORY_LINE = MAX_INPUT_LENGTH - 1;
 
 // A connection at the account menu whose socket is `socket`, with its queues emptied and any
 // protocol state freed when the test ends.
@@ -189,6 +193,80 @@ TEST(ProcessInput, QueuesNothingWhenTheOnlyBytesAreTelnetNegotiation)
     EXPECT_STREQ(connection.descriptor.buf, "");
     EXPECT_EQ(socket.read_calls(), 2);
     EXPECT_EQ(socket.written(), "");
+}
+
+TEST(ProcessInput, HistorySubstitutionCorrectsTheFirstMatchInThePreviousLine)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("tell bob hello bob\n^bob^frodo\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "tell bob hello bob");
+    EXPECT_EQ(connection.next_queued_line(), "tell frodo hello bob");
+    EXPECT_STREQ(connection.descriptor.last_input, "tell frodo hello bob");
+}
+
+TEST(ProcessInput, HistorySubstitutionRefusesTextThePreviousLineDoesNotHold)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("look\n^bob^frodo\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "look");
+    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_STREQ(connection.descriptor.last_input, "look");
+    EXPECT_STREQ(connection.descriptor.output, "Invalid substitution.\n\r");
+}
+
+TEST(ProcessInput, HistorySubstitutionAcceptsTheLongestLineThePreviousInputCanHold)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string unchanged_text(LONGEST_HISTORY_LINE - 100, 'a');
+    const std::string replacement(100, 'b');
+    socket.queue_input("x" + unchanged_text + "\n^x^" + replacement + "\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), "x" + unchanged_text);
+    EXPECT_EQ(connection.next_queued_line(), replacement + unchanged_text);
+    EXPECT_EQ(connection.descriptor.last_input, replacement + unchanged_text);
+}
+
+TEST(ProcessInput, HistorySubstitutionRefusesALineOneCharacterTooLong)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string previous_line = "x" + std::string(LONGEST_HISTORY_LINE - 99, 'a');
+    socket.queue_input(previous_line + "\n^x^" + std::string(100, 'b') + "\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), previous_line);
+    EXPECT_EQ(connection.next_queued_line(), "") << "a line too long to store must not be run";
+    EXPECT_EQ(connection.descriptor.last_input, previous_line);
+    EXPECT_STREQ(connection.descriptor.output, "That would make the line too long.\n\r");
+}
+
+// Each correction used to add to a previous line that was already too long, writing over the
+// rest of the connection's data until the server crashed. No login was needed.
+TEST(ProcessInput, RepeatedHistorySubstitutionsCannotGrowThePreviousLinePastItsBuffer)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string previous_line(240, 'a');
+    const std::string growing_correction = "^a^" + std::string(120, 'b') + std::string(120, 'a') + "\n";
+    socket.queue_input(previous_line + "\n" + growing_correction + growing_correction);
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.next_queued_line(), previous_line);
+    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_EQ(connection.descriptor.last_input, previous_line);
 }
 
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)
