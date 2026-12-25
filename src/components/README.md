@@ -113,17 +113,19 @@ act_comm.cpp -> legacy_session_and_transport include comm.h # sends the message 
 ```
 
 CI fails on a link that is not recorded, and its log shows each missing line and
-the file it belongs in. Paste the lines and replace `<reason>`. You do not need a
+the file it belongs in. One new `#include` can need several lines, because the
+headers it brings in count too. Insert the lines in sorted order, which makes
+duplicates and merge conflicts rarer, and replace `<reason>`. You do not need a
 local build for this. With a 32-bit build from the development image, this command
 adds them all with one reason:
 
 ```sh
-python3 scripts/component_graph.py build --update --reason "sends the message to other players"
+python3 scripts/component_graph.py build --update --reason "<reason>"
 ```
 
-CI also fails on a new line without a reason. Lines that were already there may
-stay without one. A recorded link that no longer exists gives a warning; delete
-its line.
+CI also fails on a new line without a reason, and when a reason is deleted. Lines
+that never had one may stay without. A recorded link that no longer exists, or
+is recorded twice, gives a warning; delete the line that is not needed.
 
 ### Adding a standalone component
 
@@ -398,8 +400,9 @@ the baseline diff. `--update` deletes the lines of links that are gone and keeps
 the reasons on the others. If there are new links, it changes nothing until you
 pass `--reason`. See "Recording a new link between server files" above.
 `python3 scripts/component_graph.py --base <full-commit-sha>` checks that each line
-added since that commit has a reason or a migration. Standalone (Tier A),
-manifest, ownership, symlink and migration errors always fail.
+added since that commit has a reason or a migration, and that no reason was
+deleted. Standalone (Tier A), manifest, ownership, symlink and migration errors
+always fail.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 

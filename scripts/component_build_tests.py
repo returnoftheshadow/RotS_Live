@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Iterable, Mapping, Sequence
@@ -281,32 +282,35 @@ class ComponentBuildTest(unittest.TestCase):
     def test_baseline_lines_have_an_optional_reason(self) -> None:
         plain = "first.cpp -> second include second.h"
         explained = "first.cpp -> second symbol _Z4readi"
-        content = f"{plain}\n{explained} # reads the header, see issue #12\n"
+        content = f"\n{plain}  \n\n{explained} # reads the header, see issue #12 \n   \n"
         self.assertEqual(
             {plain: "", explained: "reads the header, see issue #12"},
-            graph.parse_baseline(content))
+            graph.parse_baseline(Path("first.txt"), content))
 
-    def test_rejects_malformed_baseline_lines(self) -> None:
+    def test_rejects_malformed_baseline_lines_by_file_and_line(self) -> None:
         link = "first.cpp -> second include second.h"
-        for line in (
-            f"{link} #",
-            f"{link} # ",
-            f"{link} #   ",
-            f"{link} # {graph.REASON_PLACEHOLDER}",
-            f"{link}# no space before the mark",
-            f"{link} #no space after the mark",
-            f"{link}  # two spaces before the mark",
-            f"{link} reason without a mark",
-            f" {link}",
-            "first.cpp second include second.h",
-            "first.cpp -> second call second_fn",
-            "# only a reason",
-            "",
-            f"{link}\n{link} # recorded twice",
+        for line, advice in (
+            (f"{link} #", "Write the line as"),
+            (f"{link} #   ", "Write the line as"),
+            (f"{link}# no space before the mark", "Write the line as"),
+            (f"{link} #no space after the mark", "Write the line as"),
+            (f"{link}  # two spaces before the mark", "Write the line as"),
+            (f"{link} reason without a mark", "Write the line as"),
+            (f" {link}", "Write the line as"),
+            ("first.cpp second include second.h", "Write the line as"),
+            ("first.cpp -> second call second_fn", "Write the line as"),
+            ("# only a reason", "Write the line as"),
+            (f"{link} # {graph.REASON_PLACEHOLDER}", "Replace <reason> with a short reason"),
         ):
             with self.subTest(line=line):
-                with self.assertRaises(ValueError):
-                    graph.parse_baseline(f"{line}\n")
+                build_arg = self.write_two_groups(
+                    ["first.cpp -> second symbol kept_fn", line], [])
+                with mock.patch.object(graph, "symbol_edges", return_value=set()):
+                    caught, _, _ = self._run_main_expecting_exit([build_arg])
+
+                message = str(caught)
+                self.assertIn(f"src/components/baselines/first.txt:2: {line.rstrip()}", message)
+                self.assertIn(advice, message)
 
     @mock.patch.object(graph.subprocess, "check_output")
     def test_regenerating_or_renaming_a_baseline_does_not_allow_growth(
@@ -327,7 +331,7 @@ class ComponentBuildTest(unittest.TestCase):
     def assert_base_check_fails(self, revision: str) -> None:
         """Fail the test unless the base check finds a link recorded without a reason."""
         with contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(SystemExit, "new legacy links without a reason"):
+            with self.assertRaisesRegex(SystemExit, "legacy links need a reason"):
                 graph.compare_revision(self.root, revision)
 
     def prepare_revision(self, entries: dict[str, list[str]]) -> str:
@@ -348,6 +352,10 @@ class ComponentBuildTest(unittest.TestCase):
 
         (self.source / "old.cpp").write_text("int main() {}\n", encoding="utf-8")
         (self.source / "old.h").write_text("int calculate();\n", encoding="utf-8")
+        return self.commit_all()
+
+    def commit_all(self) -> str:
+        """Commit everything under src in this test's repository and return the commit ID."""
         subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
         subprocess.run(
             ["git", "-C", self.root, "-c", "user.name=Test", "-c", "user.email=test@example.org",
@@ -484,6 +492,62 @@ class ComponentBuildTest(unittest.TestCase):
             with self.subTest(recorded=recorded):
                 write_lines(self.baselines / "session.txt", [recorded])
                 graph.compare_revision(self.root, revision)
+
+    def test_faults_already_in_the_base_can_be_repaired_and_blame_nobody_else(self) -> None:
+        kept = "caller.cpp -> storage include disk.h # reads the save"
+        twice = "caller.cpp -> storage symbol _Z4readi"
+        unspaced = "reader.cpp -> storage include disk.h"
+        faulty = [f"{twice} # reads the save", kept, f"{unspaced}# reads", f"{twice} # loads"]
+        revision = self.prepare_revision({"session": faulty})
+        added_link = "writer.cpp -> storage include disk.h"
+        added = f"{added_link} # writes the save"
+        repaired = [kept, f"{twice} # loads", f"{unspaced} # reads"]
+        baseline = self.baselines / "session.txt"
+        for case_name, lines in (
+            ("unrelated", faulty),
+            ("unrelated_new_link", [*faulty, added]),
+            ("repaired", repaired),
+        ):
+            with self.subTest(case=case_name):
+                write_lines(baseline, lines)
+                self._run_main(["--base", revision])
+
+        for case_name, lines, number in (
+            ("another_malformed_line", [*faulty, "malformed"], 5),
+            ("a_placeholder", [*faulty, f"{added_link} # {graph.REASON_PLACEHOLDER}"], 5),
+        ):
+            with self.subTest(case=case_name):
+                write_lines(baseline, lines)
+                caught, _, _ = self._run_main_expecting_exit(["--base", revision])
+                self.assertIn(f"session.txt:{number}: {lines[-1]}", str(caught))
+
+    def test_the_base_revision_may_hold_any_bytes(self) -> None:
+        link = "caller.cpp -> storage include disk.h"
+        self.prepare_revision({"session": [link]})
+        baseline = self.baselines / "session.txt"
+        baseline.write_bytes(f"{link} # reads Th\u00e9oden's save\n".encode() + b"\xff\n")
+        revision = self.commit_all()
+        write_lines(baseline, [f"{link} # reads the save"])
+        # An ASCII locale makes Python decode a command's output as ASCII unless told otherwise.
+        script = Path(graph.__file__).resolve()
+        program = (
+            "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import component_graph; "
+            "component_graph.compare_revision(pathlib.Path(sys.argv[2]), sys.argv[3])")
+        environment = {
+            **os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        result = subprocess.run(
+            [sys.executable, "-c", program, script.parent, self.root, revision],
+            capture_output=True, text=True, env=environment)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_deleting_a_recorded_reason_fails_the_base_check(self) -> None:
+        link = "caller.cpp -> storage include disk.h"
+        revision = self.prepare_revision({"session": [f"{link} # reads the save"]})
+        write_lines(self.baselines / "session.txt", [link])
+        caught, stdout, _ = self._run_main_expecting_exit(["--base", revision])
+        self.assertIn("1 legacy links need a reason", str(caught))
+        self.assertIn(f"session.txt:\n{link} # <reason>\n", stdout)
+        self.assertIn("new, or their reason was deleted", stdout)
 
     def test_editing_a_reason_is_not_growth(self) -> None:
         link = "caller.cpp -> storage include disk.h"
@@ -714,7 +778,10 @@ class ComponentBuildTest(unittest.TestCase):
             "src/components/baselines/second.txt:\n"
             "second.cpp -> first symbol c_fn # <reason>\n",
             stdout)
-        self.assertIn("--update --reason", stdout)
+        self.assertIn("in sorted order", stdout)
+        # Pasted as printed, the command is refused, because the placeholder is not a reason.
+        self.assertIn(
+            'python3 scripts/component_graph.py build --update --reason "<reason>"\n', stdout)
         self.assertNotIn("kept_fn", stdout)
 
     @mock.patch.object(graph, "symbol_edges")
@@ -731,7 +798,7 @@ class ComponentBuildTest(unittest.TestCase):
         self.write_two_groups([link], [])
         self._run_main([build_arg])
         caught, stdout, _ = self._run_main_expecting_exit([build_arg, "--base", revision])
-        self.assertIn("1 new legacy links without a reason", str(caught))
+        self.assertIn("1 legacy links need a reason", str(caught))
         self.assertIn(f"src/components/baselines/first.txt:\n{link} # <reason>\n", stdout)
 
     @mock.patch.object(graph, "symbol_edges")
@@ -744,26 +811,67 @@ class ComponentBuildTest(unittest.TestCase):
         stdout, _ = self._run_main([build_arg])
         self.assertIn("first.txt: stale first.cpp -> second symbol old_fn\n", stdout)
         self.assertIn("second.txt: stale second.cpp -> first symbol gone_fn\n", stdout)
-        self.assertIn("warning: 2 recorded legacy links no longer exist", stdout)
+        self.assertIn("warning: 2 lines above can be deleted", stdout)
 
     @mock.patch.object(graph, "symbol_edges")
-    def test_annotate_reports_new_links_as_an_error_and_stale_ones_as_a_warning(
+    def test_a_link_recorded_twice_only_warns_in_the_build_check(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        link = "first.cpp -> second symbol b_fn"
+        other = "first.cpp -> second symbol c_fn"
+        added = "first.cpp -> second symbol a_fn"
+        # Two pull requests recorded link, one in sorted order and one at the end. Git merges
+        # them without a conflict.
+        merged = [f"{link} # times the pulse", other, f"{link} # reads the clock"]
+        revision = self.prepare_revision({"first": merged, "second": []})
+        symbols = {("first.cpp", "second.cpp", "b_fn"), ("first.cpp", "second.cpp", "c_fn")}
+        symbol_edges_mock.return_value = symbols
+        build_arg = self.write_two_groups(merged, [])
+        base_stdout, _ = self._run_main(["--base", revision])
+        self.assertEqual("", base_stdout)
+
+        stdout, _ = self._run_main([build_arg, "--annotate"])
+        self.assertIn(
+            f"src/components/baselines/first.txt:3: {merged[2]}\n"
+            "  Line 1 records the same link. Delete one of the two lines.\n",
+            stdout)
+        self.assertIn("\n::warning title=Legacy component links::1 lines in ", stdout)
+
+        self.write_two_groups(merged[:2], [])
+        repaired_stdout, _ = self._run_main([build_arg, "--base", revision])
+        self.assertEqual("2 production objects, 2 legacy exceptions\n", repaired_stdout)
+
+        symbol_edges_mock.return_value = symbols | {("first.cpp", "second.cpp", "a_fn")}
+        self.write_two_groups([f"{added} # prints the prompt", *merged], [])
+        self._run_main([build_arg, "--base", revision])
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_update_writes_a_repeated_link_once_with_its_first_reason(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        link = "first.cpp -> second symbol kept_fn"
+        build_arg = self.write_two_groups(
+            [link, f"{link} # times the pulse", f"{link} # reads the clock"], [])
+        symbol_edges_mock.return_value = {("first.cpp", "second.cpp", "kept_fn")}
+        self._run_main([build_arg, "--update"])
+        self.assertEqual(f"{link} # times the pulse\n", self.read_baseline_file("first"))
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_annotate_reports_new_links_as_an_error_and_surplus_lines_as_a_warning(
             self, symbol_edges_mock: mock.Mock) -> None:
         kept = "first.cpp -> second symbol kept_fn"
         stale = "first.cpp -> second symbol old_fn"
         kept_symbol = ("first.cpp", "second.cpp", "kept_fn")
         new_symbols = {("first.cpp", "second.cpp", "a_fn"), ("second.cpp", "first.cpp", "b_fn")}
         warning = (
-            "::warning title=Legacy component links::1 links recorded in "
-            "src/components/baselines no longer exist. This step's log lists them.")
+            "::warning title=Legacy component links::2 lines in src/components/baselines can be "
+            "deleted. Their links are gone or recorded twice. This step's log lists them.")
         error = (
             "::error title=Legacy component links::2 new links are not recorded in "
             "src/components/baselines. This step's log has the lines to add.")
         for case_name, recorded, symbols, expected in (
             ("clean", [kept], {kept_symbol}, []),
-            ("stale", [kept, stale], {kept_symbol}, [warning]),
+            ("surplus", [kept, stale, kept], {kept_symbol}, [warning]),
             ("new", [kept], {kept_symbol} | new_symbols, [error]),
-            ("both", [kept, stale], {kept_symbol} | new_symbols, [warning, error]),
+            ("both", [kept, stale, kept], {kept_symbol} | new_symbols, [warning, error]),
         ):
             with self.subTest(case=case_name):
                 build_arg = self.write_two_groups(recorded, [])
@@ -964,7 +1072,7 @@ class ComponentBuildTest(unittest.TestCase):
             {"session": {extra_early, extra_late}}, graph.baseline_growth(self.root, revision))
 
         caught, stdout, _ = self._run_main_expecting_exit(["--base", revision])
-        self.assertEqual(f"2 new legacy links without a reason since {revision}", str(caught))
+        self.assertEqual(f"2 legacy links need a reason, compared with {revision}", str(caught))
         self.assertIn(
             "src/components/baselines/session.txt:\n"
             f"{extra_early} # <reason>\n"
