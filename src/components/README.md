@@ -12,9 +12,8 @@ and typed commands depend on text formatting.
 
 Reads and writes the restricted JSON subset the server's own files use: objects, arrays, strings,
 booleans, and base-10 integers (no `null` and no floating point). It also provides the shared text
-functions for escaping, quoting, integer formatting, and string unescaping. **Offers:** `JsonReader`
-(callback reader), `JsonWriter`, and the `json_text.h` functions. **Depends on:** `outcome` and the
-standard library.
+functions for escaping, quoting, and integer formatting. **Offers:** `JsonReader` (callback reader)
+and the `json_text.h` functions. **Depends on:** `outcome` and the standard library.
 **Does not:** build document trees or preserve source formatting (`persistence_codec`), know any
 file's fields or limits (each format's codec), or touch files (`storage_fs` and the boot-options
 host).
@@ -499,6 +498,11 @@ or verify the expected persistent ID under exclusive access before staging.
 Deletion includes all four files. Archives use
 `archive/<player-id>/accounts/u-<email>/u-<character>.<asset>.json`. Reusing a
 name with a new ID keeps both archives. Repeating the same archive key fails.
+
+`persistence_codec` reads JSON through `json::JsonReader`, which decides the grammar. It adds a
+document tree that records where each value sits in the source, and an editor that changes a
+document in place. While building the tree it also refuses repeated keys, leading zeros and
+values more than 48 levels below the root object.
 
 An unchanged decoded JSON record returns its original bytes. For local edits,
 keep `source_json` and child source tokens intact. They retain unknown fields,

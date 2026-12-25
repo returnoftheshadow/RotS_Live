@@ -31,6 +31,7 @@ rots_leaf(persistence_codec
         old_enchantments.cpp
         player_codec.cpp
     TESTS
+        tests/document_tests.cpp
         tests/old_enchantments_tests.cpp
         tests/operational_contract_tests.cpp
         tests/board_codec_tests.cpp
