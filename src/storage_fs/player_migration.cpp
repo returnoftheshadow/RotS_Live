@@ -1,6 +1,7 @@
 #include "rots/storage_fs/player_migration.h"
 #include "player_paths.h"
-#include "rots/persistence_codec/legacy_migration_adapter.h"
+#include "rots/legacy_player_codec/legacy_migration_adapter.h"
+#include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
@@ -17,6 +18,7 @@
 
 namespace rots::storage_fs {
 using namespace storage_ports;
+using namespace legacy_player_codec;
 using namespace persistence_codec;
 using namespace persistence_dto;
 using namespace storage_keys;

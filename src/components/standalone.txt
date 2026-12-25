@@ -15,6 +15,9 @@ color_palette
 storage_keys
 persistence_dto
 persistence_codec
+legacy_player_codec
+staff_codecs
+old_enchantments
 storage_ports
 account_domain
 world_codecs

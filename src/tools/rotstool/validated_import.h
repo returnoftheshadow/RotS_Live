@@ -1,10 +1,10 @@
 #ifndef ROTS_VALIDATED_IMPORT_H
 #define ROTS_VALIDATED_IMPORT_H
 
-#include "rots/persistence_codec/ban_codec.h"
-#include "rots/persistence_codec/board_codec.h"
-#include "rots/persistence_codec/kill_codec.h"
-#include "rots/persistence_codec/mail_codec.h"
+#include "rots/staff_codecs/ban_codec.h"
+#include "rots/staff_codecs/board_codec.h"
+#include "rots/staff_codecs/kill_codec.h"
+#include "rots/staff_codecs/mail_codec.h"
 
 namespace rotstool::operational {
 
@@ -17,11 +17,11 @@ inline constexpr std::size_t MAX_ROWS = 65'536;
 
 // Fully checked values retained until verification finishes. Stage in field order.
 struct ValidatedImport {
-    std::vector<std::pair<std::int32_t, rots::persistence_codec::BoardRecord>> boards; // Catalog order.
-    rots::persistence_codec::LegacyMail mail; // Folded key order.
-    rots::persistence_codec::KillRecords kills; // Complete kill history.
-    rots::persistence_codec::BanRecords bans; // Complete restrictions.
-    std::vector<std::vector<rots::persistence_codec::SourcePosition>> origins; // One row map per target, empty for projections.
+    std::vector<std::pair<std::int32_t, rots::staff_codecs::BoardRecord>> boards; // Catalog order.
+    rots::staff_codecs::LegacyMail mail; // Folded key order.
+    rots::staff_codecs::KillRecords kills; // Complete kill history.
+    rots::staff_codecs::BanRecords bans; // Complete restrictions.
+    std::vector<std::vector<rots::staff_codecs::SourcePosition>> origins; // One row map per target, empty for projections.
 };
 
 } // namespace rotstool::operational

@@ -1,7 +1,7 @@
 #include "../db.h"
 #include "../utils.h"
 #include "operational_test_root.h"
-#include "rots/persistence_codec/ban_codec.h"
+#include "rots/staff_codecs/ban_codec.h"
 #include "scoped_global.h"
 
 #include <gtest/gtest.h>
@@ -139,7 +139,7 @@ TEST_F(LegacyBan, WritesRowsTheImporterDecodesFieldForField)
     const std::istreambuf_iterator<char> first(input);
     const std::istreambuf_iterator<char> last;
     const std::string bytes(first, last);
-    const rots::persistence_codec::Result<rots::persistence_codec::BanRecords> decoded = rots::persistence_codec::decode_legacy_bans(bytes);
+    const rots::staff_codecs::Result<rots::staff_codecs::BanRecords> decoded = rots::staff_codecs::decode_legacy_bans(bytes);
     ASSERT_TRUE(decoded);
     const std::vector<rots::persistence_dto::BanRecord>& bans = decoded.value()->entries;
     ASSERT_EQ(bans.size(), 3u);

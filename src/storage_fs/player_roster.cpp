@@ -1,5 +1,5 @@
 #include "rots/storage_fs/player_roster.h"
-#include "rots/persistence_codec/legacy_player_id.h"
+#include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
@@ -414,10 +414,10 @@ namespace {
                 return;
             }
 
-            const persistence_codec::LegacyPlayerId saved = persistence_codec::find_legacy_player_id(*bytes);
-            if (saved.status == persistence_codec::LegacyIdStatus::DAMAGED) {
+            const legacy_player_codec::LegacyPlayerId saved = legacy_player_codec::find_legacy_player_id(*bytes);
+            if (saved.status == legacy_player_codec::LegacyIdStatus::DAMAGED) {
                 report(Kind::DAMAGED_PLAYER, subject);
-            } else if (saved.status == persistence_codec::LegacyIdStatus::MISSING) {
+            } else if (saved.status == legacy_player_codec::LegacyIdStatus::MISSING) {
                 if (indexed_id == 0) {
                     report(Kind::NO_ID, subject);
                 }

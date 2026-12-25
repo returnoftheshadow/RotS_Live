@@ -1,6 +1,6 @@
 #include "rots/storage_fs/player_import_plan.h"
-#include "rots/persistence_codec/legacy_password.h"
-#include "rots/persistence_codec/legacy_player_id.h"
+#include "rots/legacy_player_codec/legacy_password.h"
+#include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
@@ -15,6 +15,7 @@
 #include <utility>
 
 namespace rots::storage_fs {
+using namespace legacy_player_codec;
 using namespace persistence_codec;
 using namespace persistence_dto;
 using namespace storage_keys;

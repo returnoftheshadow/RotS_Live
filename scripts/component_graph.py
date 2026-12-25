@@ -207,6 +207,15 @@ def nonblank_lines(content: str) -> dict[int, str]:
     return {number: line.rstrip() for number, line in enumerate(lines, start=1) if line.strip()}
 
 
+def read_baseline(path: Path) -> str:
+    """Return the text of the baseline at path. Raise SystemExit when it is not UTF-8."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        name = BASELINE_DIRECTORY / path.name
+        raise SystemExit(f"{name}: the file is not UTF-8. Save it as UTF-8.") from None
+
+
 def parse_baseline(path: Path, content: str, base_content: str = "") -> dict[str, str]:
     """Return the reason for each link recorded in content, the text of the baseline at path.
 
@@ -327,7 +336,7 @@ def update_baselines(directory: Path, observed: Mapping[str, set[str]], reason: 
         refuse_redirected_baseline(path)
         recorded[group] = {}
         if path.exists():
-            content = path.read_text(encoding="utf-8")
+            content = read_baseline(path)
             recorded[group] = parse_baseline(path, content)
 
         new_links = links - recorded[group].keys()
@@ -360,7 +369,7 @@ def check_baselines(directory: Path, observed: Mapping[str, set[str]], *, annota
     for group, links in observed.items():
         path = directory / f"{group}.txt"
         refuse_redirected_baseline(path)
-        content = path.read_text(encoding="utf-8")
+        content = read_baseline(path)
         recorded = parse_baseline(path, content)
         new_links = links - recorded.keys()
         if new_links:
@@ -594,7 +603,7 @@ def baseline_growth(root: Path, revision: str) -> dict[str, set[str]]:
         if path.is_symlink():
             raise ValueError(f"Refusing redirected baseline: {path}")
 
-        content = path.read_text(encoding="utf-8")
+        content = read_baseline(path)
         reasons = parse_baseline(path, content, base_contents.get(path.name, ""))
         for link, reason in reasons.items():
             current[f"{path.stem} {link}"] = reason
