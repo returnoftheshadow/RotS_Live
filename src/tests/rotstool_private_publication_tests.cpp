@@ -526,6 +526,49 @@ TEST(PrivatePublicationTests, PublishRefusesRivalAndUnsupportedHardLinksWithoutF
     EXPECT_TRUE(unsupported.rollback().clean);
 }
 
+// A path that is a regular file and opens, but whose first read fails. Standard C++ cannot make a
+// read fail, so this names a Linux file: address 0 of a process's own memory is never mapped.
+fs::path unreadable_regular_file()
+{
+    return "/proc/self/mem";
+}
+
+TEST(PrivatePublicationTests, ReadRegularFileReportsAFailedRead)
+{
+    const fs::path unreadable = unreadable_regular_file();
+    std::error_code error;
+    if (!fs::is_regular_file(unreadable, error)) {
+        GTEST_SKIP() << "This system has no " << unreadable;
+    }
+    std::string bytes = "earlier";
+    const bool succeeded = PublicationOps::system().read_regular_file(unreadable, bytes, error);
+    EXPECT_FALSE(succeeded);
+    EXPECT_TRUE(error);
+    EXPECT_TRUE(bytes.empty());
+}
+
+TEST(PrivatePublicationTests, RollbackReportsAPublishedFileThatIsGone)
+{
+    TempDirGuard root("priv-pub-missing");
+    PrivateStaging staging;
+    ASSERT_TRUE(staging.reserve(root.path(), PublicationOps::system()));
+    ASSERT_TRUE(staging.stage_file("entry-1", "owned data"));
+    const fs::path output = root.path() / "output.html";
+    ASSERT_TRUE(staging.publish_file("entry-1", output));
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(output, error)) << error.message();
+
+    const CleanupReport rolled = staging.rollback();
+    EXPECT_FALSE(rolled.clean);
+    EXPECT_TRUE(rolled.output_not_ours);
+    EXPECT_FALSE(rolled.output_left);
+    EXPECT_FALSE(rolled.staging_left);
+    EXPECT_EQ(rolled.residue, std::vector<std::string> { "Published file #1 is gone" });
+    const std::string advice = format_recovery_advice(rolled);
+    EXPECT_NE(advice.find("Published file #1 is gone"), std::string::npos) << advice;
+    EXPECT_TRUE(list_names(root.path()).empty());
+}
+
 TEST(PrivatePublicationTests, RollbackStopsOnReplacedLeafAndUnexpectedDirectoryContents) {
     TempDirGuard root("priv-pub-replaced");
     const fs::path claimed = root.path() / "dest";
