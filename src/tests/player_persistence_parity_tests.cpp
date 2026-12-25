@@ -517,9 +517,10 @@ TEST(PlayerPersistenceParity, ASnapshotMayLackOnlyTheFoldersItsExceptionsName)
 
 // Runs only when ROTS_PLAYER_SNAPSHOT names an absolute copy of lib. ROTS_PLAYER_EXCEPTIONS may
 // name a file of accepted differences, one "<label><tab><path below lib>" per line. The snapshot
-// must hold the players, plrobjs, exploits and accounts folders; one left out on purpose needs the
-// line "missing folder<tab><folder>", such as "missing folder<tab>accounts". Output is labels and
-// counts only, because the files hold real players' data.
+// must hold the players, plrobjs, exploits and accounts folders, each with files to compare; one left
+// out on purpose needs the line "missing folder<tab><folder>", such as
+// "missing folder<tab>accounts", and one that is empty on purpose "empty folder<tab><folder>".
+// Output is labels and counts only, because the files hold real players' data.
 TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
 {
     const char* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
@@ -601,6 +602,12 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         ASSERT_FALSE(error);
         compared += total;
         std::cout << format << " compared " << total << " files\n";
+        if (total == 0) {
+            const std::string label = "empty folder\t" + std::string(format);
+            const bool is_accepted = exceptions.erase(label) != 0;
+            EXPECT_TRUE(is_accepted) << "no files to compare in " << format;
+        }
+
         for (const std::pair<const std::string, std::size_t>& failure : failures) {
             ADD_FAILURE() << format << " " << failure.first << " count " << failure.second;
         }
@@ -746,14 +753,14 @@ TEST(PlayerPersistenceParity, SavedBoardPointsAreTheHalvesOfTheFirstElevenPositi
     char_data character { };
     clear_char(&character, MOB_VOID);
     const ClearedCharacterRelease release(&character);
-    char name[] = "aux";
+    char name[] = "bilbo";
     character.player.name = name;
     character.specials.board_point[0] = 5;
     character.specials.board_point[1] = 70000; // 1 * 65536 + 4464, so both halves are in use.
     character.specials.board_point[11] = 9;
     Crash_crashsave(&character);
 
-    std::ifstream input("plrobjs/A-E/aux.obj", std::ios::binary);
+    std::ifstream input("plrobjs/A-E/bilbo.obj", std::ios::binary);
     ASSERT_TRUE(input) << "The server wrote no inventory.";
     const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     const Result<rots::persistence_dto::InventoryBundleRecord> parsed
@@ -1013,7 +1020,8 @@ void expect_same_fields(const std::string& server_json, Result<Record> (*decode)
     Result<std::string> (*encode)(const Record&))
 {
     const Result<Record> decoded = decode(server_json);
-    ASSERT_TRUE(decoded) << "The codec refuses the server's save.";
+    ASSERT_TRUE(decoded) << "The codec refuses the server's save. The server may have renamed, removed "
+                            "or changed the type of a field it requires.";
     Record record = *decoded.value();
     record.source_json.clear();
     const Result<std::string> encoded = encode(record);
@@ -1089,7 +1097,8 @@ TEST(SavedFields, AccountsHaveTheSameFieldsExceptTheLastPlayedCharacter)
     const std::string json = account::serialize_account_to_json(saved_account);
 
     const Result<rots::persistence_dto::AccountRecord> decoded = decode_account(json);
-    ASSERT_TRUE(decoded) << "The codec refuses the server's save.";
+    ASSERT_TRUE(decoded) << "The codec refuses the server's save. The server may have renamed, removed "
+                            "or changed the type of a field it requires.";
     rots::persistence_dto::AccountRecord record = *decoded.value();
     record.source_json.clear();
     record.last_played_character = "aux";
