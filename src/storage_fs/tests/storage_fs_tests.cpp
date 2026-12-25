@@ -3,6 +3,7 @@
 #include "rots/storage_ports/board_store.h"
 #include "rots/storage_ports/exploit_log_store.h"
 #include "storage_fixture.h"
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -1162,6 +1163,134 @@ TEST_F(StorageFs, RemovesCreatedParentsAfterAReservationConflict)
     EXPECT_EQ(*result.error(), StoreError::CONFLICT);
     EXPECT_FALSE(present("new"));
     EXPECT_TRUE(present(".rots-txn-blocked"));
+}
+
+// Commits a replacement of "original" and a new file "fresh/first", then a write to second_key that
+// must fail while it is prepared, and expects the tree to end as it began.
+void expect_second_write_undone(AtomicFileStore& store, IssueTrace& trace, const disk::path& root,
+    const disk::path& second_key, std::string_view failed_action)
+{
+    const auto list_tree = [&root]() -> std::vector<disk::path> {
+        std::vector<disk::path> entries;
+        std::error_code error;
+        disk::recursive_directory_iterator entry(root, error);
+        for (; !error && entry != disk::recursive_directory_iterator(); entry.increment(error)) {
+            entries.push_back(entry->path().lexically_relative(root));
+        }
+        EXPECT_FALSE(error) << error.message();
+        std::sort(entries.begin(), entries.end());
+        return entries;
+    };
+    ASSERT_TRUE(store.replace("original", "one"));
+    const std::vector<disk::path> before = list_tree();
+    trace.count = 0;
+    const GuardResult batch = store.begin_write();
+    ASSERT_TRUE(batch);
+    TransactionGuard& guard = **batch.value();
+    ASSERT_TRUE(store.stage(guard, "original", "replacement"));
+    ASSERT_TRUE(store.stage(guard, "fresh/first", "created", NEW_WITH_PARENTS));
+    ASSERT_TRUE(store.stage(guard, second_key, "replacement"));
+    const StoreStatus result = guard.commit();
+    ASSERT_FALSE(result);
+    EXPECT_FALSE(published(result));
+    ASSERT_GE(trace.count, 1u);
+    EXPECT_EQ(trace.events[0].action, failed_action);
+    EXPECT_EQ(trace.events[0].item, 3u);
+    EXPECT_EQ(trace.events[0].reason, StoreError::IO_FAILURE);
+    EXPECT_EQ(list_tree(), before);
+    const StoreResult<std::string> original = store.read("original");
+    ASSERT_TRUE(original);
+    EXPECT_EQ(*original.value(), "one");
+}
+
+TEST_F(StorageFs, UndoesTheBatchWhenALaterOriginalCannotBeBackedUp)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    ASSERT_TRUE(store.replace("secret", "two"));
+    std::error_code error;
+    disk::permissions(root / "secret", disk::perms::none, error);
+    ASSERT_FALSE(error) << error.message();
+    if (std::ifstream(root / "secret")) {
+        disk::permissions(root / "secret", disk::perms::owner_all, error);
+        GTEST_SKIP() << "This user or system ignores file permissions";
+    }
+
+    expect_second_write_undone(store, trace, root, "secret", "backup");
+    disk::permissions(root / "secret", disk::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_EQ(bytes("secret"), "two");
+}
+
+TEST_F(StorageFs, UndoesTheBatchWhenALaterFolderIsReadOnly)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    ASSERT_TRUE(store.replace("closed/file", "two", NEW_WITH_PARENTS));
+    std::error_code error;
+    const disk::perms read_only = disk::perms::owner_read | disk::perms::owner_exec;
+    disk::permissions(root / "closed", read_only, error);
+    ASSERT_FALSE(error) << error.message();
+    const bool enforced = !std::ofstream(root / "closed/probe");
+    if (enforced) {
+        expect_second_write_undone(store, trace, root, "closed/file", "reserve");
+    }
+    disk::permissions(root / "closed", disk::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+    if (!enforced) {
+        GTEST_SKIP() << "This user or system ignores directory permissions";
+    }
+    EXPECT_EQ(bytes("closed/file"), "two");
+}
+
+// Returns a key whose reservation folder can be created although its path leaves no room for a file
+// inside, or an empty path when the system sets no such limit. This makes preparing a file fail
+// after its folder was made, without filling a disk.
+disk::path find_key_too_long_to_write(const disk::path& root)
+{
+    constexpr std::size_t FOLDER_LENGTH = 50;
+    constexpr int MOST_FOLDERS = 200;
+    std::error_code error;
+    disk::path parent;
+    int depth = 0;
+    while (depth < MOST_FOLDERS
+        && disk::create_directory(root / parent / std::string(FOLDER_LENGTH, 'd'), error)) {
+        parent /= std::string(FOLDER_LENGTH, 'd');
+        ++depth;
+    }
+    if (!error || depth < 2) {
+        return { };
+    }
+
+    // One level up, there is room for the reservation's longer name.
+    parent = parent.parent_path();
+    for (std::size_t length = 1; length <= 3 * FOLDER_LENGTH; ++length) {
+        const std::string leaf(length, 'f');
+        const disk::path scratch = root / parent / (".rots-txn-" + leaf);
+        if (!disk::create_directory(scratch, error)) {
+            return { };
+        }
+
+        const bool writable = static_cast<bool>(std::ofstream(scratch / "new"));
+        disk::remove(scratch / "new", error);
+        disk::remove(scratch, error);
+        if (!writable) {
+            return parent / leaf;
+        }
+    }
+    return { };
+}
+
+TEST_F(StorageFs, UndoesTheBatchWhenALaterFileCannotBeWritten)
+{
+    const disk::path unwritable = find_key_too_long_to_write(root);
+    if (unwritable.empty()) {
+        GTEST_SKIP() << "This system has no path length at which only the file fails";
+    }
+
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    expect_second_write_undone(store, trace, root, unwritable, "write");
 }
 
 TEST_F(StorageFs, ThirdPublicationFailureRestoresOriginalsRemovesCreatedFilesAndAllowsRetry)

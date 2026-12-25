@@ -326,17 +326,18 @@ def closed_pipe_players(tool: Path, root: Path) -> None:
         return
 
     source = root / "players-pipe-input"
+    for folder in ("players", "plrobjs"):
+        for letters in ("A-E", "F-J", "K-O", "P-T", "U-Z"):
+            (source / folder / letters).mkdir(parents=True)
     players = {
         "players/F-J/frodo.20.1.42.1700000000.0": (b"Frodo", b"42"),
         "players/A-E/bilbo.20.1.43.1700000000.0": (b"Bilbo", b"43"),
     }
     for name, (character, number) in players.items():
         path = source / name
-        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"#player\nversion     1\nname        " + character
                          + b"\nlevel       20\nidnum       " + number + b"\nend\n")
     damaged = source / "plrobjs/A-E/bilbo.obj"
-    damaged.parent.mkdir(parents=True)
     damaged.write_bytes(b"damaged")
     destination = root / "players-closed-pipe"
     destination.mkdir(mode=0o700)

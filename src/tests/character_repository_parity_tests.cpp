@@ -518,6 +518,22 @@ TEST_F(CharacterRepositoryParity, ARenameMovesAndRelinksTheSameRecords)
     EXPECT_EQ(history.value()->entries.front().victim_name, "late");
 }
 
+TEST_F(CharacterRepositoryParity, ARenameKeepsFieldsTheGameDoesNotKnowAndTheBackup)
+{
+    import();
+    const std::string folder = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL;
+    std::string history = read_file(folder + "/u-aragorn.exploits.json");
+    history.insert(history.find('{') + 1, "\"later_field\": \"keep me\",");
+    write_file(folder + "/u-aragorn.exploits.json", history);
+    write_file(folder + "/u-aragorn.migration.json", "opaque backup");
+    ASSERT_TRUE(repository.rename_character(ARAGORN, "Strider", NOW));
+    const std::map<std::string, std::string> after = read_tree(folder);
+    EXPECT_EQ(after.at("u-strider.exploits.json"), history);
+    EXPECT_EQ(after.at("u-strider.migration.json"), "opaque backup");
+    EXPECT_EQ(after.count("u-aragorn.migration.json"), 0u);
+    EXPECT_NE(repository.find_player("strider"), nullptr);
+}
+
 TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
 {
     import();

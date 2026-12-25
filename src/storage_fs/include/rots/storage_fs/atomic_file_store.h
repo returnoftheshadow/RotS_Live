@@ -63,6 +63,8 @@ public:
     AtomicFileStore(const AtomicFileStore&) = delete;
     AtomicFileStore& operator=(const AtomicFileStore&) = delete;
 
+    // The failure sink, for stores that keep their records in this one.
+    [[nodiscard]] diagnostic_log::DiagnosticLogger& logger() const noexcept { return diagnostics; }
     // Return all committed bytes, including embedded zeros, or NOT_FOUND for a missing file.
     [[nodiscard]] storage_ports::StoreResult<std::string> read(
         const std::filesystem::path& key) const;

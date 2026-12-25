@@ -1,5 +1,6 @@
 #include "rots/storage_fs/player_import_plan.h"
 #include "rots/persistence_codec/legacy_password.h"
+#include "rots/persistence_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
@@ -35,6 +36,24 @@ namespace {
         LEGACY // The old text file.
     };
 
+    // Returns the IDs a legacy player file carries in its name and in its text, without zeros.
+    std::set<std::uint64_t> legacy_ids(std::uint64_t indexed_id, std::string_view text)
+    {
+        std::set<std::uint64_t> ids { indexed_id };
+        const LegacyPlayerId saved = find_legacy_player_id(text);
+        if (saved.id > 0) {
+            ids.insert(static_cast<std::uint64_t>(saved.id));
+        }
+        ids.erase(0);
+        return ids;
+    }
+
+    // One older legacy player file of a character.
+    struct SupersededFile {
+        std::size_t position = 0; // One-based snapshot position.
+        std::set<std::uint64_t> ids; // Player IDs it carries. Empty when it holds none.
+    };
+
     // One character on its way into the plan.
     struct Candidate {
         std::string name; // Normalized.
@@ -45,8 +64,10 @@ namespace {
         bool without_history = false; // It had no exploit file.
         std::uint64_t id = 0; // Player ID; 0 until its player file has been read.
         std::set<std::uint64_t> all_ids; // That ID and any its legacy file names carry.
+        std::vector<SupersededFile> superseded; // Older legacy player files, which are not converted.
         std::map<std::filesystem::path, std::string> outputs; // Published only if nothing holds it.
         std::optional<HeldEntry> held; // First problem.
+        std::optional<HoldReason> lost_file; // First file gone beside an account's own copy.
         std::optional<RescuedEntry> rescued; // Set when its inventory lost its end.
     };
 
@@ -90,8 +111,31 @@ namespace {
             != PLAYER_FOLDERS.end();
     }
 
+    // True for a folder that holds nothing. See SnapshotFile::key.
+    bool empty_folder(std::string_view key) { return !key.empty() && key.back() == '/'; }
+
     // True for a hidden file, which the server skips everywhere.
     bool hidden(std::string_view file) { return !file.empty() && file.front() == '.'; }
+
+    // True for a file or empty folder in a hidden accounts/<letters>/ or accounts/<letters>/<folder>/,
+    // which the server skips when it looks for accounts.
+    bool in_hidden_account_folder(const std::vector<std::string>& components)
+    {
+        return components.front() == "accounts"
+            && ((components.size() > 2 && hidden(components[1]))
+                || (components.size() > 3 && hidden(components[2])));
+    }
+
+    // Returns the accounts/<letters>/<folder>/ that a file or empty folder is in or is, given its
+    // components, or an empty string for one outside every account folder.
+    std::string account_folder_of(const std::vector<std::string>& components)
+    {
+        if (components.size() <= 3 || components.front() != "accounts"
+            || in_hidden_account_folder(components)) {
+            return "";
+        }
+        return components[0] + "/" + components[1] + "/" + components[2] + "/";
+    }
 
     // True when text strictly ends with ending.
     bool ends_with(std::string_view text, std::string_view ending)
@@ -112,11 +156,13 @@ namespace {
         {
             for (std::size_t index = 0; index < snapshot.size(); ++index) {
                 const SnapshotFile& file = snapshot[index];
-                if (!sources.emplace(file.key, Input { file.bytes, index + 1 }).second) {
+                Sources& destination = empty_folder(file.key) ? empty_folders : sources;
+                if (!destination.emplace(file.key, Input { file.bytes, index + 1 }).second) {
                     return refuse(index + 1, Refusal::Reason::DUPLICATE_KEY);
                 }
             }
 
+            refuse_player_files();
             if (!accounts()) {
                 return false;
             }
@@ -167,6 +213,34 @@ namespace {
             return input;
         }
 
+        // Hold every file in the player folders that the server would not index as the character it
+        // names. The names are kept, because such a file could be that character's latest save.
+        void refuse_player_files()
+        {
+            std::vector<std::string> keys;
+            for (const std::pair<const std::string, Input>& source : sources) {
+                const std::vector<std::string> components = parts(source.first);
+                const bool in_players
+                    = components.front() == "players" && holds_characters(components);
+                if (!in_players || hidden(components[2])) {
+                    continue;
+                }
+
+                const std::optional<LegacyPlayerFileName> name = legacy_name(components[2]);
+                if (!name || player_folder(name->name) != components[1]) {
+                    keys.push_back(source.first);
+                }
+            }
+
+            for (const std::string& key : keys) {
+                const Input input = *take_source(key);
+                plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE, "" });
+                const std::string file = parts(key).back();
+                std::string name = normalize(std::string_view(file).substr(0, file.find('.')));
+                refused_players.emplace(std::move(name), input.position);
+            }
+        }
+
         // Read every account before any character, so no owned character can look unowned.
         bool accounts()
         {
@@ -180,7 +254,8 @@ namespace {
                 const bool flat_record
                     = components.size() == 3 && ends_with(file, ".json") && !hidden(file);
                 const bool record
-                    = components.front() == "accounts" && (flat_record || file == "account.json");
+                    = components.front() == "accounts" && !in_hidden_account_folder(components)
+                    && (flat_record || file == "account.json");
                 if (record) {
                     keys.push_back(source.first);
                 }
@@ -259,6 +334,7 @@ namespace {
                 }
                 const std::optional<LegacyPlayer> legacy = legacy_player(character, source);
                 player(character, folder + link.character_path, legacy);
+                superseded_players(character);
                 inventory(character, folder + link.object_path, source);
                 exploits(character, folder + link.exploits_path, source);
                 // An early conversion's backup can hold the whole legacy file, with its
@@ -302,6 +378,16 @@ namespace {
         // an account record, whose lost list could make its characters look unowned.
         bool stray_account_files()
         {
+            // An empty folder may have lost its files to an incomplete copy, or be left from an
+            // account whose creation was cut short. A copy cannot tell, unlike PlayerFiles::list_all()
+            // over the store's own folders, so only the operator can.
+            for (const std::pair<const std::string, Input>& empty : empty_folders) {
+                const std::string folder = account_folder_of(parts(empty.first));
+                if (!folder.empty() && !account_folders.count(folder)) {
+                    return refuse(empty.second.position, Refusal::Reason::MISSING_ACCOUNT);
+                }
+            }
+
             std::vector<std::string> keys;
             for (const std::pair<const std::string, Input>& source : sources) {
                 const std::vector<std::string> components = parts(source.first);
@@ -314,17 +400,14 @@ namespace {
                 const Input input = *take_source(key);
                 const std::vector<std::string> components = parts(key);
                 const std::string& file = components.back();
-                if (hidden(file)) {
-                    ++plan.counts.unrelated;
-                    continue;
+                const std::string folder = account_folder_of(components);
+                if (!folder.empty() && !account_folders.count(folder)) {
+                    return refuse(input.position, Refusal::Reason::MISSING_ACCOUNT);
                 }
 
-                if (components.size() > 3) {
-                    const std::string folder
-                        = components[0] + "/" + components[1] + "/" + components[2] + "/";
-                    if (!account_folders.count(folder)) {
-                        return refuse(input.position, Refusal::Reason::MISSING_ACCOUNT);
-                    }
+                if (hidden(file) || in_hidden_account_folder(components)) {
+                    ++plan.counts.unrelated;
+                    continue;
                 }
 
                 plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
@@ -338,6 +421,11 @@ namespace {
                 const auto stray = strays.find(character.name);
                 if (stray != strays.end()) {
                     hold(character, stray->second, HoldReason::STRAY_FILE);
+                }
+
+                // A stray file says where the lost one may be, so it is the better reason.
+                if (character.lost_file) {
+                    hold(character, character.position, *character.lost_file);
                 }
             }
             return true;
@@ -363,8 +451,9 @@ namespace {
         };
 
         // Take the character's legacy player files and return the one to convert: the versioned
-        // file, or a flat one without it. The others are leftovers, and so are all of them when
-        // source is JSON. Holds a character with several versions.
+        // file, or a flat one without it. The others are superseded, and so are all of them when
+        // source is JSON. Holds a character to convert that has several versions or whose name a
+        // refused file has.
         std::optional<LegacyPlayer> legacy_player(Candidate& in_out_character, PlayerSource source)
         {
             const bool superseded = source == PlayerSource::JSON;
@@ -382,33 +471,55 @@ namespace {
                 }
             }
 
-            std::optional<LegacyPlayer> versioned;
+            std::optional<LegacyPlayer> chosen;
             for (const std::string& key : keys) {
                 const Input input = *take_source(key);
                 const std::size_t file_start = key.rfind('/') + 1;
-                const std::string file = key.substr(file_start);
-                const std::optional<LegacyPlayerFileName> name = legacy_name(file);
-                if (name && !superseded) {
-                    in_out_character.all_ids.insert(name->indexed_id);
+                // refuse_player_files() left only names that can be read.
+                const LegacyPlayerFileName name = *legacy_name(key.substr(file_start));
+                if (superseded) {
+                    in_out_character.superseded.push_back(
+                        { input.position, legacy_ids(name.indexed_id, input.bytes) });
+                    continue;
                 }
 
-                if (!name) {
-                    plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
-                } else if (superseded) {
-                    ++plan.counts.leftovers;
-                } else if (versioned) {
+                in_out_character.all_ids.insert(name.indexed_id);
+                if (chosen) {
                     hold(in_out_character, input.position, HoldReason::AMBIGUOUS_VERSION);
                 } else {
-                    versioned = LegacyPlayer { input, name->indexed_id };
+                    chosen = LegacyPlayer { input, name.indexed_id };
                 }
             }
 
-            const std::optional<Input> unversioned = take_legacy("players", in_out_character.name, "");
-            if (unversioned && !superseded && !versioned) {
-                return LegacyPlayer { *unversioned, 0 };
+            const std::optional<Input> flat_file = take_legacy("players", in_out_character.name, "");
+            if (flat_file && !superseded && !chosen) {
+                chosen = LegacyPlayer { *flat_file, 0 };
+            } else if (flat_file) {
+                in_out_character.superseded.push_back(
+                    { flat_file->position, legacy_ids(0, flat_file->bytes) });
             }
-            plan.counts.leftovers += unversioned.has_value();
-            return versioned;
+
+            const auto refused = refused_players.find(in_out_character.name);
+            if (chosen && refused != refused_players.end()) {
+                hold(in_out_character, refused->second, HoldReason::AMBIGUOUS_VERSION);
+            }
+            return chosen;
+        }
+
+        // Count the character's older player files as leftovers. One with another ID belongs to
+        // another player of that name, so it holds the character instead. Call after player().
+        void superseded_players(Candidate& in_out_character)
+        {
+            const std::uint64_t player_id = in_out_character.id;
+            for (const SupersededFile& file : in_out_character.superseded) {
+                const bool same_player
+                    = file.ids.empty() || (file.ids.size() == 1 && file.ids.count(player_id));
+                if (player_id == 0 || same_player) {
+                    ++plan.counts.leftovers;
+                } else {
+                    hold(in_out_character, file.position, HoldReason::ID_CONFLICT);
+                }
+            }
         }
 
         // Add one converted or copied file to the character. Holds it when the name cannot be
@@ -475,7 +586,8 @@ namespace {
 
         // Publish the inventory from its JSON, or else from the legacy file, rescuing one whose
         // own objects are whole. A character from a legacy player file that has neither gets the
-        // empty crash save the game's own conversion writes.
+        // empty crash save the game's own conversion writes. One from its account's own copy lost
+        // the file, which the game always writes.
         void inventory(
             Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
@@ -507,10 +619,11 @@ namespace {
                         = RescuedEntry { input.position, rescued.value()->first_lost };
                 }
             } else {
-                in_out_character.without_inventory = true;
                 if (source == PlayerSource::JSON) {
-                    return; // The game reads the missing file as empty.
+                    in_out_character.lost_file = HoldReason::MISSING_INVENTORY;
+                    return;
                 }
+                in_out_character.without_inventory = true;
                 record.rent_code = CRASH_SAVE;
             }
 
@@ -523,7 +636,8 @@ namespace {
         }
 
         // Publish the exploit history from its JSON, or else from the legacy file. A character
-        // from a legacy player file that has neither gets an empty history.
+        // from a legacy player file that has neither gets an empty history. One from its account's
+        // own copy lost the file.
         void exploits(
             Candidate& in_out_character, std::string_view destination, PlayerSource source)
         {
@@ -547,10 +661,11 @@ namespace {
                 }
                 history = *parsed.value();
             } else {
-                in_out_character.without_history = true;
                 if (source == PlayerSource::JSON) {
-                    return; // The game reads the missing file as empty.
+                    in_out_character.lost_file = in_out_character.lost_file.value_or(HoldReason::MISSING_EXPLOITS);
+                    return;
                 }
+                in_out_character.without_history = true;
             }
 
             const Result<std::string> encoded = encode_exploits(history);
@@ -584,7 +699,6 @@ namespace {
         bool unowned_characters()
         {
             std::set<std::string> names;
-            std::vector<std::string> unexpected;
             for (const std::pair<const std::string, Input>& source : sources) {
                 const std::vector<std::string> components = parts(source.first);
                 const bool in_players
@@ -593,17 +707,8 @@ namespace {
                     continue;
                 }
 
-                const std::optional<LegacyPlayerFileName> name = legacy_name(components[2]);
-                if (name && player_folder(name->name) == components[1]) {
-                    names.insert(name->name);
-                } else {
-                    unexpected.push_back(source.first);
-                }
-            }
-
-            for (const std::string& key : unexpected) {
-                const Input input = *take_source(key);
-                plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
+                // refuse_player_files() left only names that can be read.
+                names.insert(legacy_name(components[2])->name);
             }
 
             for (const std::string& name : names) {
@@ -614,6 +719,7 @@ namespace {
                 const std::string inventory_path = unclaimed_file(name, INVENTORY_SUFFIX);
                 const std::string exploits_path = unclaimed_file(name, EXPLOITS_SUFFIX);
                 player(character, player_path, legacy);
+                superseded_players(character);
                 inventory(character, inventory_path, PlayerSource::LEGACY);
                 exploits(character, exploits_path, PlayerSource::LEGACY);
                 const auto stray = strays.find(name);
@@ -742,10 +848,13 @@ namespace {
 
         const ClaimHasher& hash_password; // Borrowed for one run.
         Sources sources; // Files no step has used yet.
+        Sources empty_folders; // Folders that hold nothing.
         std::vector<Candidate> characters; // Every character found, held or not.
         std::set<std::string> owned; // Names on any account's list.
         std::set<std::string> account_folders; // Folders of the accounts read.
         std::map<std::string, std::size_t> strays; // Unused account files by character name.
+        // First refused file in the player folders by the character name it starts with.
+        std::map<std::string, std::size_t> refused_players;
         PlayerImportPlan plan; // The result so far.
         Refusal problem; // Why run() returned false.
     };
@@ -753,6 +862,10 @@ namespace {
 
 bool import_reads(std::string_view key)
 {
+    if (empty_folder(key)) {
+        return false;
+    }
+
     const std::vector<std::string> components = parts(key);
     const std::string& top = components.front();
     if (top == "accounts") {
