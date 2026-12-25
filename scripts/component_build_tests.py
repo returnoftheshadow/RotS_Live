@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -478,6 +479,21 @@ class ComponentBuildTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             parity.inventory("SOURCES = $(NOT_EXPANDED)")
+
+    def test_make_links_the_components_only_through_a_fresh_archive(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        output = subprocess.check_output(["make", "-C", source, "-Bn", "all"], text=True)
+        commands = [shlex.split(line) for line in output.splitlines()]
+        archive = "libcomponents.a"
+        removal = commands.index(["rm", "-f", archive])
+        creation = commands[removal + 1]
+        self.assertEqual(["ar", "qcs", archive], creation[:3])
+        component_objects = set(creation[3:])
+        self.assertIn("json/json_utils.o", component_objects)
+        [link] = [command for command in commands if "-rdynamic" in command]
+        self.assertIn("comm.o", link)
+        self.assertIn(archive, link)
+        self.assertEqual(set(), component_objects.intersection(link))
 
     def test_optimization_levels_name_every_source_that_the_builds_treat_differently(self) -> None:
         cmake_commands = [

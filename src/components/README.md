@@ -36,6 +36,9 @@ legacy warnings and reject ignored results in shared objects as well as test sou
 * GNU Make includes named `component.mk` fragments explicitly. A wildcard could pick
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.
+* GNU Make puts every component object in one archive, `src/libcomponents.a`, and links the older
+  server code's objects directly. As in the CMake build, component code the server never calls
+  stays out of `ageland`.
 
 ## Before moving code in any migration phase
 
