@@ -251,7 +251,8 @@ tool keep their existing writers until each format has passed the checks above.
 
 A guard owns staged bytes until commit. Dropping it before commit makes no
 changes. A failed stage invalidates the batch, including a second write or
-erase of the same key. To archive a record, stage its bytes at a distinct
+erase of the same key, or a key in a folder whose name differs only in case
+from that of another key's folder. To archive a record, stage its bytes at a distinct
 destination with `create_only`, then `stage_erase` the original in the same
 batch. An existing archive or missing original prevents publication. Erasing
 moves the original to the reservation until every publication succeeds.

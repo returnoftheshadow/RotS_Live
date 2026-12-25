@@ -194,7 +194,8 @@ struct AccountBackupResult {
 
 // Returns the copies that a stopped restore_bundle() left unfinished, in the folders of the
 // character's live player, object and exploits files. Each is hidden, so the game skips it, and may
-// hold only part of its bytes. The bundle still holds the whole file.
+// hold only part of its bytes. The bundle still holds the whole file. Never looks behind a link,
+// which restore_bundle() refuses.
 [[nodiscard]] ArchiveOutcome<std::vector<std::filesystem::path>> find_unfinished_copies(
     const std::filesystem::path& root_directory, std::string_view character_name);
 
@@ -208,7 +209,8 @@ struct AccountBackupResult {
     long backed_up_at, long idnum, const std::vector<std::filesystem::path>& source_files);
 
 // Returns the character's newest backup directory by the time in its name, or an empty path when
-// there is none.
+// there is none. Ignores links and files. Of several from the same second, returns the one with the
+// highest sequence number, then the highest idnum, then the last path.
 [[nodiscard]] ArchiveOutcome<std::filesystem::path> find_newest_account_backup(
     const std::filesystem::path& root_directory, std::string_view character_name);
 

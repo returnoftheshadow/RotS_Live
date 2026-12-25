@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -250,6 +252,29 @@ namespace {
         advance_to_level(character, 1, random);
         EXPECT_EQ(character.level, 1);
         EXPECT_EQ(random.draw_count(), draws_after_create);
+    }
+
+    TEST(CharacterProgression, RaisesACharacterWhoseExperienceIsFarBelowZero)
+    {
+        AlternatingRandomSource random;
+        persistence_dto::CharacterRecord character = create_practised_human(random);
+        character.points.experience = std::numeric_limits<std::int32_t>::min();
+        advance_to_level(character, 2, random);
+        EXPECT_EQ(character.level, 2);
+        EXPECT_EQ(character.points.experience, xp_to_level(2));
+    }
+
+    TEST(CharacterProgression, StopsAtALevelWhoseExperienceDoesNotFit)
+    {
+        // From 1197 up, every level needs the same clamped experience.
+        for (const int target_level : { 1196, 1197, 1300 }) {
+            SCOPED_TRACE(target_level);
+            AlternatingRandomSource random;
+            persistence_dto::CharacterRecord character = create_practised_human(random);
+            advance_to_level(character, target_level, random);
+            EXPECT_EQ(character.level, target_level);
+            EXPECT_EQ(character.points.experience, xp_to_level(target_level));
+        }
     }
 
     TEST(CharacterProgression, CoversStatHikesHitPointGainsAndImmortalBoundary)

@@ -4752,13 +4752,14 @@ void nanny(struct descriptor_data* d, char* arg)
                     return;
                 }
 
-                pkill_unref_character(d->character);
+                // By position in the index, because another character can have the same player ID.
+                pkill_unref_character_by_index(d->pos);
                 if (d->pos >= 0 && d->pos <= top_of_p_table) {
                     player_table[d->pos].flags |= PLR_DELETED;
                     player_table[d->pos].ch_file[0] = '\0';
                 }
             } else {
-                pkill_unref_character(d->character);
+                pkill_unref_character_by_index(d->pos);
                 save_char(d->character, NOWHERE, 0);
                 Crash_delete_file(GET_NAME(d->character));
                 delete_exploits_file(GET_NAME(d->character));

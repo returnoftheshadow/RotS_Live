@@ -54,7 +54,7 @@ interpre.cpp -> legacy_gameplay_combat_magic symbol _Z12do_unprotectP9char_dataP
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z12do_windblastP9char_dataPcP12waiting_typeii
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z14do_concentrateP9char_dataPcP12waiting_typeii
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z14do_gather_foodP9char_dataPcP12waiting_typeii
-interpre.cpp -> legacy_gameplay_combat_magic symbol _Z21pkill_unref_characterPK9char_data
+interpre.cpp -> legacy_gameplay_combat_magic symbol _Z30pkill_unref_character_by_indexi # clears a deleted character's player kills by its place in the player index
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z34finalize_new_character_start_stateP9char_data
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z6do_hitP9char_dataPcP12waiting_typeii
 interpre.cpp -> legacy_gameplay_combat_magic symbol _Z7do_bashP9char_dataPcP12waiting_typeii

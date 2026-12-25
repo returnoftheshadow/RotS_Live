@@ -384,6 +384,25 @@ TEST_F(PlayersImport, PublishesAnAccountsCharacterAndNamesWhatARescueLost)
     }
 }
 
+TEST_F(PlayersImport, HoldsCharactersWhoseFoldersDifferOnlyInCaseBeforePublishing)
+{
+    write("accounts/P-T/tester@example.com/account.json",
+        R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":["frodo","sam"],)"
+        R"("character_links":[{"character_name":"frodo","object_path":"Old/frodo.objects.json"},)"
+        R"({"character_name":"sam","object_path":"old/sam.objects.json"}]})");
+    write("players/P-T/sam.20.1.44.1700000000.0", player_text("Sam", 44));
+    const Outcome refused = run({ "--accept-held", "1" });
+    EXPECT_EQ(refused.code, 1);
+    EXPECT_TRUE(files("result").empty());
+    for (const std::string line : { "HELD players file=players/F-J/frodo.20.1.42.1700000000.0 character=frodo reason=UNPORTABLE_NAME\n",
+             "HELD players file=players/P-T/sam.20.1.44.1700000000.0 character=sam reason=UNPORTABLE_NAME\n" }) {
+        EXPECT_NE(refused.report.find(line), std::string::npos) << refused.report;
+    }
+
+    const Outcome accepted = run({ "--accept-held", "3" });
+    EXPECT_EQ(accepted.code, 0) << accepted.report;
+}
+
 TEST_F(PlayersImport, HoldsAnAccountsCharacterWhoseObjectFileIsGoneFromTheCopy)
 {
     const std::string folder = "accounts/P-T/tester@example.com/";
@@ -425,11 +444,12 @@ TEST_F(PlayersImport, RefusesADestinationOthersCanRead)
 // Adds accounts whose files take the run far longer to publish than a watching thread needs to
 // react to the first one.
 constexpr int WATCHED_ACCOUNTS = 400;
-// A busy machine can still delay that thread until the run is over. Then the run is repeated.
+// A busy machine can still delay that thread until the run has checked its result or is over. Then
+// the run is repeated.
 constexpr int MOST_RUNS = 5;
 
-// Runs the import while another thread waits for the first published file and then changes the disk,
-// and returns the first run that noticed, or the last one.
+// Changes the disk from another thread while the import publishes, because the command offers no
+// call between publishing and checking its result.
 class InterferedPlayersImport : public PlayersImport {
 protected:
     void SetUp() override
@@ -443,22 +463,36 @@ protected:
         }
     }
 
-    Outcome run_while(const std::function<void()>& interfere)
+    // Runs the import. Once the run has made path in the destination, another thread calls
+    // interfere, which changes the disk and returns whether it could. That thread does nothing once
+    // the run is over, and checks nothing itself. Returns the first run that noticed the change, or
+    // the last one.
+    Outcome run_while(const std::string& path, const std::function<bool()>& interfere)
     {
         Outcome outcome;
         for (int attempt = 0; attempt < MOST_RUNS; ++attempt) {
             renew_result();
             std::atomic<bool> finished { false };
+            // The thread writes these two. They are read after it has ended.
+            bool interfered = false;
+            bool changed = false;
             std::thread other([&]() -> void {
                 std::error_code error;
-                while (!finished && !disk::exists(root / "result" / FIRST_PUBLISHED, error)) {
+                bool started = false;
+                while (!started && !finished) {
+                    started = disk::exists(root / "result" / path, error);
                     std::this_thread::yield();
                 }
-                interfere();
+
+                if (!finished) {
+                    interfered = true;
+                    changed = interfere();
+                }
             });
             outcome = run({ "--accept-held", "1" });
             finished = true;
             other.join();
+            EXPECT_EQ(changed, interfered) << "The other thread could not change the disk.";
             if (outcome.code != 0) {
                 break;
             }
@@ -466,6 +500,18 @@ protected:
         return outcome;
     }
 
+    // Replaces a file's contents. Returns false when it cannot.
+    static bool replace(const disk::path& file, std::string_view contents)
+    {
+        std::ofstream output(file, std::ios::binary);
+        output << contents;
+        output.close();
+        return output.good();
+    }
+
+    // The first folder made in the destination, once the whole snapshot has been read and before
+    // any file is published.
+    static constexpr char FIRST_FOLDER[] = "accounts";
     // The plan publishes its files in the order of their names.
     static constexpr char FIRST_PUBLISHED[] = "accounts/A-E/account0@example.com/account.json";
 };
@@ -473,9 +519,10 @@ protected:
 TEST_F(InterferedPlayersImport, ReportsASnapshotThatChangedDuringTheRun)
 {
     int change = 0; // Makes every repeated run see a change of its own.
-    const Outcome outcome = run_while([this, &change]() -> void {
+    const Outcome outcome = run_while(FIRST_FOLDER, [this, &change]() -> bool {
         ++change;
-        write("players/ZZZ/deleted-" + std::to_string(change), "deleted");
+        const std::string name = "deleted-" + std::to_string(change);
+        return replace(root / "lib/players/ZZZ" / name, "deleted");
     });
     EXPECT_EQ(outcome.code, 6) << outcome.report;
     EXPECT_NE(outcome.report.find("ERROR verify players reason=SNAPSHOT_CHANGED"), std::string::npos)
@@ -487,9 +534,8 @@ TEST_F(InterferedPlayersImport, ReportsASnapshotThatChangedDuringTheRun)
 
 TEST_F(InterferedPlayersImport, ReportsAPublishedFileThatDoesNotMatchThePlan)
 {
-    const Outcome outcome = run_while([this]() -> void {
-        std::ofstream(root / "result" / FIRST_PUBLISHED, std::ios::binary) << "{}";
-    });
+    const Outcome outcome = run_while(FIRST_PUBLISHED,
+        [this]() -> bool { return replace(root / "result" / FIRST_PUBLISHED, "{}"); });
     EXPECT_EQ(outcome.code, 6) << outcome.report;
     EXPECT_NE(outcome.report.find("ERROR verify players reason=BYTE_MISMATCH"), std::string::npos)
         << outcome.report;
@@ -497,15 +543,15 @@ TEST_F(InterferedPlayersImport, ReportsAPublishedFileThatDoesNotMatchThePlan)
 
 TEST_F(InterferedPlayersImport, ReportsAFileOrFolderThePlanDoesNotName)
 {
-    const Outcome extra_file = run_while(
-        [this]() -> void { std::ofstream(root / "result/accounts/extra") << "extra"; });
+    const Outcome extra_file = run_while(FIRST_FOLDER,
+        [this]() -> bool { return replace(root / "result/accounts/extra", "extra"); });
     EXPECT_EQ(extra_file.code, 6) << extra_file.report;
     EXPECT_NE(extra_file.report.find("ERROR verify players reason=UNEXPECTED_ARTIFACT"), std::string::npos)
         << extra_file.report;
 
-    const Outcome extra_folder = run_while([this]() -> void {
+    const Outcome extra_folder = run_while(FIRST_FOLDER, [this]() -> bool {
         std::error_code error;
-        disk::create_directory(root / "result/accounts/extra", error);
+        return disk::create_directory(root / "result/accounts/extra", error);
     });
     EXPECT_EQ(extra_folder.code, 6) << extra_folder.report;
     EXPECT_NE(extra_folder.report.find("ERROR verify players reason=UNEXPECTED_ARTIFACT"), std::string::npos)
@@ -523,6 +569,18 @@ TEST_F(PlayersImport, RefusesAPlayerFileOverTheSizeLimit)
     EXPECT_NE(outcome.report.find("ERROR source players file=players/A-E/bob reason=FILE_TOO_LARGE"),
         std::string::npos)
         << outcome.report;
+}
+
+TEST_F(PlayersImport, PassesOverAHiddenFileOverTheSizeLimit)
+{
+    const std::string hidden_file = "accounts/P-T/.trash/backup.tar";
+    write(hidden_file, "");
+    std::error_code error;
+    disk::resize_file(root / "lib" / hidden_file, PlayerSnapshotReader::MAX_FILE_BYTES + 1, error);
+    ASSERT_FALSE(error) << error.message();
+    const Outcome outcome = run({ "--accept-held", "1" });
+    EXPECT_EQ(outcome.code, 0) << outcome.report;
+    EXPECT_NE(outcome.summary.find(" unrelated=1\n"), std::string::npos) << outcome.summary;
 }
 
 TEST_F(PlayersImport, ReportsBadUsageAndAnUnconfirmedProducer)

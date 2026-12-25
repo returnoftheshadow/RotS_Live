@@ -34,7 +34,9 @@ enum class HoldReason {
     ID_CONFLICT,
     POSSIBLY_OWNED, // No account lists it, but a file in an account's folder has its name.
     STRAY_FILE, // An account lists it, and an unused file in an account's folder has its name.
-    UNPORTABLE_NAME, // The name is reserved on some systems, so it cannot be published.
+    // The name is reserved on some systems, or its account keeps its inventory and another
+    // character's in folders whose names differ only in case. Neither can be published everywhere.
+    UNPORTABLE_NAME,
     UNEXPECTED_FILE // Not a file the game would have written there.
 };
 
@@ -100,7 +102,7 @@ struct PlayerImportRefusal {
 using ClaimHasher = std::function<std::optional<std::string>(std::string_view password)>;
 
 // True when the import needs the contents of the snapshot file at key. It only counts the rest,
-// such as deleted characters. False for an empty folder.
+// such as deleted characters and hidden files. False for an empty folder.
 [[nodiscard]] bool import_reads(std::string_view key);
 
 // Plans the import of one complete, frozen copy of the game's player data into the folders the

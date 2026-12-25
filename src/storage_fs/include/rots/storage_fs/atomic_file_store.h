@@ -80,7 +80,8 @@ public:
     [[nodiscard]] storage_ports::StoreStatus replace(
         const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
     // Stage owned bytes for a guard from this instance. Invalid keys, ASCII case
-    // aliases and ancestor or descendant conflicts abort the whole batch.
+    // aliases of a target or of a folder it is in, and ancestor or descendant conflicts
+    // abort the whole batch.
     [[nodiscard]] storage_ports::StoreStatus stage(storage_ports::TransactionGuard& batch,
         const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
     // Stage removal of an existing file. A missing file fails the commit with NOT_FOUND.

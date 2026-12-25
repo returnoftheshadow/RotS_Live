@@ -581,12 +581,6 @@ void pkill_create(const struct char_data* victim)
     pkill_update_file(PKILL_FILE, &pkill_tab[start], opponents);
 }
 
-void pkill_unref_character(const char_data* c)
-{
-    // By position in the index, because another character can have the same player ID.
-    pkill_unref_character_by_index(GET_INDEX(c));
-}
-
 void pkill_unref_character_by_index(int idx)
 {
     int i;
