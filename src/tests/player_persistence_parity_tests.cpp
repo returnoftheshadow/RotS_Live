@@ -2,10 +2,15 @@
 #include "../character_json.h"
 #include "../color.h"
 #include "../exploits_json.h"
+#include "../handler.h"
 #include "../mob_progs/banker.h"
 #include "../objects_json.h"
+#include "rots/json/json_utils.h"
 #include "rots/legacy_player_codec/legacy_migration_adapter.h"
 #include "rots/persistence_codec/player_codec.h"
+#include "scoped_global.h"
+#include "temporary_working_directory.h"
+#include "test_cleanup.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +20,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -53,6 +59,24 @@ std::string silence_printed_lines(std::string bytes)
     return bytes;
 }
 
+// Loads one text save with the server's reader. Returns nothing when the server refuses it.
+[[nodiscard]] std::optional<char_file_u> load_with_server(const std::string& bytes)
+{
+    // The loader looks the name up in the player index, so lend it a one-entry table.
+    char lookup[] = "fixture";
+    player_index_element fixture { };
+    fixture.name = lookup;
+    const rots_tests::ScopedGlobal<player_index_element*> lent_table(player_table, &fixture);
+    const rots_tests::ScopedGlobal<int> lent_top(top_of_p_table, 0);
+    char_file_u stored { };
+    const std::string loader_text = silence_printed_lines(bytes);
+    if (load_char_from_text(lookup, loader_text.c_str(), &stored) < 0) {
+        return std::nullopt;
+    }
+
+    return stored;
+}
+
 // Checks that the codec and the server's loader read the same character from one text save, and
 // that the codec rewrites the server's JSON without loss. Returns an empty string on agreement,
 // else a short label for the first failing step that holds no saved text.
@@ -68,23 +92,12 @@ std::string silence_printed_lines(std::string bytes)
         return "invalid";
     }
 
-    // The loader looks the name up in the player index, so lend it a one-entry table.
-    char lookup[] = "fixture";
-    player_index_element fixture { };
-    fixture.name = lookup;
-    player_index_element* const saved = player_table;
-    const int previous = top_of_p_table;
-    player_table = &fixture;
-    top_of_p_table = 0;
-    char_file_u stored { };
-    const std::string loader_text = silence_printed_lines(bytes);
-    const int loaded = load_char_from_text(lookup, loader_text.c_str(), &stored);
-    player_table = saved;
-    top_of_p_table = previous;
-    if (loaded < 0) {
+    const std::optional<char_file_u> loaded = load_with_server(bytes);
+    if (!loaded) {
         return "legacy";
     }
 
+    const char_file_u& stored = *loaded;
     const character_json::CharacterData stored_data = character_json::character_data_from_store(stored);
     const std::string expected = character_json::serialize_character_to_json(stored_data);
     const Result<std::string> encoded = encode_character(*parsed.value());
@@ -462,9 +475,54 @@ template <class Legacy, class Decode, class Encode, class Load, class Save>
     return "unknown file";
 }
 
+// The folders below lib that a snapshot must hold.
+constexpr std::string_view SNAPSHOT_FOLDERS[] = { "players", "plrobjs", "exploits", "accounts" };
+
+// Returns the folders missing from the snapshot at root that in_out_exceptions does not name as
+// "missing folder<tab><folder>", and removes the exceptions it uses.
+[[nodiscard]] std::vector<std::string> unexpected_missing_folders(
+    const disk::path& root, std::set<std::string>& in_out_exceptions)
+{
+    std::vector<std::string> missing;
+    for (const std::string_view format : SNAPSHOT_FOLDERS) {
+        std::error_code error;
+        const disk::file_status folder = disk::symlink_status(root / format, error);
+        if (folder.type() != disk::file_type::not_found) {
+            continue;
+        }
+
+        const std::string name(format);
+        const bool is_accepted = in_out_exceptions.erase("missing folder\t" + name) != 0;
+        if (!is_accepted) {
+            missing.push_back(name);
+        }
+    }
+    return missing;
+}
+
+TEST(PlayerPersistenceParity, ASnapshotMayLackOnlyTheFoldersItsExceptionsName)
+{
+    const rots_tests::TemporaryWorkingDirectory snapshot;
+    std::set<std::string> exceptions;
+    EXPECT_EQ(unexpected_missing_folders(".", exceptions),
+        (std::vector<std::string> { "players", "plrobjs", "exploits", "accounts" }));
+
+    for (const char* folder : { "players", "accounts" }) {
+        std::error_code error;
+        ASSERT_TRUE(disk::create_directory(folder, error)) << error.message();
+    }
+    // The second exception names a folder that is present, so it is left for the caller to report.
+    exceptions = { "missing folder\tplrobjs", "missing folder\tplayers" };
+    EXPECT_EQ(unexpected_missing_folders(".", exceptions), std::vector<std::string> { "exploits" });
+    EXPECT_EQ(exceptions, std::set<std::string> { "missing folder\tplayers" });
+}
+
 // Runs only when ROTS_PLAYER_SNAPSHOT names an absolute copy of lib. ROTS_PLAYER_EXCEPTIONS may
-// name a file of accepted differences, one "<label><tab><path below lib>" per line. Output is
-// labels and counts only, because the files hold real players' data.
+// name a file of accepted differences, one "<label><tab><path below lib>" per line. The snapshot
+// must hold the players, plrobjs, exploits and accounts folders, each with files to compare; one left
+// out on purpose needs the line "missing folder<tab><folder>", such as
+// "missing folder<tab>accounts", and one that is empty on purpose "empty folder<tab><folder>".
+// Output is labels and counts only, because the files hold real players' data.
 TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
 {
     const char* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
@@ -483,13 +541,16 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         }
         ASSERT_TRUE(lines.eof());
     }
+    for (const std::string& folder : unexpected_missing_folders(root, exceptions)) {
+        ADD_FAILURE() << "missing folder " << folder;
+    }
     std::size_t compared = 0;
-    for (const std::string_view format : { "players", "plrobjs", "exploits", "accounts" }) {
+    for (const std::string_view format : SNAPSHOT_FOLDERS) {
         std::map<std::string, std::size_t> failures;
         std::size_t total = 0;
         std::error_code error;
         const disk::file_status folder = disk::symlink_status(root / format, error);
-        if (error == std::errc::no_such_file_or_directory) {
+        if (folder.type() == disk::file_type::not_found) {
             std::cout << format << " unavailable in snapshot\n";
             continue;
         }
@@ -543,12 +604,87 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         ASSERT_FALSE(error);
         compared += total;
         std::cout << format << " compared " << total << " files\n";
+        if (total == 0) {
+            const std::string label = "empty folder\t" + std::string(format);
+            const bool is_accepted = exceptions.erase(label) != 0;
+            EXPECT_TRUE(is_accepted) << "no files to compare in " << format;
+        }
+
         for (const std::pair<const std::string, std::size_t>& failure : failures) {
             ADD_FAILURE() << format << " " << failure.first << " count " << failure.second;
         }
     }
     EXPECT_GT(compared, 0u);
     EXPECT_TRUE(exceptions.empty()) << "Remove stale snapshot exceptions";
+}
+
+// Returns a text save the codec and the server both accept, with lines added before its end line.
+[[nodiscard]] std::string player_text(const std::string& lines)
+{
+    return "#player\nversion     1\nname        Aux\nlevel       19\nidnum       75000\n" + lines
+        + "end\n";
+}
+
+// Returns the JSON the server would save for a stored character.
+[[nodiscard]] std::string server_save_of(const char_file_u& stored)
+{
+    return character_json::serialize_character_to_json(
+        character_json::character_data_from_store(stored));
+}
+
+// The server loads each of these text saves and the codec refuses it, so the importer holds the
+// character for a person to look at instead of dropping what the server ignores.
+TEST(PlayerPersistenceParity, TheCodecRefusesOddTextSavesThatTheServerLoads)
+{
+    struct OddSave {
+        std::string shape; // What is odd about the save.
+        std::string text; // The odd save.
+        CodecError refusal; // The codec's reason for refusing it.
+        std::string same_as; // A save both accept, from which the server loads the same character.
+    };
+    const std::string plain = player_text("");
+    const std::string longest_description(511, 'x');
+    const std::string described = player_text("description \n" + longest_description + "~\n");
+    const std::vector<OddSave> odd_saves {
+        { "affect slot 32", player_text("affect      32 5 9 7 3 0\n"),
+            CodecError::INVALID_RECORD, plain },
+        { "affect type 0", player_text("affect      0 0 9 7 3 0\n"),
+            CodecError::INVALID_RECORD, plain },
+        { "affect type 256", player_text("affect      0 256 9 7 3 0\n"),
+            CodecError::INVALID_RECORD, plain },
+        { "skill slot 256", player_text("skills      256 87\n"),
+            CodecError::INVALID_RECORD, plain },
+        { "description of 512 bytes",
+            player_text("description \n" + longest_description + "y~\n"),
+            CodecError::MALFORMED, described },
+        { "description header without its trailing space",
+            player_text("description\n" + longest_description + "~\n"),
+            CodecError::MALFORMED, described },
+        { "unknown field", player_text("luck        7\n"), CodecError::INVALID_RECORD, plain },
+        { "no version line", "#player\nname        Aux\nlevel       19\nidnum       75000\nend\n",
+            CodecError::INVALID_RECORD, plain },
+        { "repeated field", player_text("gold        5\ngold        9\n"),
+            CodecError::INVALID_RECORD, player_text("gold        9\n") },
+        { "text after end", plain + "gold        5\n", CodecError::MALFORMED, plain },
+        { "stray short line after password", player_text("password    abcdefg\nxyz\n"),
+            CodecError::MALFORMED, player_text("password    abcdefg\n") },
+    };
+    for (const OddSave& odd_save : odd_saves) {
+        SCOPED_TRACE(odd_save.shape);
+        const Result<rots::persistence_dto::CharacterRecord> refused
+            = LegacyMigrationAdapter::player(odd_save.text);
+        EXPECT_FALSE(refused) << "The codec accepts the odd save.";
+        if (!refused) {
+            EXPECT_EQ(*refused.error(), odd_save.refusal);
+        }
+
+        EXPECT_EQ(compare_player(odd_save.same_as), "") << "The plain save is not accepted by both.";
+        const std::optional<char_file_u> loaded = load_with_server(odd_save.text);
+        const std::optional<char_file_u> expected = load_with_server(odd_save.same_as);
+        ASSERT_TRUE(loaded.has_value()) << "The server refuses the odd save.";
+        ASSERT_TRUE(expected.has_value());
+        EXPECT_EQ(server_save_of(*loaded), server_save_of(*expected));
+    }
 }
 
 // The codec and the server each hold their own table of saved names. The SavedNames tests compare
@@ -561,9 +697,7 @@ constexpr int MARKER = 5;
 [[nodiscard]] Result<rots::persistence_dto::CharacterRecord> codec_reads_line(
     const std::string& line)
 {
-    return LegacyMigrationAdapter::player(
-        "#player\nversion     1\nname        Aux\nlevel       19\nidnum       75000\n" + line
-        + "\nend\n");
+    return LegacyMigrationAdapter::player(player_text(line + "\n"));
 }
 
 [[nodiscard]] std::string flag_line(const std::string& padded_key, std::uint32_t mask)
@@ -578,6 +712,68 @@ constexpr int MARKER = 5;
     character.character_name = "Aux";
     character.idnum = 75000;
     return character;
+}
+
+TEST(PlayerPersistenceParity, TheCodecRefusesAffectTypesThatTheServerDropsFromJson)
+{
+    const character_json::CharacterData plain = empty_server_character();
+    char_file_u expected { };
+    ASSERT_TRUE(character_json::apply_character_data_to_store(plain, &expected));
+    for (const int type : { -1, 256 }) {
+        SCOPED_TRACE("affect type " + std::to_string(type));
+        character_json::CharacterData character = plain;
+        character_json::AffectData& affect = character.affects.emplace_back();
+        affect.type = type;
+        affect.duration = 9;
+        const std::string json = character_json::serialize_character_to_json(character);
+        EXPECT_FALSE(decode_character(json)) << "The codec accepts the affect type.";
+
+        character_json::CharacterData loaded;
+        char_file_u stored { };
+        ASSERT_TRUE(character_json::deserialize_character_from_json(json, &loaded));
+        ASSERT_TRUE(character_json::apply_character_data_to_store(loaded, &stored));
+        EXPECT_EQ(server_save_of(stored), server_save_of(expected)) << "The server drops only the affect.";
+    }
+}
+
+TEST(PlayerPersistenceParity, TheCodecRefusesAnAccountThatListsACharacterTwice)
+{
+    const std::string json = R"({"version":1,"account_name":"fixture","characters":["aux","aux"]})";
+    EXPECT_FALSE(decode_account(json)) << "The codec accepts the repeated name.";
+    account::AccountData loaded;
+    ASSERT_TRUE(account::deserialize_account_from_json(json, &loaded, nullptr));
+    EXPECT_EQ(loaded.characters, (std::vector<std::string> { "aux", "aux" }));
+    EXPECT_EQ(loaded.character_links.size(), 1u) << "The server links the character once.";
+}
+
+// Pins what a real save keeps of the board positions, through the server's own writer.
+TEST(PlayerPersistenceParity, SavedBoardPointsAreTheHalvesOfTheFirstElevenPositions)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    std::error_code error;
+    ASSERT_TRUE(disk::create_directories("plrobjs/A-E", error)) << error.message();
+    char_data character { };
+    clear_char(&character, MOB_VOID);
+    const ClearedCharacterRelease release(&character);
+    char name[] = "bilbo";
+    character.player.name = name;
+    character.specials.board_point[0] = 5;
+    character.specials.board_point[1] = 70000; // 1 * 65536 + 4464, so both halves are in use.
+    character.specials.board_point[11] = 9;
+    Crash_crashsave(&character);
+
+    std::ifstream input("plrobjs/A-E/bilbo.obj", std::ios::binary);
+    ASSERT_TRUE(input) << "The server wrote no inventory.";
+    const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const Result<rots::persistence_dto::InventoryBundleRecord> parsed
+        = LegacyMigrationAdapter::inventory(bytes);
+    ASSERT_TRUE(parsed);
+    std::vector<std::int32_t> expected(MAX_MAXBOARD);
+    expected[0] = 5;
+    expected[2] = 4464;
+    expected[3] = 1;
+    EXPECT_EQ(parsed.value()->board_points, expected) << "Board 11's position is not in the save.";
+    EXPECT_EQ(compare_inventory(bytes), "");
 }
 
 // The indices of values that are not zero.
@@ -752,6 +948,167 @@ TEST(SavedNames, AccountsShareTheSamePreferenceBitsInTheCodecAndTheServer)
         ASSERT_TRUE(account::deserialize_account_from_json(json, &restored, nullptr));
         EXPECT_EQ(static_cast<std::uint32_t>(restored.preferences.preference_flags), shared);
     }
+}
+
+// Adds the path of every field inside the JSON value reader is at, such as "affects[].type", to
+// out_paths. The path of the value itself comes from its caller.
+[[nodiscard]] rots::json::JsonStatus add_field_paths(
+    rots::json::JsonReader& reader, const std::string& path, std::set<std::string>& out_paths)
+{
+    const std::string_view rest = reader.remaining();
+    const std::size_t start = rest.find_first_not_of(" \t\r\n");
+    char opening = '\0';
+    if (start != std::string_view::npos) {
+        opening = rest[start];
+    }
+
+    if (opening == '{') {
+        return reader.parse_object(
+            [&path, &out_paths](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                const std::string field = path + "." + std::string(key);
+                out_paths.insert(field);
+                return add_field_paths(nested_reader, field, out_paths);
+            });
+    }
+
+    if (opening == '[') {
+        const std::string element = path + "[]";
+        return reader.parse_array(
+            [&element, &out_paths](rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                return add_field_paths(nested_reader, element, out_paths);
+            });
+    }
+
+    return reader.skip_value();
+}
+
+// Returns the path of every field in a JSON save.
+[[nodiscard]] std::set<std::string> field_paths(const std::string& json)
+{
+    std::set<std::string> paths;
+    rots::json::JsonReader reader(json);
+    const rots::json::JsonStatus read = add_field_paths(reader, "", paths);
+    EXPECT_TRUE(read) << "The save is not valid JSON.";
+    return paths;
+}
+
+// The SavedFields tests compare the field names the codec and the server write. A field that one
+// side always writes and the other does not know fails, even while it holds its default value. A
+// field that is written only when set is compared only if the test's fixture sets it, so each
+// fixture sets every such field.
+
+// Returns the fields in present that are not in known.
+[[nodiscard]] std::vector<std::string> fields_missing_from(
+    const std::set<std::string>& known, const std::set<std::string>& present)
+{
+    std::vector<std::string> missing;
+    std::set_difference(present.begin(), present.end(), known.begin(), known.end(),
+        std::back_inserter(missing));
+    return missing;
+}
+
+// Expects both sides to write the same fields, and names only the ones that differ.
+void expect_equal_fields(
+    const std::set<std::string>& codec_fields, const std::set<std::string>& server_fields)
+{
+    const std::vector<std::string> none;
+    EXPECT_EQ(fields_missing_from(server_fields, codec_fields), none) << "Only the codec writes these.";
+    EXPECT_EQ(fields_missing_from(codec_fields, server_fields), none) << "Only the server writes these.";
+}
+
+// Expects the codec, writing a server save again without its source, to write the same fields.
+template <class Record>
+void expect_same_fields(const std::string& server_json, Result<Record> (*decode)(std::string_view),
+    Result<std::string> (*encode)(const Record&))
+{
+    const Result<Record> decoded = decode(server_json);
+    ASSERT_TRUE(decoded) << "The codec refuses the server's save. The server may have renamed, removed "
+                            "or changed the type of a field it requires.";
+    Record record = *decoded.value();
+    record.source_json.clear();
+    const Result<std::string> encoded = encode(record);
+    ASSERT_TRUE(encoded);
+    expect_equal_fields(field_paths(*encoded.value()), field_paths(server_json));
+}
+
+// Sets colors of both kinds that have a value, so that every field of a color is written.
+template <class ColorSettings>
+void set_sample_colors(ColorSettings& in_out_settings)
+{
+    in_out_settings[COLOR_CHAT].foreground.mode = ColorValueMode::ANSI16;
+    in_out_settings[COLOR_CHAT].background.mode = ColorValueMode::TRUECOLOR;
+    in_out_settings[COLOR_SAY].foreground.mode = ColorValueMode::TRUECOLOR;
+    in_out_settings[COLOR_SAY].background.mode = ColorValueMode::ANSI16;
+}
+
+TEST(SavedFields, CharactersHaveTheSameFieldsInTheCodecAndTheServer)
+{
+    character_json::CharacterData character = empty_server_character();
+    character.skills[0] = MARKER;
+    character.talks[0] = MARKER;
+    set_sample_colors(character.color_settings);
+    character_json::AffectData& affect = character.affects.emplace_back();
+    affect.type = 7;
+    expect_same_fields(
+        character_json::serialize_character_to_json(character), decode_character, encode_character);
+}
+
+TEST(SavedFields, InventoriesHaveTheSameFieldsInTheCodecAndTheServer)
+{
+    objects_json::ObjectSaveData inventory;
+    objects_json::ObjectRecord& item = inventory.objects.emplace_back();
+    item.item_number = 1122;
+    item.version = 7;
+    item.enchants.push_back({ 1, 2, -3 });
+    inventory.followers.emplace_back().objects.push_back(item);
+    inventory.aliases.push_back({ "abc", "say test" });
+    expect_same_fields(
+        objects_json::serialize_objects_to_json(inventory), decode_inventory, encode_inventory);
+}
+
+TEST(SavedFields, ExploitsHaveTheSameFieldsInTheCodecAndTheServer)
+{
+    exploits_json::ExploitHistoryData history;
+    history.records.emplace_back();
+    expect_same_fields(
+        exploits_json::serialize_exploits_to_json(history), decode_exploits, encode_exploits);
+}
+
+TEST(SavedFields, BankVaultsHaveTheSameFieldsInTheCodecAndTheServer)
+{
+    bank_vault vault;
+    objects_json::ObjectRecord& item = vault.slots.emplace_back().objects.emplace_back();
+    item.item_number = 1122;
+    item.version = 7;
+    item.enchants.push_back({ 1, 2, -3 });
+    expect_same_fields(serialize_bank_vault(vault), decode_vault, encode_vault);
+}
+
+// The codec also keeps the last character played, which the server does not know.
+TEST(SavedFields, AccountsHaveTheSameFieldsExceptTheLastPlayedCharacter)
+{
+    account::AccountData saved_account;
+    saved_account.account_name = "fixture";
+    saved_account.normalized_email = "fixture@example.com";
+    saved_account.password_hash = "fake";
+    saved_account.preferences.present = true;
+    saved_account.preferences.preference_flags = 1;
+    set_sample_colors(saved_account.preferences.color_settings);
+    saved_account.characters.push_back("aux");
+    saved_account.character_links.emplace_back().character_name = "aux";
+    const std::string json = account::serialize_account_to_json(saved_account);
+
+    const Result<rots::persistence_dto::AccountRecord> decoded = decode_account(json);
+    ASSERT_TRUE(decoded) << "The codec refuses the server's save. The server may have renamed, removed "
+                            "or changed the type of a field it requires.";
+    rots::persistence_dto::AccountRecord record = *decoded.value();
+    record.source_json.clear();
+    record.last_played_character = "aux";
+    const Result<std::string> encoded = encode_account(record);
+    ASSERT_TRUE(encoded);
+    std::set<std::string> codec_fields = field_paths(*encoded.value());
+    EXPECT_EQ(codec_fields.erase(".last_played_character"), 1u);
+    expect_equal_fields(codec_fields, field_paths(json));
 }
 
 } // namespace
