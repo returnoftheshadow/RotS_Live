@@ -223,14 +223,18 @@ bool PublicationOps::read_regular_file(const fs::path &path, std::string &out_by
                                : std::make_error_code(std::errc::io_error);
         return false;
     }
-    std::ostringstream buffer;
-    buffer << input.rdbuf();
-    if (input.bad() || (!input.eof() && input.fail())) {
-        out_error = errno != 0 ? std::error_code(errno, std::generic_category())
-                               : std::make_error_code(std::errc::io_error);
-        return false;
-    }
-    out_bytes = buffer.str();
+    std::array<char, 8192> buffer;
+    std::string bytes;
+    do {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        if (input.bad() || (input.fail() && !input.eof())) {
+            out_error = errno != 0 ? std::error_code(errno, std::generic_category())
+                                   : std::make_error_code(std::errc::io_error);
+            return false;
+        }
+        bytes.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
+    } while (!input.eof());
+    out_bytes = std::move(bytes);
     return true;
 }
 
@@ -718,7 +722,10 @@ CleanupReport PrivateStaging::rollback() {
         std::error_code error;
         const fs::file_status status = ops->symlink_status(it->final_path, error);
         if (is_not_found(status, error)) {
+            report.clean = false;
             report.output_not_ours = true;
+            report.residue.push_back("Published file #" + std::to_string(it->ordinal) +
+                                     " is gone");
             continue;
         }
         if (error) {

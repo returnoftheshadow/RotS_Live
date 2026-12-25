@@ -1,6 +1,7 @@
 #include "../db.h"
 #include "../utils.h"
 #include "operational_test_root.h"
+#include "rots/persistence_codec/ban_codec.h"
 #include "scoped_global.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +11,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The server declares these at its call sites.
 extern ban_list_element* ban_list;
@@ -121,6 +123,41 @@ TEST_F(LegacyBan, PrependsRowsAndWritesNormalizedTextInOriginalOrderAcrossReload
     clear_test_bans();
     load_banned();
     check_loaded_rows();
+}
+
+TEST_F(LegacyBan, WritesRowsTheImporterDecodesFieldForField)
+{
+    const std::string longest_site(BANNED_SITE_LENGTH, 's');
+    const std::string longest_name(MAX_NAME_LENGTH, 'N');
+    const std::string text = "all edge.example 111 Arin\nselect Mixed.Example 222 Bele\nnew "
+        + longest_site + " 333 " + longest_name + "\n";
+    ASSERT_NO_FATAL_FAILURE(load_text(text));
+    write_ban_list();
+
+    std::ifstream input(BAN_FILE, std::ios::binary);
+    ASSERT_TRUE(input.good());
+    const std::istreambuf_iterator<char> first(input);
+    const std::istreambuf_iterator<char> last;
+    const std::string bytes(first, last);
+    const rots::persistence_codec::Result<rots::persistence_codec::BanRecords> decoded = rots::persistence_codec::decode_legacy_bans(bytes);
+    ASSERT_TRUE(decoded);
+    const std::vector<rots::persistence_dto::BanRecord>& bans = decoded.value()->entries;
+    ASSERT_EQ(bans.size(), 3u);
+    // The server keeps the newest ban first, and the importer the oldest.
+    const ban_list_element* expected = ban_list;
+    for (std::size_t remaining = bans.size(); remaining > 0; --remaining) {
+        SCOPED_TRACE(remaining);
+        ASSERT_NE(expected, nullptr);
+        const rots::persistence_dto::BanRecord& ban = bans[remaining - 1];
+        EXPECT_EQ(ban.level, expected->type);
+        EXPECT_EQ(ban.site, expected->site);
+        EXPECT_EQ(ban.created_at, expected->date);
+        EXPECT_EQ(ban.actor, expected->name);
+        expected = expected->next;
+    }
+    EXPECT_EQ(expected, nullptr);
+    EXPECT_EQ(bans.back().site, longest_site);
+    EXPECT_EQ(bans.back().actor, longest_name);
 }
 
 TEST_F(LegacyBan, MalformedDateStopsTheScanAtTheCompletePrefix)

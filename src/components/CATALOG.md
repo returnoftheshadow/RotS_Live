@@ -124,7 +124,4 @@ These tests fail when a pair drifts apart:
 - **Level gains:** `RotstoolFixtureMaker.MatchesLegacyProgressionAcrossSeedsRacesAndHighLevels`, and
   `MatchesLegacyRecalcSkillsAcrossAll256Slots` for the knowledge that follows.
 - **New characters:** the `CharacterCreationParity` and `IntroducedCharacterParity` suites.
-- **Board list:** no test compares the two lists.
-  `LegacyBoard.RegistersAllBoardNamesTitlesAndCapacitiesInCursorOrder` and
-  `BoardCodec.MatchesAllLegacyBoardIdentitiesAndCapacities` each check one side against a list
-  written in the test, so a board changed on one side, with its test, goes unnoticed.
+- **Board list:** `LegacyBoard.RegistersAllBoardNamesTitlesAndCapacitiesInCursorOrder`.

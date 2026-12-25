@@ -113,6 +113,8 @@ private:
     std::array<std::size_t, 5> failures { }; // Command, boards, mail, kills and bans, including omissions.
     std::size_t wide_references = 0; // References beyond the legacy unindexed range.
     std::size_t wide_rows = 0; // Distinct rows containing those references.
+    std::size_t kills_without_player_killer = 0; // Kill rows naming no killer.
+    std::size_t kills_without_victim = 0; // Kill rows naming no victim.
 };
 
 } // namespace rotstool::operational
