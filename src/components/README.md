@@ -588,9 +588,10 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   as `AccountService`, so a rule has one copy. The service reads and writes
   accounts through the storage interfaces. The host supplies random codes and
   mail through `SecretSource` and `EmailDelivery`, and may supply password
-  hashing through `PasswordHasher`; `account_domain` also ships the portable
-  `Sha512CryptHasher` (`$6$`) implementation so `rotstool` runs without
-  `<crypt.h>` or `libcrypt` and future server migration can share it.
+  hashing through `PasswordHasher`. `Sha512CryptHasher` (`$6$`) is for the
+  offline tool only: with it, `rotstool` runs without `<crypt.h>` or `libcrypt`.
+  The live server keeps the system's `crypt()`, so no password hashing of our own
+  runs there.
   Its errors distinguish cases a player must not see. To a caller who has not
   signed in, answer every error as for an unknown address. Only `authenticate`
   signs a player in: confirming a code or finishing a reset succeeds for a
