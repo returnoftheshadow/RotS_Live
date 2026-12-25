@@ -5,6 +5,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -928,6 +929,75 @@ TEST(ObjectsJson, RejectsAnEnchantItCannotHold)
     objects_json::ObjectSaveData parsed;
     EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed, &error_message));
     EXPECT_NE(error_message.find("frost"), std::string::npos) << error_message;
+}
+
+// One edit to a valid objects file and the whole message its load must fail with.
+struct RefusedEdit {
+    // Text of the valid file to replace, at its last occurrence.
+    std::string original;
+    // What replaces it.
+    std::string replacement;
+    // The complete message, not a fragment of it.
+    std::string message;
+};
+
+TEST(ObjectsJson, ReportsTheWholeMessageOfAFailureInsideANestedRecord)
+{
+    objects_json::ObjectSaveData data = make_object_save_data();
+    data.followers[0].objects[0].enchants.push_back({ ENCHANT_OB, ENCHANT_ALIGN_GOOD, 6 });
+    const std::string valid_json = objects_json::serialize_objects_to_json(data);
+    // The last item in the file is the follower's, so these fail three records deep.
+    const std::vector<RefusedEdit> refused_edits = {
+        { "\"gold\": 500", "\"gold\": true", "Expected integer value." },
+        { "\"weight\": 8", "\"weight\": 2147483648", "Integer value is out of range." },
+        { "\"weight\": 8,", "", "Object record was missing one or more required fields." },
+        { "\"values\": [1, 2, 3, 4, 5]", "\"values\": [1, 2, 3, 4]", "Objects JSON array length did not match the expected size." },
+        { ", \"modifier\": 5", "", "Object affect record was missing one or more required fields." },
+        { "\"amount\": 6, ", "", "Object enchant record was missing one or more required fields." },
+        { "\"type\": \"ob\"", "\"type\": \"frost\"", "Object enchant type 'frost' is not known." },
+        { "\"align\": \"good\"", "\"align\": 1", "Expected string value." },
+        { ", \"command\": \"flee\"", "", "Alias record was missing one or more required fields." },
+        { "\"wimpy\": 12,", "", "Follower record was missing one or more required fields." },
+    };
+
+    for (const RefusedEdit& edit : refused_edits) {
+        SCOPED_TRACE(edit.original + " -> " + edit.replacement);
+        const std::size_t position = valid_json.rfind(edit.original);
+        ASSERT_NE(std::string::npos, position) << "the fixture no longer holds the text this case edits";
+        std::string json = valid_json;
+        json.replace(position, edit.original.size(), edit.replacement);
+
+        objects_json::ObjectSaveData parsed;
+        parsed.rent.gold = 77;
+        std::string error_message;
+        EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed, &error_message));
+        EXPECT_EQ(edit.message, error_message);
+        EXPECT_EQ(77, parsed.rent.gold) << "a refused file must not reach the output";
+        EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed))
+            << "the message is optional";
+    }
+}
+
+TEST(ObjectsJson, StandaloneRecordParserReportsFailuresAndClearsTheMessageOnSuccess)
+{
+    std::ostringstream output;
+    objects_json::write_object_record_json(output, make_object_record(1200, WEAR_HEAD), "");
+    const std::string json = output.str();
+
+    objects_json::ObjectRecord parsed;
+    std::string error_message = "earlier message";
+    rots::json::JsonReader reader(json);
+    EXPECT_FALSE(objects_json::parse_object_record_json(&reader, nullptr, &error_message));
+    EXPECT_EQ("Object record output parameter must not be null.", error_message);
+
+    ASSERT_TRUE(objects_json::parse_object_record_json(&reader, &parsed, &error_message)) << error_message;
+    EXPECT_EQ("", error_message);
+    EXPECT_EQ(1200, parsed.item_number);
+
+    EXPECT_FALSE(objects_json::parse_object_record_json(&reader, &parsed, &error_message))
+        << "the reader is at the end of the text";
+    EXPECT_EQ("Expected JSON object.", error_message);
+    EXPECT_EQ(1200, parsed.item_number) << "a refused record must not reach the output";
 }
 
 TEST(ObjectsJson, ReadsBothSchemaVersionsAndWritesTheCurrentOne)
