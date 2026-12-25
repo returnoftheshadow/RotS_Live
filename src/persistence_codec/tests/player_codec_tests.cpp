@@ -1967,6 +1967,10 @@ TEST(PlayerCodec, RefusesBadSyntaxAndNumbersInsideKnownFields)
         EXPECT_EQ(*decoded.error(), bad_text.expected_error);
     }
 
+    const Result<CharacterRecord> decoded_array = decode_character("[]");
+    ASSERT_FALSE(decoded_array);
+    EXPECT_EQ(*decoded_array.error(), CodecError::MALFORMED);
+
     // A known key may be spelled with escapes, and keeps that spelling.
     const std::string escaped_key
         = replace_first(*saved.value(), R"("thirst":0)", R"("thirs\u0074":5)");

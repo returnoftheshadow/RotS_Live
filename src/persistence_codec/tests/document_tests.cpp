@@ -79,6 +79,14 @@ namespace {
         EXPECT_FALSE(parse_document(R"({"nested":{"key":1,"k\u0065y":1}})", refused_small));
     }
 
+    TEST(Document, RefusesMissingCommasAndInputThatStopsShort)
+    {
+        for (const std::string_view source : { R"({"key":[1 2]})", R"({"key":1 "other":2})", R"({"key":)", R"({"key")", R"({"key":[1)", "{", "[]", "1" }) {
+            Value document;
+            EXPECT_FALSE(parse_document(source, document)) << source;
+        }
+    }
+
     TEST(Document, RefusesLeadingZerosAndIntegersPastSixtyFourBits)
     {
         for (const std::string_view number : { "0", "-0", "-9223372036854775808", "18446744073709551615" }) {
