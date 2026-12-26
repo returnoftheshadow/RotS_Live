@@ -2173,6 +2173,10 @@ struct descriptor_data {
     time_t last_input_time; /* time(0) of last_input               */
     struct txt_block* large_outbuf; /* ptr to large buffer, if we need it */
     struct txt_q input; /* q of unprocessed input		*/
+    // True after too many waiting lines were cleared, while the rest of the burst still arrives.
+    bool ignoring_burst = false;
+    int burst_lines_this_pulse = 0; // Lines ignored this pulse; a clear counts as a whole burst.
+    int burst_lines_last_pulse = 0; // Lines ignored the pulse before.
     struct char_data* character; /* linked to char			*/
     struct char_data* original; /* original char if switched		*/
     struct snoop_data snoop; /* to snoop people			*/

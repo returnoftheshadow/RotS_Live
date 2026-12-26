@@ -1171,6 +1171,7 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
     for (point = descriptor_list; point; point = next_to_process) {
         next_to_process = point->next;
         if (point->descriptor) {
+            stop_ignoring_input_after_burst(*point);
             if (point->character)
                 tmpflag = (!IS_AFFECTED(point->character, AFF_WAITING));
             else
@@ -1664,6 +1665,34 @@ void write_to_q(char* txt, struct txt_q* queue)
     ++queue->line_count;
 }
 
+int clear_queue_after(txt_q& queue, int lines_to_keep)
+{
+    int lines_removed = 0;
+    txt_block** link = &queue.head;
+    queue.tail = nullptr;
+    for (int line = 0; line < lines_to_keep && *link != nullptr; ++line) {
+        queue.tail = *link;
+        link = &(*link)->next;
+    }
+    while (*link != nullptr) {
+        txt_block* removed_line = *link;
+        *link = removed_line->next;
+        put_to_txt_block_pool(removed_line);
+        ++lines_removed;
+    }
+    queue.line_count -= lines_removed;
+    return lines_removed;
+}
+
+void stop_ignoring_input_after_burst(descriptor_data& connection)
+{
+    if (connection.burst_lines_last_pulse + connection.burst_lines_this_pulse < BURST_LINES_IN_TWO_PULSES) {
+        connection.ignoring_burst = false;
+    }
+    connection.burst_lines_last_pulse = connection.burst_lines_this_pulse;
+    connection.burst_lines_this_pulse = 0;
+}
+
 // Returns any large_outbuf to bufpool and drains d->input before closing a connection.
 void flush_queues(struct descriptor_data* d)
 {
@@ -1873,6 +1902,9 @@ SocketType pnew_descriptor(SocketType s)
     pnewd->large_outbuf = NULL;
     pnewd->input.head = NULL;
     pnewd->input.line_count = 0;
+    pnewd->ignoring_burst = false;
+    pnewd->burst_lines_this_pulse = 0;
+    pnewd->burst_lines_last_pulse = 0;
     pnewd->next = descriptor_list;
     pnewd->character = 0;
     pnewd->original = 0;
@@ -2219,9 +2251,15 @@ int process_input(struct descriptor_data* t)
             t->last_input_time = time(0);
 
             const bool secret_input = is_secret_input_state(t->connected);
+            // After too many waiting lines were cleared, the rest of them must not run: a character
+            // on a long route is no longer where those steps expect them to be.
+            const bool ignored = t->ignoring_burst;
+            if (ignored) {
+                ++t->burst_lines_this_pulse;
+            }
             // Outside the game a line may be a password, even at a prompt that does not ask for one
             // when a client sends its whole login at once.
-            const bool uses_history = t->connected == CON_PLYNG;
+            const bool uses_history = t->connected == CON_PLYNG && !ignored;
             bool correction_refused = false;
 
             /* if they input !, then we repeat the last input */
@@ -2242,15 +2280,16 @@ int process_input(struct descriptor_data* t)
                 iCommands = 0;
             }
 
-            if ((t->connected == CON_PLYNG) && (t->character))
+            if ((t->connected == CON_PLYNG) && (t->character) && !ignored)
                 fprintf(fpCommand, "%3d %-16s: %s\n", t->descriptor, GET_NAME(t->character), tmp);
 
-            iCommands++;
+            if (!ignored) {
+                iCommands++;
+            }
             fflush(fpCommand);
 
-            if (!correction_refused) {
+            if (!correction_refused && !ignored) {
                 write_to_q(tmp, &t->input);
-                // In the game there is no limit: a lost connection there has its own rules.
                 if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
                     log(("Too many lines waiting before the game, closing the connection from "
                         + std::string(t->host))
@@ -2258,9 +2297,18 @@ int process_input(struct descriptor_data* t)
                     write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
                     return -1;
                 }
+                if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
+                    const int lines_cleared = clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
+                    t->ignoring_burst = true;
+                    // The pulse that clears counts as part of the burst, however it was split.
+                    t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
+                    const std::string notice = "Too many commands at once: " + std::to_string(lines_cleared)
+                        + " cleared. Pause a moment before typing more.\n\r";
+                    SEND_TO_Q(notice.c_str(), t);
+                }
             }
 
-            if (t->snoop.snoop_by && !secret_input) {
+            if (t->snoop.snoop_by && !secret_input && !ignored) {
                 SEND_TO_Q("% ", t->snoop.snoop_by->desc);
                 SEND_TO_Q(tmp, t->snoop.snoop_by->desc);
                 SEND_TO_Q("\n\r", t->snoop.snoop_by->desc);
@@ -2273,7 +2321,7 @@ int process_input(struct descriptor_data* t)
                     // The line may be a password: do not show it.
                     strcpy(buffer, "Line too long.\n\r");
                 }
-                int trunc_wtd_result = write_to_descriptor(t->descriptor, buffer);
+                int trunc_wtd_result = ignored ? 0 : write_to_descriptor(t->descriptor, buffer);
                 if (trunc_wtd_result == -1)
                     return (-1);
                 /* trunc_wtd_result == -2: momentary EAGAIN on this one-off notice.

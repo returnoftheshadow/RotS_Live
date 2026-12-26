@@ -5,6 +5,7 @@
 #include "test_connection.h"
 
 #include "account_management.h"
+#include "comm.h"
 #include "interpre.h"
 #include "objects_json.h"
 #include "pkill.h"
@@ -590,6 +591,32 @@ TEST_F(SecondConnectionTest, EnteringAgainAfterLeavingKeepsWhatIsNeverSaved)
     EXPECT_EQ(entered->abs_number, number_in_play);
     ASSERT_GE(connection.descriptor().pos, 0);
     EXPECT_STRCASEEQ(player_table[connection.descriptor().pos].name, "legolas");
+}
+
+// Too many lines waiting at the menu close the connection, so a long stack is left behind.
+TEST_F(SecondConnectionTest, LeavingTheGameClearsOnlyAStackTooLongForTheMenu)
+{
+    struct LeavingCase {
+        int lines_waiting;
+        int lines_at_the_menu;
+    };
+    select_from_roster(connection, "legolas");
+    for (const LeavingCase& leaving_case : { LeavingCase { 23, 23 }, LeavingCase { 24, 0 } }) {
+        SCOPED_TRACE(std::to_string(leaving_case.lines_waiting) + " lines waiting");
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        txt_q& waiting_lines = connection.descriptor().input;
+        for (int line_number = 0; line_number < leaving_case.lines_waiting; ++line_number) {
+            std::string line = "look";
+            write_to_q(line.data(), &waiting_lines);
+        }
+
+        extract_char(connection.character());
+
+        ASSERT_EQ(connection.state(), CON_SLCT);
+        EXPECT_EQ(waiting_lines.line_count, leaving_case.lines_at_the_menu);
+        clear_queue_after(waiting_lines, 0);
+    }
 }
 
 TEST_F(SecondConnectionTest, EnteringAgainEndsHidingAndSneaking)

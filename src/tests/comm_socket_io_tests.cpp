@@ -599,23 +599,214 @@ TEST_F(ProcessInputLineLimit, CountsOnlyTheLinesStillWaitingBeforeTheGame)
     EXPECT_EQ(socket.written(), "");
 }
 
-TEST_F(ProcessInputLineLimit, DoesNotLimitTheLinesWaitingInTheGame)
+// "step 1" to "step <step_count>", as a client sends a whole route at once.
+std::string route(int step_count)
+{
+    std::string lines;
+    for (int step = 1; step <= step_count; ++step) {
+        lines += "step " + std::to_string(step) + "\n";
+    }
+    return lines;
+}
+
+TEST_F(ProcessInputLineLimit, KeepsEveryLineUpToTheLimitInTheGame)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
     connection.descriptor.connected = CON_PLYNG;
-    constexpr int LINES_PER_ROUND = 1000;
-    int lines_queued = 0;
-    for (int round = 0; round < 3; ++round) {
-        socket.queue_input(short_lines(LINES_PER_ROUND));
-        ASSERT_EQ(process_input(&connection.descriptor), 1) << "round " << round;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    for (int step = 1; step <= MAX_LINES_WAITING_IN_GAME; ++step) {
+        EXPECT_EQ(connection.next_queued_line(), "step " + std::to_string(step));
+    }
+    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_STREQ(connection.descriptor.output, "");
+}
+
+// The end of the route must not run: the character is not where it expects them to be.
+TEST_F(ProcessInputLineLimit, ClearsAllButTheNextLinesAndIgnoresTheRestOfTheBurstInTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 50));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1) << "the player must stay connected";
+
+    EXPECT_EQ(connection.descriptor.input.line_count, LINES_KEPT_WHEN_CLEARED);
+    EXPECT_EQ(connection.next_queued_line(), "step 1");
+    EXPECT_EQ(connection.next_queued_line(), "step 2");
+    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_STREQ(connection.descriptor.output,
+        "Too many commands at once: 299 cleared. Pause a moment before typing more.\n\r");
+}
+
+TEST_F(ProcessInputLineLimit, IgnoresABurstThatKeepsArrivingAfterAClear)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+    const std::string output_after_clear = connection.descriptor.output;
+    const int commands_logged = iCommands;
+
+    for (int pulse = 0; pulse < 3; ++pulse) {
+        socket.queue_input("north\n^step^walk\n" + std::string(280, 'b') + "\n");
+        EXPECT_EQ(process_input(&connection.descriptor), 1) << "pulse " << pulse;
+        stop_ignoring_input_after_burst(connection.descriptor);
     }
 
-    while (!connection.next_queued_line().empty()) {
-        ++lines_queued;
-    }
-    EXPECT_EQ(lines_queued, 3 * LINES_PER_ROUND);
+    EXPECT_EQ(connection.descriptor.input.line_count, LINES_KEPT_WHEN_CLEARED);
+    EXPECT_EQ(connection.descriptor.output, output_after_clear) << "the player is told only once";
     EXPECT_EQ(socket.written(), "");
+    EXPECT_EQ(iCommands, commands_logged) << "ignored lines must not use up the command log";
+    EXPECT_STREQ(connection.descriptor.last_input, "step 301") << "! and ^ must not use an ignored line";
+}
+
+TEST_F(ProcessInputLineLimit, DoesNotShowIgnoredLinesToASnooper)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    ScriptedSocket snooper_socket;
+    ScriptedConnection snooper_connection(snooper_socket);
+    char_data snooper {};
+    snooper.desc = &snooper_connection.descriptor;
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+
+    connection.descriptor.snoop.snoop_by = &snooper;
+    socket.queue_input("ignored flee\n");
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    EXPECT_STREQ(snooper_connection.descriptor.output, "");
+
+    connection.descriptor.ignoring_burst = false;
+    socket.queue_input("flee\n");
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    EXPECT_STREQ(snooper_connection.descriptor.output, "% flee\n\r");
+}
+
+// The game polls for input before it sleeps, so a steady stream, such as a key held down, is often
+// read only every other pulse.
+TEST_F(ProcessInputLineLimit, IgnoresABurstThatIsReadOnlyEveryOtherPulse)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+
+    for (int round = 0; round < 3; ++round) {
+        stop_ignoring_input_after_burst(connection.descriptor);
+        socket.queue_input(short_lines(15));
+        EXPECT_EQ(process_input(&connection.descriptor), 1) << "round " << round;
+        stop_ignoring_input_after_burst(connection.descriptor);
+    }
+
+    EXPECT_EQ(connection.descriptor.input.line_count, LINES_KEPT_WHEN_CLEARED);
+}
+
+// Someone typing fast, such as repeating "flee", must not be taken for the rest of the burst.
+TEST_F(ProcessInputLineLimit, RunsWhatThePlayerTypesOnceTheBurstHasEnded)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+
+    for (int pulse = 0; pulse < 2; ++pulse) {
+        socket.queue_input("ignored flee\nignored flee\n");
+        EXPECT_EQ(process_input(&connection.descriptor), 1);
+        stop_ignoring_input_after_burst(connection.descriptor);
+    }
+    socket.queue_input("flee\nflee\n");
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(connection.descriptor.input.line_count, LINES_KEPT_WHEN_CLEARED + 2);
+    EXPECT_EQ(connection.next_queued_line(), "step 1") << "the kept commands still come first";
+    EXPECT_EQ(connection.next_queued_line(), "step 2");
+    EXPECT_EQ(connection.next_queued_line(), "flee");
+    EXPECT_EQ(connection.next_queued_line(), "flee");
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+TEST_F(ProcessInputLineLimit, EndsTheBurstWhenTwoPulsesBringOneLineTooFew)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+
+    socket.queue_input(short_lines(3));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+    EXPECT_TRUE(connection.descriptor.ignoring_burst);
+    socket.queue_input(short_lines(BURST_LINES_IN_TWO_PULSES - 1 - 3));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    stop_ignoring_input_after_burst(connection.descriptor);
+
+    EXPECT_FALSE(connection.descriptor.ignoring_burst);
+}
+
+// The rest of a burst must not choose from the menu when one of the kept commands was "quit".
+TEST_F(ProcessInputLineLimit, IgnoresTheRestOfTheBurstWhenThePlayerLeavesTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(route(MAX_LINES_WAITING_IN_GAME + 1));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+    flush_queues(&connection.descriptor);
+
+    connection.descriptor.connected = CON_SLCT;
+    socket.queue_input(route(MAX_LINES_WAITING_BEFORE_GAME * 2));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+    EXPECT_EQ(connection.next_queued_line(), "");
+}
+
+TEST(ClearQueueAfter, KeepsTheFirstLinesAndTakesNewOnes)
+{
+    struct ClearCase {
+        int lines_queued;
+        int lines_to_keep;
+        int lines_removed;
+    };
+    for (const ClearCase& clear_case : { ClearCase { 0, 0, 0 }, ClearCase { 0, 2, 0 }, ClearCase { 1, 0, 1 },
+             ClearCase { 1, 2, 0 }, ClearCase { 2, 2, 0 }, ClearCase { 3, 2, 1 }, ClearCase { 5, 0, 5 } }) {
+        SCOPED_TRACE(std::to_string(clear_case.lines_queued) + " lines queued, "
+            + std::to_string(clear_case.lines_to_keep) + " to keep");
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        txt_q& queue = connection.descriptor.input;
+        for (int line_number = 1; line_number <= clear_case.lines_queued; ++line_number) {
+            std::string line = "line " + std::to_string(line_number);
+            write_to_q(line.data(), &queue);
+        }
+
+        EXPECT_EQ(clear_queue_after(queue, clear_case.lines_to_keep), clear_case.lines_removed);
+
+        const int lines_kept = clear_case.lines_queued - clear_case.lines_removed;
+        EXPECT_EQ(queue.line_count, lines_kept);
+        std::string new_line = "new line";
+        write_to_q(new_line.data(), &queue);
+        for (int line_number = 1; line_number <= lines_kept; ++line_number) {
+            EXPECT_EQ(connection.next_queued_line(), "line " + std::to_string(line_number));
+        }
+        EXPECT_EQ(connection.next_queued_line(), "new line");
+        EXPECT_EQ(connection.next_queued_line(), "");
+        EXPECT_EQ(queue.line_count, 0);
+    }
 }
 
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)
