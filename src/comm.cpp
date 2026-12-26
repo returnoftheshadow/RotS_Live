@@ -480,7 +480,7 @@ void replace_aliases(const char_data* ch, char* line);
 namespace {
 
 // Returns true for connection states whose input is a secret (password or reset code)
-// that must not be recorded in command history or echoed to snoops.
+// that must not be echoed to snoops.
 bool is_secret_input_state(int connection_state)
 {
     switch (connection_state) {
@@ -2107,7 +2107,7 @@ void break_spell(struct char_data* ch)
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
 // Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues
-// complete lines into t->input with backspace, !/^ history, command logging, and snooping.
+// complete lines into t->input with backspace, !/^ history in the game, command logging, and snooping.
 // Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF, read error or too many
 // lines waiting before the game, when the caller closes the connection.
 int process_input(struct descriptor_data* t)
@@ -2219,17 +2219,20 @@ int process_input(struct descriptor_data* t)
             t->last_input_time = time(0);
 
             const bool secret_input = is_secret_input_state(t->connected);
+            // Outside the game a line may be a password, even at a prompt that does not ask for one
+            // when a client sends its whole login at once.
+            const bool uses_history = t->connected == CON_PLYNG;
             bool correction_refused = false;
 
             /* if they input !, then we repeat the last input */
-            if (!secret_input && *tmp == '!')
+            if (uses_history && *tmp == '!')
                 strcpy(tmp, t->last_input);
-            else if (!secret_input && *tmp == '^') {
+            else if (uses_history && *tmp == '^') {
                 correction_refused = perform_subst(t, t->last_input, tmp) != 0;
                 if (!correction_refused) {
                     strcpy(t->last_input, tmp);
                 }
-            } else if (!secret_input && *tmp > ' ')
+            } else if (uses_history && *tmp > ' ')
                 strcpy(t->last_input, tmp);
 
             // COMMAND LOG

@@ -201,6 +201,7 @@ TEST(ProcessInput, HistorySubstitutionCorrectsTheFirstMatchInThePreviousLine)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("tell bob hello bob\n^bob^frodo\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -214,6 +215,7 @@ TEST(ProcessInput, HistorySubstitutionRefusesTextThePreviousLineDoesNotHold)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("look\n^bob^frodo\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -228,6 +230,7 @@ TEST(ProcessInput, HistorySubstitutionAcceptsTheLongestLineThePreviousInputCanHo
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     const std::string unchanged_text(LONGEST_HISTORY_LINE - 100, 'a');
     const std::string replacement(100, 'b');
     socket.queue_input("x" + unchanged_text + "\n^x^" + replacement + "\n");
@@ -243,6 +246,7 @@ TEST(ProcessInput, HistorySubstitutionRefusesALineOneCharacterTooLong)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     const std::string previous_line = "x" + std::string(LONGEST_HISTORY_LINE - 99, 'a');
     socket.queue_input(previous_line + "\n^x^" + std::string(100, 'b') + "\n");
 
@@ -255,13 +259,12 @@ TEST(ProcessInput, HistorySubstitutionRefusesALineOneCharacterTooLong)
 }
 
 // Each correction used to add to a previous line that was already too long, writing over the
-// rest of the connection's data until the server crashed. It worked at the first prompt, so no
-// login was needed.
+// rest of the connection's data until the server crashed.
 TEST(ProcessInput, RepeatedHistorySubstitutionsCannotGrowThePreviousLinePastItsBuffer)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
-    connection.descriptor.connected = CON_NME;
+    connection.descriptor.connected = CON_PLYNG;
     const std::string previous_line(100, 'a');
     const std::string added_text(100, 'b');
     const std::string growing_correction = "^a^" + added_text + "a\n";
@@ -281,6 +284,7 @@ TEST(ProcessInput, RunsTheLinesThatArriveWithARefusedHistorySubstitution)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("look\n^bob^frodo\nnorth\nflee\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -296,6 +300,7 @@ TEST(ProcessInput, RunsTheLinesThatArriveWithAHistorySubstitutionThatIsTooLong)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     const std::string previous_line(LONGEST_HISTORY_LINE - 50, 'a');
     socket.queue_input(previous_line + "\n^a^" + std::string(100, 'b') + "\nnorth\n");
 
@@ -310,6 +315,7 @@ TEST(ProcessInput, RepeatsThePreviousLineAfterARefusedHistorySubstitution)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("look\n^bob^frodo\n!\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -323,6 +329,7 @@ TEST(ProcessInput, HistorySubstitutionWithoutASecondCaretIsRefused)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("look\n^look\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -336,6 +343,7 @@ TEST(ProcessInput, HistorySubstitutionWithNoOldTextAddsToTheStart)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("bob hello\n^^tell \n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -348,6 +356,7 @@ TEST(ProcessInput, HistorySubstitutionWithNoNewTextRemovesTheOldText)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("look north\n^ north^\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -360,6 +369,7 @@ TEST(ProcessInput, HistorySubstitutionKeepsLaterCaretsAsPartOfTheNewText)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
     socket.queue_input("say bob\n^bob^one^two^\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
@@ -368,10 +378,11 @@ TEST(ProcessInput, HistorySubstitutionKeepsLaterCaretsAsPartOfTheNewText)
     EXPECT_EQ(connection.next_queued_line(), "say one^two^");
 }
 
-// Passwords and emailed codes must reach the login menus exactly as typed.
-class ProcessInputSecretPrompt : public ::testing::TestWithParam<int> { };
+// Outside the game, what is typed reaches the login prompts and menus exactly as typed: it may be
+// a password, or arrive with one.
+class ProcessInputOutsideTheGame : public ::testing::TestWithParam<int> { };
 
-TEST_P(ProcessInputSecretPrompt, PassesOnTextThatLooksLikeAHistoryCommandUnchanged)
+TEST_P(ProcessInputOutsideTheGame, PassesOnTextThatLooksLikeAHistoryCommandUnchanged)
 {
     for (const std::string typed_text : { "^look^Secret99", "^Secret99", "!Secret99", "!" }) {
         ScriptedSocket socket;
@@ -387,7 +398,7 @@ TEST_P(ProcessInputSecretPrompt, PassesOnTextThatLooksLikeAHistoryCommandUnchang
     }
 }
 
-TEST_P(ProcessInputSecretPrompt, DoesNotKeepTheTextAsThePreviousLine)
+TEST_P(ProcessInputOutsideTheGame, DoesNotKeepTheTextAsThePreviousLine)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
@@ -400,7 +411,27 @@ TEST_P(ProcessInputSecretPrompt, DoesNotKeepTheTextAsThePreviousLine)
     EXPECT_STREQ(connection.descriptor.last_input, "look");
 }
 
-INSTANTIATE_TEST_SUITE_P(PasswordAndCodePrompts, ProcessInputSecretPrompt,
+TEST(ProcessInput, PassesOnAPasswordThatArrivesWithTheEmailUnchanged)
+{
+    for (const std::string password : { "^Secret99", "!Secret99", "Secret99" }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.descriptor.connected = CON_NME;
+        socket.queue_input("someone@example.com\n" + password + "\n");
+
+        EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+        EXPECT_EQ(connection.next_queued_line(), "someone@example.com");
+        EXPECT_EQ(connection.next_queued_line(), password);
+        EXPECT_STREQ(connection.descriptor.last_input, "") << "typed " << password;
+        EXPECT_STREQ(connection.descriptor.output, "") << "typed " << password;
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(PromptsAndMenus, ProcessInputOutsideTheGame,
+    ::testing::Values(CON_NME, CON_NMECNF, CON_SLCT, CON_ACCTSLCT, CON_ACCTMENU, CON_ACCTPWDFAIL));
+
+INSTANTIATE_TEST_SUITE_P(PasswordAndCodePrompts, ProcessInputOutsideTheGame,
     ::testing::Values(CON_PWDNRM, CON_PWDGET, CON_PWDCNF, CON_PWDNQO, CON_PWDNEW, CON_PWDNCNF,
         CON_DELCNF1, CON_ACCTPWD, CON_ACCTNEWPWD, CON_ACCTNEWPWDCNF, CON_ACCTRESETOLD,
         CON_ACCTRESETNEW, CON_ACCTRESETCNF, CON_ACCTLEGPWD, CON_ACCTVERIFY, CON_ACCTDELCNF1,

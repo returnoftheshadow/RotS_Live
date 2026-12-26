@@ -505,7 +505,7 @@ SnoopReplayResult snoop_replay_after_secret_input_state(int secret_connection_st
     std::string queued_secret_input;
     write_and_process_snooped_input(&victim_descriptor, socket, secret_input, &queued_secret_input);
 
-    victim_descriptor.connected = CON_DELCNF2;
+    victim_descriptor.connected = CON_PLYNG;
     reset_descriptor_output(&snooper_descriptor);
 
     std::string replayed_input;
