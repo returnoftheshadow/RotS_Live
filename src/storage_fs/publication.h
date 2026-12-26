@@ -33,7 +33,8 @@ public:
 // each failure leaves behind. Text and typed observers are independently optional.
 [[nodiscard]] storage_ports::StoreStatus commit_files(const std::filesystem::path& root,
     const std::vector<Replacement>& changes, const FileOperations& operations,
-    diagnostic_log::DiagnosticLogger* logger = nullptr, FileIssueSink* issues = nullptr);
+    diagnostic_log::DiagnosticLogger* logger = nullptr, FileIssueSink* issues = nullptr,
+    KeyRules rules = KeyRules::PORTABLE);
 
 } // namespace rots::storage_fs::detail
 

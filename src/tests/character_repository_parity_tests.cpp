@@ -132,6 +132,16 @@ std::map<std::string, std::string> read_tree(const std::string& root)
     return tree;
 }
 
+// Returns the paths in a tree without the files' bytes.
+std::vector<std::string> paths_of(const std::map<std::string, std::string>& tree)
+{
+    std::vector<std::string> paths;
+    for (const std::pair<const std::string, std::string>& file : tree) {
+        paths.push_back(file.first);
+    }
+    return paths;
+}
+
 bool ends_with(const std::string& text, std::string_view ending)
 {
     return text.size() >= ending.size()
@@ -172,46 +182,24 @@ std::string as_server_reads(const std::string& path, const std::string& bytes)
     return serialize_bank_vault(vault);
 }
 
-// Returns the server's records by "<email>/<file>". Its files are below accounts/<letters>/.
-std::map<std::string, std::string> server_records()
+// Returns every account's records under root by "<email>/<file>", as the server reads them.
+std::map<std::string, std::string> account_records(const std::string& root)
 {
-    const std::map<std::string, std::string> tree = read_tree(SERVER_ROOT);
+    const std::map<std::string, std::string> tree = read_tree(root);
     std::map<std::string, std::string> records;
-    for (const auto& [path, bytes] : tree) {
-        const std::size_t email = path.find('/', path.find('/') + 1) + 1;
-        records[path.substr(email)] = as_server_reads(path, bytes);
-    }
-    return records;
-}
-
-// Returns the repository's records under the same names. Its accounts are below
-// accounts/u-<email>/, its vaults below vaults/u-<account name>/.
-std::map<std::string, std::string> repository_records()
-{
-    const std::map<std::string, std::string> tree = read_tree(SCRATCH_ROOT);
-    std::map<std::string, std::string> records;
-    for (const auto& [path, bytes] : tree) {
-        const bool vault = path.find("vaults/") == 0;
-        if (!vault && path.find("accounts/") != 0) {
+    for (const std::pair<const std::string, std::string>& file : tree) {
+        const std::string& path = file.first;
+        if (path.find("accounts/") != 0) {
             continue;
         }
-
-        const std::size_t owner = path.find("u-") + 2;
-        const std::size_t separator = path.find('/', owner);
-        std::string key = path.substr(owner, separator - owner);
-        if (vault) {
-            key += "@example.com";
-        }
-        key += "/";
-        std::string file = path.substr(separator + 1);
-        if (file.find("u-") == 0) {
-            file.erase(0, 2);
-        }
-        key += file;
-        records[key] = as_server_reads(path, bytes);
+        const std::size_t email = path.find('/', path.find('/') + 1) + 1;
+        records[path.substr(email)] = as_server_reads(path, file.second);
     }
     return records;
 }
+
+std::map<std::string, std::string> server_records() { return account_records(SERVER_ROOT); }
+std::map<std::string, std::string> repository_records() { return account_records(SCRATCH_ROOT); }
 
 char_file_u make_stored_character(const char* name, int number, int level)
 {
@@ -342,6 +330,61 @@ protected:
         ASSERT_TRUE(account::write_account_exploit_file(
             SERVER_ROOT, account_name, character_name, make_exploits(events), &server_error))
             << server_error;
+    }
+
+    static void use_server_vaults()
+    {
+        bank_vault_forget_all_for_tests();
+        bank_set_directory_resolver([](const std::string&) -> std::string {
+            return SERVER_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
+        });
+    }
+    static void forget_server_vaults()
+    {
+        bank_set_directory_resolver({ });
+        bank_vault_forget_all_for_tests();
+    }
+
+    // Puts coins into the first account's light vault with the server's own code.
+    void write_server_vault(int coins)
+    {
+        use_server_vaults();
+        std::string error;
+        bank_vault* const vault = bank_vault_open("one", BANK_SIDE_LIGHT, &error);
+        ASSERT_NE(vault, nullptr) << error;
+        vault->coins = coins;
+        ASSERT_TRUE(bank_vault_write("one", BANK_SIDE_LIGHT, &error)) << error;
+        forget_server_vaults();
+    }
+
+    // Returns the coins the server finds in the first account's light vault.
+    int server_vault_coins()
+    {
+        use_server_vaults();
+        std::string error;
+        const bank_vault* const vault = bank_vault_open("one", BANK_SIDE_LIGHT, &error);
+        int coins = -1;
+        if (vault != nullptr) {
+            coins = vault->coins;
+        }
+        EXPECT_NE(vault, nullptr) << error;
+        forget_server_vaults();
+        return coins;
+    }
+
+    // Returns the gold the server finds with a character's gear, or -1 when it cannot read it.
+    int server_gold(const std::string& account_name, const std::string& character_name)
+    {
+        std::string bytes;
+        objects_json::ObjectSaveData save;
+        const bool loaded = account::read_account_object_file(
+                                SERVER_ROOT, account_name, character_name, &bytes, &server_error)
+            && objects_json::object_save_data_from_binary(bytes, &save, &server_error);
+        EXPECT_TRUE(loaded) << server_error;
+        if (!loaded) {
+            return -1;
+        }
+        return save.rent.gold;
     }
 
     // Returns the bytes of one of the server's files for a character.
@@ -521,16 +564,16 @@ TEST_F(CharacterRepositoryParity, ARenameMovesAndRelinksTheSameRecords)
 TEST_F(CharacterRepositoryParity, ARenameKeepsFieldsTheGameDoesNotKnowAndTheBackup)
 {
     import();
-    const std::string folder = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL;
-    std::string history = read_file(folder + "/u-aragorn.exploits.json");
+    const std::string folder = SCRATCH_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
+    std::string history = read_file(folder + "/aragorn.exploits.json");
     history.insert(history.find('{') + 1, "\"later_field\": \"keep me\",");
-    write_file(folder + "/u-aragorn.exploits.json", history);
-    write_file(folder + "/u-aragorn.migration.json", "opaque backup");
+    write_file(folder + "/aragorn.exploits.json", history);
+    write_file(folder + "/aragorn.migration.json", "opaque backup");
     ASSERT_TRUE(repository.rename_character(ARAGORN, "Strider", NOW));
     const std::map<std::string, std::string> after = read_tree(folder);
-    EXPECT_EQ(after.at("u-strider.exploits.json"), history);
-    EXPECT_EQ(after.at("u-strider.migration.json"), "opaque backup");
-    EXPECT_EQ(after.count("u-aragorn.migration.json"), 0u);
+    EXPECT_EQ(after.at("strider.exploits.json"), history);
+    EXPECT_EQ(after.at("strider.migration.json"), "opaque backup");
+    EXPECT_EQ(after.count("aragorn.migration.json"), 0u);
     EXPECT_NE(repository.find_player("strider"), nullptr);
 }
 
@@ -602,7 +645,7 @@ TEST_F(CharacterRepositoryParity, AnotherAdapterCannotRestoreADeletedCharacterWi
 TEST_F(CharacterRepositoryParity, ABackupAlonePreventsRemovalFromTheRoster)
 {
     import();
-    const std::string prefix = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL + "/u-legolas";
+    const std::string prefix = SCRATCH_ROOT + "/accounts/K-O/" + FIRST_EMAIL + "/legolas";
     std::error_code error;
     ASSERT_TRUE(std::filesystem::remove(prefix + ".character.json", error)) << error.message();
     std::ofstream(prefix + ".migration.json") << "opaque backup";
@@ -619,24 +662,24 @@ TEST_F(CharacterRepositoryParity, ABackupAlonePreventsRemovalFromTheRoster)
 TEST_F(CharacterRepositoryParity, ACharacterWhoseFileDisappearedOrBrokeCanStillBeRemoved)
 {
     import();
-    const std::string folder = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL;
+    const std::string folder = SCRATCH_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
     std::error_code error;
-    ASSERT_TRUE(std::filesystem::remove(folder + "/u-legolas.character.json", error))
+    ASSERT_TRUE(std::filesystem::remove(folder + "/legolas.character.json", error))
         << error.message();
     ASSERT_TRUE(repository.delete_character(LEGOLAS, CharacterStore::Removal::ARCHIVE, NOW));
     EXPECT_EQ(repository.find_player("legolas"), nullptr);
 
     // A damaged character has no ID to archive it under, but it can be erased.
-    ASSERT_TRUE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
-    write_file(folder + "/u-aragorn.character.json", "{");
+    ASSERT_TRUE(std::filesystem::exists(folder + "/aragorn.exploits.json", error));
+    write_file(folder + "/aragorn.character.json", "{");
     const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
     EXPECT_EQ(error_of(repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
         StoreError::CORRUPT_DATA);
     EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
     ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
-    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.character.json", error));
-    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.objects.json", error));
-    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/aragorn.character.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/aragorn.objects.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/aragorn.exploits.json", error));
     ASSERT_TRUE(repository.rebuild_index());
     EXPECT_EQ(repository.find_player("aragorn"), nullptr);
     EXPECT_EQ(repository.find_player("legolas"), nullptr);
@@ -656,7 +699,7 @@ TEST_F(CharacterRepositoryParity, ADeletionRemovesTheSameRecords)
     delete_both(ARAGORN, CharacterStore::Removal::ARCHIVE);
     EXPECT_EQ(last_played(), "");
     const std::string archive
-        = SCRATCH_ROOT + "/archive/1/accounts/u-" + FIRST_EMAIL + "/u-aragorn";
+        = SCRATCH_ROOT + "/archive/1/accounts/K-O/" + FIRST_EMAIL + "/aragorn";
     for (const std::string asset : { ".character.json", ".objects.json", ".exploits.json" }) {
         EXPECT_FALSE(read_file(archive + asset).empty()) << asset;
     }
@@ -678,8 +721,11 @@ TEST_F(CharacterRepositoryParity, AChangeTheFilesRefuseLeavesEveryFileAlone)
 {
     import();
     const std::map<std::string, std::string> before = read_tree(SCRATCH_ROOT);
-    for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
-        make_directory(SCRATCH_ROOT + "/accounts/u-" + email + "/.rots-txn-account.json");
+    const std::vector<std::string> folders {
+        "accounts/K-O/" + FIRST_EMAIL, "accounts/P-T/" + SECOND_EMAIL
+    };
+    for (const std::string& folder : folders) {
+        make_directory(SCRATCH_ROOT + "/" + folder + "/.rots-txn-account.json");
     }
     const auto expect_refused = [&](const rots::storage_ports::StoreStatus& result) -> void {
         EXPECT_EQ(error_of(result), StoreError::CONFLICT);
@@ -696,8 +742,8 @@ TEST_F(CharacterRepositoryParity, AChangeTheFilesRefuseLeavesEveryFileAlone)
     EXPECT_NE(repository.find_player("aragorn"), nullptr);
     EXPECT_EQ(repository.find_player("strider"), nullptr);
 
-    for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
-        ASSERT_TRUE(store.release_empty_reservation("accounts/u-" + email + "/account.json"));
+    for (const std::string& folder : folders) {
+        ASSERT_TRUE(store.release_empty_reservation(folder + "/account.json"));
     }
     EXPECT_TRUE(repository.rename_character(ARAGORN, "Strider", NOW));
     for (const std::string name : { "aragorn", "strider", "boromir", "example.com", "gimli" }) {
@@ -729,7 +775,7 @@ TEST_F(CharacterRepositoryParity, RandomRostersAreOrderedAlike)
     // Damages one character on both sides, which makes it unreadable.
     const std::string damaged = account.characters[7] + ".character.json";
     write_file(SERVER_ROOT + "/accounts/P-T/" + SECOND_EMAIL + "/" + damaged, "{");
-    write_file(SCRATCH_ROOT + "/accounts/u-" + SECOND_EMAIL + "/u-" + damaged, "{");
+    write_file(SCRATCH_ROOT + "/accounts/P-T/" + SECOND_EMAIL + "/" + damaged, "{");
 
     for (int sort = 0; sort < 5; ++sort) {
         for (int filter = 0; filter < 5; ++filter) {
@@ -897,6 +943,99 @@ TEST_F(CharacterRepositoryParity, AnEnchantedObjectWithoutAPrototypeIsNamedByALa
         ASSERT_EQ(object.enchants.size(), 1u) << object.prototype.value();
         EXPECT_EQ(object.enchants[0].alignment, ENCHANT_ALIGN_EVIL) << object.prototype.value();
     }
+}
+
+// The two stores work on one folder here, with no import between them.
+TEST_F(CharacterRepositoryParity, OpensTheServersOwnFilesAndTheServerReadsWhatItSaves)
+{
+    write_server_vault(23);
+    const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+    storage::AtomicFileStore shared_store(make_directory(SERVER_ROOT), log);
+    storage::PlayerFiles shared(shared_store);
+    repo::CharacterRepository opened({ shared, shared, shared, shared, shared_store }, prototypes, log);
+    ASSERT_TRUE(opened.rebuild_index()) << log.text;
+    for (const std::string_view name : { "aragorn", "legolas", "gimli" }) {
+        EXPECT_NE(opened.find_player(name), nullptr) << name;
+    }
+    const StoreResult<dto::BankVaultRecord> vault = shared.load_vault(FIRST_EMAIL, VaultStore::Side::LIGHT);
+    ASSERT_TRUE(vault);
+    EXPECT_EQ(vault.value()->coins, 23);
+    const StoreResult<dto::InventoryBundleRecord> inventory = shared.load_inventory(ARAGORN);
+    ASSERT_TRUE(inventory);
+    EXPECT_EQ(inventory.value()->gold, 50);
+
+    dto::CharacterRecord character = server_character(FIRST_EMAIL, "aragorn");
+    character.level = 11;
+    dto::InventoryBundleRecord emptied = *inventory.value();
+    emptied.gold = 27;
+    dto::BankVaultRecord fuller = *vault.value();
+    fuller.coins = 46;
+    ASSERT_TRUE(opened.commit_bank_transaction(
+        ARAGORN, VaultStore::Side::LIGHT, fuller, character, &emptied));
+    dto::ExploitEntry event;
+    event.victim_name = "newest";
+    ASSERT_TRUE(opened.append_exploits(ARAGORN, { event }));
+    ASSERT_TRUE(opened.record_last_played(ARAGORN));
+
+    char_file_u stored { };
+    ASSERT_TRUE(account::read_account_character_file(
+        SERVER_ROOT, "one", "aragorn", &stored, &server_error))
+        << server_error;
+    EXPECT_EQ(stored.level, 11);
+    EXPECT_EQ(server_gold("one", "aragorn"), 27);
+    std::vector<exploit_record> history;
+    ASSERT_TRUE(account::read_account_exploit_file(
+        SERVER_ROOT, "one", "aragorn", &history, &server_error))
+        << server_error;
+    ASSERT_EQ(history.size(), 3u);
+    EXPECT_STREQ(history.front().chVictimName, "newest");
+    EXPECT_EQ(server_vault_coins(), 46);
+
+    // Every save replaced one of the server's files. None went anywhere else.
+    const std::map<std::string, std::string> after = read_tree(SERVER_ROOT);
+    EXPECT_EQ(paths_of(after), paths_of(before));
+}
+
+// An account can name a subfolder for gear. The server reads it there, but resets the path on its
+// next account write without moving the file.
+TEST_F(CharacterRepositoryParity, GearFromASubfolderSurvivesTheServersNextAccountWrite)
+{
+    const std::string folder = SERVER_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
+    std::string account = read_file(folder + "/account.json");
+    constexpr std::string_view USUAL_PATH = "\"aragorn.objects.json\"";
+    const std::size_t path_start = account.find(USUAL_PATH);
+    ASSERT_NE(path_start, account.npos);
+    account.replace(path_start, USUAL_PATH.size(), "\"legacy/aragorn.objects.json\"");
+    write_file(folder + "/account.json", account);
+    make_directory(folder + "/legacy");
+    std::error_code error;
+    std::filesystem::rename(
+        folder + "/aragorn.objects.json", folder + "/legacy/aragorn.objects.json", error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_EQ(server_gold("one", "aragorn"), 50) << "The server follows the account's path";
+
+    storage::AtomicFileStore shared_store(make_directory(SERVER_ROOT), log);
+    storage::PlayerFiles shared(shared_store);
+    repo::CharacterRepository opened({ shared, shared, shared, shared, shared_store }, prototypes, log);
+    ASSERT_TRUE(opened.rebuild_index()) << log.text;
+    const StoreResult<repo::PlayerAggregate> player = opened.load_for_login(ARAGORN);
+    ASSERT_TRUE(player);
+    ASSERT_TRUE(player.value()->inventory);
+    dto::InventoryBundleRecord inventory = *player.value()->inventory;
+    EXPECT_EQ(inventory.gold, 50);
+    inventory.gold = 27;
+    ASSERT_TRUE(opened.save(ARAGORN, player.value()->character, &inventory));
+    EXPECT_EQ(server_gold("one", "aragorn"), 27);
+
+    account::AccountData written;
+    ASSERT_TRUE(account::read_account_file(SERVER_ROOT, "one", &written, &server_error)) << server_error;
+    ASSERT_TRUE(account::write_account_file(SERVER_ROOT, written, &server_error)) << server_error;
+    EXPECT_EQ(server_gold("one", "aragorn"), 27);
+
+    ASSERT_TRUE(opened.rename_character(ARAGORN, "Strider", NOW));
+    EXPECT_EQ(server_gold("one", "strider"), 27);
+    EXPECT_TRUE(std::filesystem::exists(folder + "/strider.objects.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/legacy/aragorn.objects.json", error));
 }
 
 } // namespace

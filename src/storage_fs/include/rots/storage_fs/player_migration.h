@@ -26,8 +26,10 @@ struct MigrationIssue {
     Reason reason = Reason::NONE; // None unless an input caused the failure.
 };
 
-// Imports accounts and owned assets into PlayerFiles' layout under an exclusive empty scratch
-// root (for the game's folders, use plan_player_import instead). Unowned, ambiguous or malformed
+// Imports accounts and owned assets for PlayerFiles, with a player ID counter, under an exclusive
+// empty scratch root. It takes all or nothing; plan_player_import holds damaged characters out one
+// by one instead. Open the store with KeyRules::GAME_FOLDERS, or one name that Windows reserves
+// fails the import. Unowned, ambiguous or malformed
 // inputs fail with CORRUPT_DATA or CONFLICT; an identical completed import changes nothing, while
 // a differing destination is CONFLICT and interrupted batches require inspection before retry.
 // Historical .migration.json sidecars stay opaque byte-for-byte backups. Optional out_issue is

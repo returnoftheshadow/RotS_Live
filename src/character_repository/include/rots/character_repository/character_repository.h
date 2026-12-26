@@ -74,7 +74,7 @@ public:
     struct Stores {
         storage_ports::AccountStore& accounts; // Accounts with their rosters.
         storage_ports::CharacterStore& characters; // Characters and their belongings.
-        storage_ports::VaultStore& vaults; // Bank vaults by account name.
+        storage_ports::VaultStore& vaults; // Bank vaults by account email.
         storage_ports::ExploitLogStore& exploits; // Characters' histories.
         storage_ports::TransactionCoordinator& transactions; // Opens batches for all of them.
     };

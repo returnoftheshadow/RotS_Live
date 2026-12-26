@@ -16,9 +16,13 @@ namespace detail {
         // Prefix reserved for sibling transaction scratch directories.
         constexpr std::string_view SCRATCH_PREFIX = ".rots-txn-";
 
-        // False for a name some system cannot store, and for one that would look like a recovery
+        // True on Windows, which opens a device instead of a file with a device's name.
+        constexpr bool HOST_RESERVES_DEVICE_NAMES
+            = disk::path::preferred_separator == disk::path::value_type('\\');
+
+        // False for a name the rules refuse, and for one that would look like a recovery
         // directory.
-        bool valid_component(const disk::path& component)
+        bool valid_component(const disk::path& component, KeyRules rules)
         {
             std::string name;
             const EntryName native = component.native();
@@ -30,7 +34,10 @@ namespace detail {
                 name.push_back(static_cast<char>(unit));
             }
 
-            if (!storage_keys::is_portable_name(name)) {
+            const bool allow_devices
+                = rules == KeyRules::GAME_FOLDERS && !HOST_RESERVES_DEVICE_NAMES;
+            if (!storage_keys::is_portable_name(name)
+                && !(allow_devices && storage_keys::is_portable_spelling(name))) {
                 return false;
             }
             return !ascii::starts_with_ignoring_case(name, SCRATCH_PREFIX);
@@ -81,10 +88,12 @@ namespace detail {
 
     } // namespace
 
-    bool valid_key(const disk::path& key)
+    bool valid_key(const disk::path& key, KeyRules rules)
     {
         return !key.empty() && !key.has_root_path()
-            && std::all_of(key.begin(), key.end(), valid_component);
+            && std::all_of(key.begin(), key.end(), [rules](const disk::path& component) -> bool {
+                   return valid_component(component, rules);
+               });
     }
 
     StoreStatus check_root(const disk::path& root, const Operation& operation)
@@ -117,10 +126,10 @@ namespace detail {
         return error;
     }
 
-    StoreResult<bool> inspect(const disk::path& root, const disk::path& key, Operation operation,
-        std::vector<CreatedParent>* out_created)
+    StoreResult<bool> inspect(const disk::path& root, const disk::path& key, KeyRules rules,
+        Operation operation, std::vector<CreatedParent>* out_created)
     {
-        if (!valid_key(key)) {
+        if (!valid_key(key, rules)) {
             return report_failure<StoreResult<bool>>(
                 operation, "target", StoreError::INVALID_ARGUMENT);
         }
@@ -273,10 +282,10 @@ namespace {
 
     // List directory's entries or its reservations, sorted by key. A limit selects strict
     // offline inventory. Any invalid entry fails the whole scan.
-    Listing scan(const disk::path& root, const disk::path& directory, ScanKind kind,
-        Operation operation, std::optional<std::size_t> max_children = std::nullopt)
+    Listing scan(const disk::path& root, const disk::path& directory, KeyRules rules,
+        ScanKind kind, Operation operation, std::optional<std::size_t> max_children = std::nullopt)
     {
-        if (!directory.empty() && !valid_key(directory)) {
+        if (!directory.empty() && !valid_key(directory, rules)) {
             return report_failure<Listing>(operation, "list", StoreError::INVALID_ARGUMENT);
         }
         const StoreStatus checked = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
@@ -318,7 +327,7 @@ namespace {
                 target_name.erase(0, SCRATCH_PREFIX.size());
             }
             const disk::path key = directory / target_name;
-            if (!valid_key(key)) {
+            if (!valid_key(key, rules)) {
                 return report_failure<Listing>(
                     operation, "list_name", StoreError::INVALID_ARGUMENT);
             }
@@ -371,7 +380,7 @@ namespace {
 
 Listing AtomicFileStore::list(const disk::path& directory) const
 {
-    return scan(root, directory, ScanKind::CONTENTS,
+    return scan(root, directory, rules, ScanKind::CONTENTS,
         { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() });
 }
 
@@ -382,13 +391,13 @@ Listing AtomicFileStore::list_bounded(
     if (policy == ReservationPolicy::IGNORE) {
         kind = ScanKind::PUBLISHED;
     }
-    return scan(root, directory, kind,
+    return scan(root, directory, rules, kind,
         { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() }, max_children);
 }
 
 Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
 {
-    const Listing reservations = scan(root, directory, ScanKind::RESERVATIONS,
+    const Listing reservations = scan(root, directory, rules, ScanKind::RESERVATIONS,
         { &diagnostics, issues, FileScope::LISTING, 0 });
     if (!reservations) {
         return Report::failure(*reservations.error());
@@ -397,7 +406,7 @@ Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
     const std::vector<DirectoryEntry>& entries = *reservations.value();
     for (const DirectoryEntry& entry : entries) {
         const Operation operation { &diagnostics, issues, FileScope::LISTING, report.size() + 1 };
-        const StoreResult<bool> target = inspect(root, entry.key, operation);
+        const StoreResult<bool> target = inspect(root, entry.key, rules, operation);
         if (!target) {
             return Report::failure(*target.error());
         }
@@ -441,7 +450,7 @@ StoreStatus AtomicFileStore::release_empty_reservation(const disk::path& key)
     if (!checked) {
         return checked;
     }
-    const StoreResult<bool> target = inspect(root, key, operation);
+    const StoreResult<bool> target = inspect(root, key, rules, operation);
     if (!target) {
         return StoreStatus::failure(*target.error());
     }

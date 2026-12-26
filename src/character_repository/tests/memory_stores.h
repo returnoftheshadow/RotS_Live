@@ -24,7 +24,7 @@ struct Records {
     std::map<std::string, persistence_dto::CharacterRecord, std::less<>> characters; // Saved character records by "email/name".
     std::map<std::string, persistence_dto::InventoryBundleRecord, std::less<>> inventories; // Saved inventory bundles by "email/name".
     std::map<std::string, persistence_dto::ExploitHistory, std::less<>> histories; // Exploit histories by "email/name".
-    std::map<std::string, persistence_dto::BankVaultRecord, std::less<>> vaults; // Bank vaults by "account name/side".
+    std::map<std::string, persistence_dto::BankVaultRecord, std::less<>> vaults; // Bank vaults by "email/side".
     std::vector<std::string> archived; // Keys of deleted characters that were kept.
 };
 
@@ -222,16 +222,16 @@ public:
     }
 
     storage_ports::StoreResult<persistence_dto::BankVaultRecord> load_vault(
-        std::string_view normalized_account_name, Side side) const override
+        std::string_view normalized_email, Side side) const override
     {
-        const std::string vault_path = path(normalized_account_name, side);
+        const std::string vault_path = path(normalized_email, side);
         return load(records.vaults, vault_path);
     }
 
-    StoreStatus save_vault(TransactionGuard&, std::string_view normalized_account_name, Side side,
+    StoreStatus save_vault(TransactionGuard&, std::string_view normalized_email, Side side,
         const persistence_dto::BankVaultRecord& vault) override
     {
-        const std::string vault_path = path(normalized_account_name, side);
+        const std::string vault_path = path(normalized_email, side);
         return stage([&]() -> void { staged.vaults[vault_path] = vault; });
     }
 

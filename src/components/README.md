@@ -415,8 +415,8 @@ updated together. Keep its public headers under `include/rots/<component>/`.
 For an offline conversion, use `storage_fs::plan_player_import` through
 `rotstool players import` (see the [operator guide](../../docs/rotstool.md)). It writes the
 game's own folders and holds damaged characters out one by one. `migrate_players`
-below fills the separate layout `PlayerFiles` uses, and stays until that store
-adopts the game's folders.
+below takes all or nothing. It also writes the player ID counter that
+`allocate_player_id` needs, so it stays until something else creates that.
 
 The server still owns all live writes. `persistence_codec` reads account,
 character, equipment, vault and exploit JSON. `LegacyMigrationAdapter`, in
@@ -428,8 +428,8 @@ compare results with the server's text loader and current serializers.
 
 Pass `migrate_players` a complete, trusted export of logical lib-relative keys
 and file contents, plus an `AtomicFileStore` rooted in an empty private scratch
-directory. Use a host that can read the original names. A Windows host can
-consume the exported entries without ever opening a device name. Keep the
+directory. Use a host that can store the original names. Windows cannot store a
+name it reserves, so there an export with one is refused as a whole. Keep the
 export, original saves, account credentials and diagnostic manifests private.
 The importer holds the export and staged outputs in memory.
 
@@ -446,14 +446,19 @@ The importer holds the export and staged outputs in memory.
   to the referring account. Position zero means no specific input. A destination
   failure returns a storage error and clears the input diagnostic. Reconcile all
   unclaimed files, including archived deletions in `players/ZZZ`, before import.
-* Use `accounts/u-<email>/account.json` and sibling
-  `u-<character>.<asset>.json` files. Vaults live in
-  `vaults/u-<account>/vault_<side>.json`. Normalize using legacy ASCII case
-  rules and prefix **every** key, including `aux`, `con.smith@example.com` and
-  existing `u-` names. Strip one prefix to recover the normalized key.
-  Percent signs are literal. Email keys take at most 102 bytes with the prefix,
-  account and character keys at most 22 before suffixes. Allow room for the
-  root, suffixes and reservation directories in host path limits.
+* Use the game's folders: `accounts/<bucket>/<email>/account.json`, with
+  `<character>.<asset>.json` and `vault_<side>.json` beside it. Normalize using
+  legacy ASCII case rules. Percent signs are literal. Email keys take at most 100
+  bytes, character keys at most 20 before suffixes. Allow room for the root,
+  suffixes and reservation directories in host path limits.
+* Read gear where the account's `object_path` says, which can be a subfolder of the
+  account's folder. Save it at the usual path, and update the account and remove the
+  old file in the same batch. The server does the same, and it also resets the path on
+  every account write without moving the file, so gear left in a subfolder gets lost.
+* The game accepts names that Windows reserves, such as `aux` or
+  `con.smith@example.com`. Open the store with `KeyRules::GAME_FOLDERS` to accept
+  them. Windows itself still refuses them. The default, `KeyRules::PORTABLE`,
+  refuses them everywhere.
 * Validate all inputs and publish create-only in one batch. Migration sidecars
   are opaque backups. Identical completed reruns are safe. Any incomplete or
   mixed destination requires inspection. Keep the old writer and original
@@ -498,7 +503,7 @@ reference in the merged history. Keys identify the account and character name.
 Before reusing a name, the host must cancel pending saves for the old character
 or verify the expected persistent ID under exclusive access before staging.
 Deletion includes all four files. Archives use
-`archive/<player-id>/accounts/u-<email>/u-<character>.<asset>.json`. Reusing a
+`archive/<player-id>/` followed by the file's usual path. Reusing a
 name with a new ID keeps both archives. Repeating the same archive key fails.
 
 `persistence_codec` reads JSON through `json::JsonReader`, which decides the grammar. It adds a

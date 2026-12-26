@@ -795,7 +795,7 @@ TEST_F(CharacterRepositoryTest, ABankTransactionStoresTheVaultAndTheCharacterInO
     EXPECT_EQ(world.stores.batches, 1);
     ASSERT_EQ(records().vaults.size(), 1u);
     EXPECT_EQ(records().vaults.begin()->first,
-        "first/" + std::to_string(static_cast<int>(VaultStore::Side::DARK)));
+        FIRST_EMAIL + "/" + std::to_string(static_cast<int>(VaultStore::Side::DARK)));
     EXPECT_EQ(records().vaults.begin()->second.coins, 23);
     EXPECT_EQ(records().inventories[FIRST_EMAIL + "/aragorn"].gold, 27);
     EXPECT_EQ(repository.find_player("aragorn")->level, 11);

@@ -17,6 +17,12 @@ enum class FileAccess {
     GROUP_READ_WRITE // Owner and group read and write (0660).
 };
 
+// Which names a store accepts for its files and folders.
+enum class KeyRules {
+    PORTABLE, // Refuse names that any supported system reserves.
+    GAME_FOLDERS // Also accept device names such as "aux", unless this host reserves them.
+};
+
 // How one write is published: permissions, parent creation and overwrite policy.
 struct WriteOptions {
     FileAccess access = FileAccess::PRIVATE; // Applied before publication.
@@ -50,16 +56,16 @@ struct Reservation {
 // Binary file storage under an existing absolute lib root. The host owns the tree
 // exclusively during operations and keeps the logger alive for this store's lifetime.
 // Use a physical root with trusted parents and private inherited permissions (including
-// Windows ACLs). Keys use printable ASCII components without reserved device names,
-// wildcards, ~, trailing dots or spaces, or the .rots-txn- prefix. Any other key, and any
-// symbolic link in a key's path, fails with INVALID_ARGUMENT. Replacing a regular file leaves
+// Windows ACLs). Keys use printable ASCII components without wildcards, ~, trailing dots or
+// spaces, or the .rots-txn- prefix. KeyRules decides about reserved device names. Any other key,
+// and any symbolic link in a key's path, fails with INVALID_ARGUMENT. Replacing a regular file leaves
 // other hard links intact.
 class AtomicFileStore final : public storage_ports::TransactionCoordinator {
 public:
     // Root validation is deferred to disk operations, which can fail.
     // Keep the optional synchronous issue sink alive as long as the store and its guards.
     AtomicFileStore(std::filesystem::path lib_root, diagnostic_log::DiagnosticLogger& logger,
-        FileIssueSink* sink = nullptr);
+        FileIssueSink* sink = nullptr, KeyRules key_rules = KeyRules::PORTABLE);
     AtomicFileStore(const AtomicFileStore&) = delete;
     AtomicFileStore& operator=(const AtomicFileStore&) = delete;
 
@@ -122,6 +128,7 @@ private:
     std::filesystem::path root; // Absolute caller-selected data directory.
     diagnostic_log::DiagnosticLogger& diagnostics; // Borrowed synchronous failure sink.
     FileIssueSink* issues; // Optional borrowed receiver for typed failures.
+    KeyRules rules; // Which names every read, listing and write accepts.
 };
 
 } // namespace rots::storage_fs
