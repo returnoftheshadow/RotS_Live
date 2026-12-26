@@ -2267,7 +2267,12 @@ int process_input(struct descriptor_data* t)
             }
 
             if (flag) {
-                sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
+                if (t->connected == CON_PLYNG) {
+                    sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
+                } else {
+                    // The line may be a password: do not show it.
+                    strcpy(buffer, "Line too long.\n\r");
+                }
                 int trunc_wtd_result = write_to_descriptor(t->descriptor, buffer);
                 if (trunc_wtd_result == -1)
                     return (-1);

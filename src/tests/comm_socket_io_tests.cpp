@@ -488,6 +488,37 @@ TEST(ProcessInput, SkipsTheRestOfAFinishedLineThatIsTooLong)
     EXPECT_EQ(connection.next_queued_line(), "");
 }
 
+// The line may be a password, which must not appear on the player's screen or in their client's log.
+TEST(ProcessInput, DoesNotShowALineThatIsTooLongOutsideTheGame)
+{
+    for (const int connection_state : { CON_NME, CON_PWDNRM, CON_ACCTPWD, CON_ACCTFORGOTNEW, CON_SLCT }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.descriptor.connected = connection_state;
+        socket.queue_input(std::string(280, 'b') + "\n");
+
+        EXPECT_EQ(process_input(&connection.descriptor), 1) << "connection state " << connection_state;
+
+        EXPECT_EQ(socket.written(), "Line too long.\n\r") << "connection state " << connection_state;
+        EXPECT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'))
+            << "connection state " << connection_state;
+    }
+}
+
+TEST(ProcessInput, ShowsWhatIsKeptOfALineThatIsTooLongInTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input(std::string(280, 'b') + "\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    const std::string kept_line(MAX_INPUT_LENGTH - 2, 'b');
+    EXPECT_EQ(socket.written(), "Line too long.  Truncated to:\n\r" + kept_line + "\n\r");
+    EXPECT_EQ(connection.next_queued_line(), kept_line);
+}
+
 // Tests that send many lines: process_input() reopens its command log every 200 lines, so these
 // tests give it one in a temporary folder.
 class ProcessInputLineLimit : public ::testing::Test {
