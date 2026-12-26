@@ -691,8 +691,9 @@ fixtures are found as below, so a branch that adds an area edits no shared list 
 - **Boot after every change**: the check catches layout and order, but only the server's loaders
   catch a field they misread. The boot check is `test_boot.py`, and every other scenario booting,
   failing on any `SYSERR`, crash or missing login prompt.
-- **Rooms and light**: every room so far is `SECT_INSIDE` without `INDOORS`, so `OUTSIDE()` is
-  true and no room is ever sunlit (SKILL.md, "Read the behaviour in the code"). A `DARK` room is
+- **Rooms and light**: every room so far is `SECT_INSIDE`, so no room is ever sunlit (SKILL.md,
+  "Read the behaviour in the code"). `OUTSIDE()` is true in all of them but zone 28's, which have
+  `INDOORS`. A `DARK` room is
   dark unless something in it gives light; the test world has no light object.
 - **One speaking hear-script mob per room**: `do_say` (`act_comm.cpp`) runs every other mob's
   `ON_HEAR_SAY` script inside the say, so two mobs that speak when they hear speech answer each

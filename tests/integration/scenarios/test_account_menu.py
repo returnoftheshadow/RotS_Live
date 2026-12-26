@@ -38,6 +38,7 @@ from rots_harness.accounts import (
     WRONG_PASSWORD,
     account_connection,
     account_show_characters,
+    choose_character,
     closes_within,
     new_name_answer,
     playing_connection,
@@ -308,10 +309,7 @@ def start_new_character(connection: GameSession) -> None:
 def select_leaver(connection: GameSession) -> None:
     """Sign in and select LEAVER, up to its character menu."""
     sign_in(connection)
-    connection.send_line(ACCOUNT_MENU_PLAY)
-    connection.expect([CHARACTER_CHOICE_PROMPT])
-    connection.send_line(LEAVER.name)
-    connection.expect([CHARACTER_MENU_PROMPT])
+    choose_character(connection, LEAVER.name)
 
 
 def exhaust_passwords(connection: GameSession) -> list[str]:

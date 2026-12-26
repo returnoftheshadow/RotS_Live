@@ -19,7 +19,17 @@ from pathlib import Path
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE, ServerHandle
 from rots_harness.legacy_files import LegacyCharacter
-from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
+from rots_harness.session import (
+    ACCOUNT_MENU_PLAY,
+    ACCOUNT_MENU_PROMPT,
+    CHARACTER_CHOICE_PROMPT,
+    CHARACTER_MENU_ENTER,
+    CHARACTER_MENU_PROMPT,
+    ENTER_GAME_REPLY,
+    LOGIN_PASSWORD_PROMPT,
+    GameSession,
+    ends_with_prompt,
+)
 
 # The account menu's create-a-new-character choice (show_account_menu, interpre.cpp).
 ACCOUNT_MENU_NEW_CHARACTER = "4"
@@ -219,6 +229,33 @@ def open_account_menu(connection: GameSession, email: str, password: str) -> str
     connection.expect([LOGIN_PASSWORD_PROMPT])
     connection.send_line(password)
     return connection.expect([ACCOUNT_MENU_PROMPT])
+
+
+def choose_character(connection: GameSession, name: str) -> str:
+    """Pick the character called name from the account menu, asserting its character menu appears.
+
+    Return what is read from the choice up to that menu's prompt.
+    """
+    connection.send_line(ACCOUNT_MENU_PLAY)
+    connection.expect([CHARACTER_CHOICE_PROMPT])
+    connection.send_line(name)
+    reply = connection.expect([CHARACTER_MENU_PROMPT, CHARACTER_CHOICE_PROMPT, ACCOUNT_MENU_PROMPT])
+    assert CHARACTER_MENU_PROMPT in reply, reply
+    return reply
+
+
+def enter_from_character_menu(connection: GameSession) -> str:
+    """Enter the game from the character menu, asserting the game lets the character in.
+
+    Return what is read up to the prompt after the arrival. The session does not count as logged
+    in, so the server fixture does not quit it.
+    """
+    connection.send_line(CHARACTER_MENU_ENTER)
+    arrival = connection.expect([ENTER_GAME_REPLY, CHARACTER_MENU_PROMPT, ACCOUNT_MENU_PROMPT])
+    assert ENTER_GAME_REPLY in arrival, arrival
+    if not ends_with_prompt(arrival):
+        arrival += connection.wait_for_prompt(after=ENTER_GAME_REPLY).text
+    return arrival
 
 
 def new_name_answer(connection: GameSession, name: str) -> str:
