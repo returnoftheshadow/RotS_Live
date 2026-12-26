@@ -247,19 +247,11 @@ namespace {
         return { };
     }
 
-    // Succeed for an ID in the legacy range or already issued. Abort the batch for any other
-    // ID, or when the issued range cannot be read.
-    StoreStatus issued(const AtomicFileStore& files, TransactionGuard& batch, std::uint64_t number)
+    // Succeed for a player ID the server can hold. Abort the batch for a higher one.
+    StoreStatus fits_server(TransactionGuard& batch, std::uint64_t player_id)
     {
-        if (number > detail::LEGACY_LIMIT) {
-            const StoreResult<std::uint64_t> limit = detail::high_water(files);
-            if (!limit) {
-                return reject(batch, *limit.error());
-            }
-
-            if (number > *limit.value()) {
-                return reject(batch, StoreError::CONFLICT);
-            }
+        if (player_id > detail::LEGACY_LIMIT) {
+            return reject(batch, StoreError::CONFLICT);
         }
         return StoreStatus::success({ });
     }
@@ -441,7 +433,7 @@ StoreStatus PlayerFiles::save_character(
     const std::uint64_t character_id = character.persistent_id.value();
     const std::uint64_t owner = referenced_id(character.owner);
     const std::uint64_t largest = std::max(character_id, owner);
-    const StoreStatus allowed = issued(files, batch, largest);
+    const StoreStatus allowed = fits_server(batch, largest);
     if (!allowed) {
         return allowed;
     }
@@ -458,7 +450,7 @@ StoreStatus PlayerFiles::save_inventory(
         return reject(batch, *character.error());
     }
     const std::uint64_t loader = detail::largest_loader(inventory);
-    const StoreStatus allowed = issued(files, batch, loader);
+    const StoreStatus allowed = fits_server(batch, loader);
     if (!allowed) {
         return allowed;
     }
@@ -758,7 +750,7 @@ StoreStatus PlayerFiles::save_vault(TransactionGuard& batch,
         return reject(batch);
     }
     const std::uint64_t loader = detail::largest_loader(vault);
-    const StoreStatus allowed = issued(files, batch, loader);
+    const StoreStatus allowed = fits_server(batch, loader);
     if (!allowed) {
         return allowed;
     }
@@ -800,7 +792,7 @@ StoreStatus PlayerFiles::append(
         const std::uint64_t victim = referenced_id(event.victim);
         largest = std::max(largest, victim);
     }
-    const StoreStatus allowed = issued(files, batch, largest);
+    const StoreStatus allowed = fits_server(batch, largest);
     if (!allowed) {
         return allowed;
     }

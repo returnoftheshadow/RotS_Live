@@ -398,6 +398,7 @@ take one of their names.
 | `accounts/` | Required, with the same letter folders and `ZZZ`, which holds accounts whose email does not start with a letter. A damaged account, a damaged vault or an account folder without its `account.json`, even an empty one, refuses the whole import, because its characters could look unowned. |
 | `plrobjs/`, `exploits/` | Required, with the same letter folders as `players/`. Without them characters would lose their belongings or history. |
 | `players/ZZZ/`, `plrobjs/ZZZ/`, `exploits/ZZZ/`, `legacy_archive/` | Counted, never opened, and may be missing. |
+| `misc/highest_player_id` | Not read or written by the import. Keep it in the copy, because you must [carry it over](#carry-over-the-highest-player-id) afterwards. |
 
 #### Missing folders
 
@@ -561,6 +562,37 @@ your snapshot.
 
 A power failure right after the run can lose files the tool reported as written. Run
 `sync`, and keep the snapshot until the result is backed up.
+
+#### Carry over the highest player ID
+
+**Do this before any program creates a character on the result.** The game keeps the
+highest player ID ever used in `misc/highest_player_id`. The import does not write that
+file, and leaves out deleted and held characters. Without it, their IDs can be given to new
+characters.
+
+The file must hold one number from 1 to 2147483646. Look at it, then copy it as the user who
+ran the import. The game must run as that user too. If another user will run it, change the
+owner of the whole result, this file included, before the game starts.
+
+```sh
+cat "${snapshot:?}/misc/highest_player_id"
+mkdir -p -m 700 "${run:?}/result/misc" &&
+    cp "${snapshot:?}/misc/highest_player_id" "${run:?}/result/misc/highest_player_id"
+```
+
+**Do not repeat this step once a program has used the result.** The number there can be higher
+by then, and copying the old one over it lowers it.
+
+- If the live game has run since the copy was made, its record can be higher. Use the higher
+  number, and never a lower one.
+- If the copy has no such file, or a damaged one, look for it in the original and its newest
+  backup. If there is none, write a number well above any player ID you know of. No command
+  finds the highest one yet. The third number in a name in `players/`, such as 42 in
+  `bob.5.1.42.17.0`, is a player ID: take the highest you see there and add a wide margin,
+  such as 100000. Deleted characters' files in `players/ZZZ/` do not show theirs. The result
+  must not be above 2147483646.
+
+#### Exit codes
 
 Exit codes and recovery are the same as for the
 [operational import](#decide-what-to-do-next).
