@@ -67,6 +67,11 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | The harness account's email and password | `characters.HARNESS_EMAIL`, `characters.HARNESS_PASSWORD`; its email prompt is `launcher.LOGIN_EMAIL_PROMPT` |
 | Log a character in | `server.login(name)` (`HarnessServer`) |
 | Quit and log the same character in again | `session = server.relog(session)` |
+| Stop the server, checked, to work on its lib; `server.restart()` boots the next one, or the test ends stopped | `server.stop()` |
+| The path a program of the repository sees for a file, for an argument that must be absolute | `server.launcher.program_path(path)` |
+| Rent at the harness innkeeper, ending the character's play | `inn.rent(session)` |
+| The lines a command shows, without prompts and the innkeeper's random actions (`inn.INNKEEPER_ACTION_START`) | `player_views.lines_shown(session, line)` |
+| The commands whose lines changed between two visits | `player_views.views_that_differ(before, after)` |
 | Run game hours (needs `@pytest.mark.schedule`) | `server.advance_hours(hours)` |
 | Run hours and read what arrived | `server.text_after_hours(session, hours, expected_marker, settle=)` |
 
@@ -107,6 +112,9 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | The harness account's record | `saved_files.stored_account(server.lib_dir)`, `saved_files.HARNESS_ACCOUNT_FILE`, `saved_files.HARNESS_ACCOUNT_FOLDER` |
 | Any account's folder or record, by email | `saved_files.folder_of_account(lib_dir, email)`, `saved_files.record_of_account(lib_dir, email)` |
 | A character's saved file | `saved_files.account_file(lib_dir, name, kind)`, kinds `saved_files.CHARACTER_FILE_KINDS` |
+| A character's three saved files and the account's preferences, parsed | `saved_files.read_saved_character(lib_dir, name)` returns a `SavedCharacter` |
+| The fields two saves differ in | `saved_files.unexplained_differences(first, second, allowed)`, with `saved_files.ALLOWED_ON_EVERY_PATH` for the clock's fields and `AllowedDifference(path, reason)` for more |
+| A character in the old players/, plrobjs/ and exploits/ formats | `legacy_files.write_legacy_character(lib_dir, legacy_files.LegacyCharacter(...))`, with `LegacyItem` and `LegacyExploit`; its folder is `legacy_files.letter_folder(name)` |
 | Saved wear positions | `saved_files.saved_wear_positions(lib_dir, name)`, `saved_files.HEAD_WEAR_POSITION`, `saved_files.CARRIED_WEAR_POSITION` |
 
 ### Shaping editors
@@ -165,6 +173,9 @@ needs it, move it to the module whose docstring covers it and import it in both:
 | Casting | `casting` |
 | Account connections and account-menu text | `accounts` |
 | Files the server saved | `saved_files` |
+| Files in the old formats | `legacy_files` |
+| The harness innkeeper | `inn` |
+| Comparing what a character's commands show | `player_views` |
 | Shaping-editor facts | `shaping` |
 | A test character two files declare | `characters` |
 

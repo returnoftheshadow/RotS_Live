@@ -187,6 +187,10 @@ class InlineFunctionsTest(unittest.TestCase):
 
     def test_rejects_an_unusable_build(self) -> None:
         self.assertIn("No production objects", self.run_check()[1])
+        self.compile("optimized.cpp", "int optimized() { return 1; }\n", "-O2")
+        self.compile("plain.cpp", "int plain() { return 1; }\n")
+        self.assertIn("ROTS_LIBRARY_OPTIMIZATION=-O0", self.run_check()[1])
+        self.entries.clear()
         self.compile_two_bodies()
         first = self.build / "0.o"
         subprocess.run(["strip", "--strip-debug", first], check=True)

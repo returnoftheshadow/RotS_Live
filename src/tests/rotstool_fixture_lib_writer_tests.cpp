@@ -500,16 +500,18 @@ TEST_F(RotstoolFixtureLibWriter, RefusesALibThatIsNotADirectory)
     EXPECT_EQ(entry_names_in(lib), std::set<std::string>({ "plain-file" }));
 }
 
-TEST_F(RotstoolFixtureLibWriter, RemovesTheAccountWhenAPartWayStepFails)
+// The writer makes every character in memory before it writes the first file. Removing files after a
+// failed write is tested by FixtureStorageOfflineTests in rotstool_private_publication_tests.cpp.
+TEST_F(RotstoolFixtureLibWriter, WritesNothingWhenASecondCharacterCannotBeMade)
 {
-    // The maker refuses level 0, after the account and the first character are on disk.
+    // The maker refuses level 0.
     const FixtureSpec spec = make_spec(writer_email, { make_character("Testfirst", 5), make_character("Testsecond", 0) });
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
     EXPECT_FALSE(write_fixtures_to_lib(spec, lib, fixture_now, written, error_message));
     EXPECT_NE(error_message.find("Testsecond"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_FALSE(path_exists(account_directory("U-Z", writer_email)));
+    EXPECT_EQ(entry_names_in(lib), std::set<std::string> { });
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesAnUnreadableAccountWithoutReplacingItOrAllocatingIds)
@@ -548,15 +550,15 @@ TEST_F(RotstoolFixtureLibWriter, ReservesTheNameOfALinkedCharacterWithoutAFile)
     EXPECT_EQ(written.front().idnum, FIRST_FIXTURE_IDNUM + 1);
 }
 
-TEST_F(RotstoolFixtureLibWriter, RollsBackASecondCharacterWriteRefusalWithoutChangingTheNeighbouringAccount)
+TEST_F(RotstoolFixtureLibWriter, WritesNothingBesideAnotherAccountWhenASecondNameIsInvalid)
 {
     const FixtureSpec existing = make_spec(writer_email, { make_character("Neighbour", 5) });
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
     ASSERT_TRUE(write_fixtures_to_lib(existing, lib, fixture_now, written, error_message)) << error_message;
 
-    // Bypass the CLI parser to reach the account writer's own character name check after
-    // the first character and its support files have been written into the same bucket.
+    // The CLI parser refuses such a name first, so this reaches the writer's own check. The new
+    // account would share its letter folder with the existing one.
     const FixtureSpec spec = make_spec("writer2@example.com", { make_character("Valid", 5), make_character("Bad!", 5) });
     expect_unchanged_after_refusal(spec, "Could not write Bad!'s character file: Character names may only contain");
 }

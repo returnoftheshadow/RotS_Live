@@ -1062,9 +1062,10 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyListAndRestoreSupportUnlinkWrit
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
 
     // Restore --unlink rollback removes copied legacy files if unlink fails.
-    const std::string delete_pending = account::account_character_player_path(".", ACCOUNT_NAME, "celeborn") + ".delete-pending";
-    create_directory_checked(delete_pending);
-    write_bytes_file(std::filesystem::path(delete_pending) / "blocker", "x");
+    const std::filesystem::path account_folder
+        = account::account_character_directory(".", ACCOUNT_NAME, "celeborn");
+    const std::filesystem::path blocked_file = account_folder / "account.json.tmp";
+    write_bytes_file(blocked_file / "blocker", "x");
     out.str("");
     err.str("");
     EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "celeborn" }, out, err),
@@ -1074,7 +1075,7 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyListAndRestoreSupportUnlinkWrit
     EXPECT_FALSE(path_exists_no_throw(fixture.object_file));
     EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file));
     std::error_code remove_error;
-    std::filesystem::remove_all(delete_pending, remove_error);
+    std::filesystem::remove_all(blocked_file, remove_error);
     ASSERT_FALSE(remove_error) << remove_error.message();
 
     // Restore with --unlink copies originals back, preserves bytes/mtime, unlinks account, and keeps archive.
@@ -1809,9 +1810,11 @@ TEST_F(LegacyMigrationArchiveTest, FailedRestoreUnlinkPutsFilesLeftBySavesBack)
     ASSERT_FALSE(remove_error) << remove_error.message();
 
     // A failed unlink removes the restored files, puts the saved objects back and keeps the backup.
-    const std::filesystem::path delete_pending
-        = account::account_character_player_path(".", ACCOUNT_NAME, "faramir") + ".delete-pending";
-    write_bytes_file(delete_pending / "blocker", "x");
+    // A folder in the way of account.json.tmp fails it before account.json is replaced.
+    const std::filesystem::path account_folder
+        = account::account_character_directory(".", ACCOUNT_NAME, "faramir");
+    const std::filesystem::path blocked_file = account_folder / "account.json.tmp";
+    write_bytes_file(blocked_file / "blocker", "x");
     err.str("");
     EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
         rotstool::EXIT_CODE_FAILURE);
@@ -1820,7 +1823,7 @@ TEST_F(LegacyMigrationArchiveTest, FailedRestoreUnlinkPutsFilesLeftBySavesBack)
     EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file));
     expect_archived_file_matches(fixture.object_file, played_object_bytes, played_mtime);
     EXPECT_EQ(find_account_backups("faramir").size(), 1u);
-    std::filesystem::remove_all(delete_pending, remove_error);
+    std::filesystem::remove_all(blocked_file, remove_error);
     ASSERT_FALSE(remove_error) << remove_error.message();
 
     // A set-aside file from an interrupted run refuses the restore and is left alone.

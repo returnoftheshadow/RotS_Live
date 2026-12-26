@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -321,16 +322,27 @@ namespace {
 
     private:
         // Record key as a target. Returns false if it equals, contains or lies inside an earlier
-        // one. ASCII case is ignored, so every host gives the same answer.
+        // one, ignoring ASCII case, or if a folder it is in differs only in case from one of an
+        // earlier target. So every host gives the same answer.
         bool claim_target(const disk::path& key)
         {
+            std::string spelled;
             std::string folded;
             for (const disk::path& component : key) {
+                if (!spelled.empty()) {
+                    const auto folder = folders.emplace(folded, spelled).first;
+                    if (folder->second != spelled) {
+                        return false;
+                    }
+                }
+
                 const EntryName native = component.native();
                 for (const disk::path::value_type unit : native) {
                     const auto character = static_cast<char>(unit);
+                    spelled.push_back(character);
                     folded.push_back(ascii::to_lower(character));
                 }
+                spelled.push_back('/');
                 folded.push_back('/');
                 if (targets.count(folded)) {
                     return false;
@@ -351,6 +363,8 @@ namespace {
         diagnostic_log::DiagnosticLogger& diagnostics; // Synchronous host sink.
         FileIssueSink* issues; // Same optional observer as the owning coordinator.
         std::set<std::string> targets; // Folded keys, each component ending in '/'.
+        // Every folder the targets are in, as first spelled, by its folded key.
+        std::map<std::string, std::string> folders;
         std::vector<detail::Replacement> changes; // Ordered payloads owned by this guard.
         bool aborted = false; // A staging error forbids partial commit.
         bool closed = false; // A commit attempt consumes the batch.

@@ -9,6 +9,7 @@
 #include "db.h" /* For buf2 and struct reset_com */
 #include "freed_watch.h"
 #include "handler.h" /* For FOLLOW_MOVE */
+#include "perf_monitor.h"
 #include "pkill.h" /* For pkill_get_XXX_fame() */
 #include "script.h" /* For release_char_script_state */
 #include "structs.h" /* For struct owner_list */
@@ -517,6 +518,7 @@ void zone_update(void)
     // Dequeue and reset at most one zone per call to spread reset work across pulses.
     // History: history/zone.md#zone-update-dequeue-for-loop
     for (update_u = reset_q.head; update_u; update_u = update_u->next) {
+        const PerfActionScope timed_reset = PerfActionScope::for_zone(zone_table[update_u->zone_to_reset].number);
         reset_zone(update_u->zone_to_reset);
         vmudlog(CMP, "Automatic zone reset: zone #%d, %s.",
             zone_table[update_u->zone_to_reset].number,

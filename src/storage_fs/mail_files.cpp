@@ -1,6 +1,6 @@
 #include "rots/storage_fs/mail_files.h"
 #include "operational_files.h"
-#include "rots/persistence_codec/mail_codec.h"
+#include "rots/staff_codecs/mail_codec.h"
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,7 +25,7 @@ namespace {
                 return false;
             }
 
-            const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(letter.recipient_name);
+            const staff_codecs::Result<std::string> folded = staff_codecs::folded_name(letter.recipient_name);
             const std::string_view expected_name = std::get<std::string_view>(recipient);
             if (!folded || *folded.value() != expected_name) {
                 return false;
@@ -47,7 +47,7 @@ std::filesystem::path mailbox_key(MailStore::Recipient recipient)
     }
 
     const std::string_view name = std::get<std::string_view>(recipient);
-    const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(name);
+    const staff_codecs::Result<std::string> folded = staff_codecs::folded_name(name);
     if (!folded || *folded.value() != name) {
         return { };
     }
@@ -76,7 +76,7 @@ StoreResult<MailFiles::Records> MailFiles::load_mailbox(Recipient recipient) con
         return StoreResult<Records>::failure(StoreError::INVALID_ARGUMENT);
     }
 
-    StoreResult<persistence_codec::MailRecords> loaded = detail::load_records<Records>(storage, key, limit, persistence_codec::decode_mailbox);
+    StoreResult<staff_codecs::MailRecords> loaded = detail::load_records<Records>(storage, key, limit, staff_codecs::decode_mailbox);
     if (loaded && !belongs_to(recipient, *loaded.value())) {
         return StoreResult<Records>::failure(StoreError::CORRUPT_DATA);
     }
@@ -89,7 +89,7 @@ StoreStatus MailFiles::save_mailbox(TransactionGuard& batch, Recipient recipient
     if (key.empty() || !belongs_to(recipient, records)) {
         return detail::invalid_save(batch);
     }
-    return detail::stage_records(storage, batch, key, records, limit, policy, persistence_codec::encode_mailbox);
+    return detail::stage_records(storage, batch, key, records, limit, policy, staff_codecs::encode_mailbox);
 }
 
 } // namespace rots::storage_fs

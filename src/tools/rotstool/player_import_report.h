@@ -25,7 +25,7 @@ public:
     // Record a fixed reason with static lifetime.
     void reject(std::string_view reason) noexcept;
     // Record why the snapshot could not be read.
-    void reject(const PlayerSnapshotReader::Problem& problem) noexcept;
+    void reject(const std::vector<PlayerSnapshotReader::Problem>& problems) noexcept;
     // Record why no plan could be made. snapshot supplies the file's name.
     void reject(const rots::storage_fs::PlayerImportRefusal& refusal,
         const std::vector<rots::storage_fs::SnapshotFile>& snapshot) noexcept;

@@ -523,6 +523,13 @@ class ServerLauncher:
         """
         raise NotImplementedError
 
+    def program_path(self, host_path: Path) -> str:
+        """Return the absolute path a program this launcher runs sees for host_path.
+
+        For an argument that must be an absolute path, such as an import's source.
+        """
+        raise NotImplementedError
+
     def build_hint(self) -> str:
         """Return the command that builds the programs where this launcher runs them."""
         return BUILD_COMMAND
@@ -583,6 +590,10 @@ class LocalProcessLauncher(ServerLauncher):
                 "--random-seed", str(seed), "-d", str(lib_dir), str(port),
             ]
         return [str(self._repo_root / self._binary_relative), "--random-seed", str(seed), "-d", str(lib_dir), str(port)]
+
+    def program_path(self, host_path: Path) -> str:
+        """See ServerLauncher.program_path: a local program sees the host's own paths."""
+        return str(host_path.resolve())
 
     def environment(self) -> dict[str, str]:
         """Return PATH, HOME and whichever sanitizer variables the host sets; nothing else."""
@@ -699,6 +710,10 @@ class DockerComposeLauncher(ServerLauncher):
                 f"{host_path} is outside the repository at {self._repo_root}; the container cannot see it"
             ) from outside
         return "/rots/" + relative.as_posix()
+
+    def program_path(self, host_path: Path) -> str:
+        """See ServerLauncher.program_path; raises ValueError for a path outside the repository."""
+        return self.container_path(host_path)
 
     def build_hint(self) -> str:
         """Return the build command run inside the compose service, where the i386 toolchain is."""

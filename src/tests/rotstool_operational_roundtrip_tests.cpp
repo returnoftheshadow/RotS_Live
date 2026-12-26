@@ -1,5 +1,5 @@
 #include "../storage_fs/tests/storage_fixture.h"
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "rots/storage_fs/ban_files.h"
 #include "rots/storage_fs/board_files.h"
 #include "rots/storage_fs/mail_files.h"
@@ -28,7 +28,7 @@
 // and saving what they load must reproduce every published file, board projections included.
 namespace rotstool::operational {
 namespace {
-    using namespace rots::persistence_codec;
+    using namespace rots::staff_codecs;
     using namespace rots::storage_fs;
     using rots::storage_fs::testing_support::NEW_WITH_PARENTS;
     using rots::storage_ports::MailStore;
@@ -400,6 +400,10 @@ namespace {
         ASSERT_NO_FATAL_FAILURE(write_fixture(mail_path, mail));
         std::string kills = legacy_kill(2000, 42, 7);
         kills += legacy_kill(1000, 7, 42);
+        constexpr std::int32_t NO_PLAYER = 0;
+        kills += legacy_kill(1500, NO_PLAYER, 42);
+        kills += legacy_kill(1600, 7, NO_PLAYER);
+        kills += legacy_kill(1700, NO_PLAYER, NO_PLAYER);
         const disk::path kills_path = misc / "pklist";
         ASSERT_NO_FATAL_FAILURE(write_fixture(kills_path, kills));
         const disk::path bans_path = misc / "badsites";
@@ -413,7 +417,7 @@ namespace {
         EXPECT_EQ(counts.posts, 2u);
         EXPECT_EQ(counts.mailboxes, 2u);
         EXPECT_EQ(counts.letters, 2u);
-        EXPECT_EQ(counts.kills, 2u);
+        EXPECT_EQ(counts.kills, 5u);
         EXPECT_EQ(counts.bans, 2u);
         const std::map<std::string, std::string> copied = files_under(copy);
         EXPECT_EQ(copied.size(), 7u);

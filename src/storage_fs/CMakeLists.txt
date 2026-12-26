@@ -8,8 +8,8 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(storage_fs
     LAYER 2
-    PUBLIC_DEPENDS storage_ports diagnostic_log persistence_codec outcome
-    PRIVATE_DEPENDS world_codecs storage_keys text_formatting
+    PUBLIC_DEPENDS storage_ports diagnostic_log legacy_player_codec outcome
+    PRIVATE_DEPENDS persistence_codec staff_codecs world_codecs storage_keys text_formatting
     SOURCES
         world_files.cpp
         player_files.cpp
@@ -34,3 +34,7 @@ rots_leaf(storage_fs
         tests/player_import_plan_tests.cpp
         tests/player_roster_tests.cpp
 )
+
+if(TARGET rots_storage_fs_test_objects)
+    target_link_libraries(rots_storage_fs_test_objects PRIVATE RotS::persistence_codec)
+endif()

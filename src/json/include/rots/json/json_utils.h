@@ -51,6 +51,18 @@ inline JsonStatus callback_failure(std::string_view message)
     return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, std::string(message) });
 }
 
+// Reports status through a bool result and an optional message, for functions whose callers expect
+// those. Returns true for success. out_message may be null; otherwise it receives the error's
+// message, or is emptied on success.
+inline bool report_status(const JsonStatus& status, std::string* out_message)
+{
+    if (out_message != nullptr) {
+        *out_message = status ? std::string() : status.error()->message;
+    }
+
+    return static_cast<bool>(status);
+}
+
 // Copies the parsed value into out_value and returns success, or forwards the parse error.
 template <class Value>
 inline JsonStatus assign_parsed(const JsonResult<Value>& parsed, Value& out_value)
@@ -100,6 +112,17 @@ public:
     JsonResult<std::int64_t> parse_int64();
     // Parses an unsigned base-10 integer; overflow or a sign leaves the cursor unchanged.
     JsonResult<std::uint64_t> parse_uint64();
+    // Each read_into parses the value at the cursor into out_value, using the parse method for that
+    // type, so the variable's type sets which JSON type and integer range are accepted. A failure
+    // returns that method's error and leaves out_value unchanged.
+    JsonStatus read_into(std::string& out_value);
+    JsonStatus read_into(bool& out_value);
+    JsonStatus read_into(int& out_value);
+    JsonStatus read_into(long& out_value);
+    // Takes std::int64_t wherever that type is not long.
+    JsonStatus read_into(long long& out_value);
+    JsonStatus read_into(std::uint64_t& out_value);
+    JsonStatus read_into(std::vector<std::string>& out_value);
     // Returns the unconsumed suffix of the input buffer.
     [[nodiscard]] std::string_view remaining() const { return input_text.substr(position); }
     // Parses a JSON array of strings into a vector.

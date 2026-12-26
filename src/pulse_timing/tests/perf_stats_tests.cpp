@@ -52,7 +52,8 @@ TEST(PerfWindow, AverageAndWorst)
     window.add(pulse_of(182 * MS), 30);
 
     EXPECT_EQ(window.pulses(), 3u);
-    EXPECT_EQ(window.average_us(), 62666);
+    EXPECT_EQ(window.average_us(), 3 * MS) << "Expected the slow pulse to be left out.";
+    EXPECT_EQ(window.slow_total_us(), 182 * MS);
     EXPECT_EQ(window.worst_us(), 182 * MS);
     EXPECT_EQ(window.worst_when(), 30);
 }
@@ -164,6 +165,49 @@ TEST(PerfWindow, StepAverageCountsOnlyPulsesItRan)
     EXPECT_EQ(window.step_average_us(PerfStep::AUTOSAVE), 40 * MS);
     EXPECT_EQ(window.step_worst_us(PerfStep::AUTOSAVE), 40 * MS);
     EXPECT_FALSE(window.step_ever_ran(PerfStep::MOBS));
+}
+
+TEST(PerfWindow, ASlowPulseIsLeftOutOfItsStepsAverageButNotItsWorst)
+{
+    PerfWindow window;
+    const int zones = static_cast<int>(PerfStep::ZONES);
+    PulseSample sample = pulse_of(3 * MS);
+    sample.step_us[zones] = 2 * MS;
+    sample.step_ran[zones] = true;
+    window.add(sample, 0);
+    sample.total_us = PERF_SLOW_US;
+    sample.step_us[zones] = 99 * MS;
+    window.add(sample, 0);
+
+    EXPECT_EQ(window.step_average_us(PerfStep::ZONES), 2 * MS);
+    EXPECT_EQ(window.step_runs(PerfStep::ZONES), 1u);
+    EXPECT_EQ(window.step_worst_us(PerfStep::ZONES), 99 * MS);
+}
+
+TEST(PerfWindow, AStepSeenOnlyInSlowPulsesRanButHasNoAverage)
+{
+    PerfWindow window;
+    const int zones = static_cast<int>(PerfStep::ZONES);
+    PulseSample sample = pulse_of(200 * MS);
+    sample.step_us[zones] = 199 * MS;
+    sample.step_ran[zones] = true;
+    window.add(sample, 0);
+
+    EXPECT_TRUE(window.step_ever_ran(PerfStep::ZONES));
+    EXPECT_EQ(window.step_average_us(PerfStep::ZONES), 0);
+    EXPECT_EQ(window.step_runs(PerfStep::ZONES), 0u);
+    EXPECT_EQ(window.average_us(), 0);
+}
+
+TEST(PerfWindow, LateStartsAreCountedApart)
+{
+    PerfWindow window;
+    window.add_late(300 * MS);
+    window.add_late(150 * MS);
+
+    EXPECT_EQ(window.late(), 2u);
+    EXPECT_EQ(window.late_worst_us(), 300 * MS);
+    EXPECT_EQ(window.pulses(), 0u);
 }
 
 TEST(PerfWindow, NegativeTimesCountAsZero)

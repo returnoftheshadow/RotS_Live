@@ -176,3 +176,5 @@ MOB_PORTER_SHORT_DESCRIPTION = "a porter"
 MOB_PRACTICE_DUMMY = 2404
 # MOB_PRACTICE_DUMMY's short description.
 MOB_PRACTICE_DUMMY_SHORT_DESCRIPTION = "a practice dummy"
+# Mob 2706 in mob/27.mob, the tawny warg: a mount (MOB_MOUNT) a character can lead or ride.
+MOB_TAWNY_WARG = 2706

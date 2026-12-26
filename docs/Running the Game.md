@@ -29,7 +29,23 @@ Each directory follows the structure created by `make setup`:
    - www
 ```
 
-### Deploying Code to Any Port
+### Deploying Code to Test and Live
+
+Use `scripts/deploy.py`. It backs up `src/`, uploads the source and help files, does a clean build and tags
+the commit. `--dry-run` shows every step without doing any. Its header lists the options.
+
+It also uploads `src/build_commit.h`, which tells the game which commit it was built from. `perf` and
+`lib/perf_history` show it, so that performance can be compared between versions.
+
+> [!WARNING] If you upload code by hand, delete `src/build_commit.h` on the server first, then run
+> `make clean` before you compile. Otherwise the game reports the commit of the last scripted deploy, and
+> its performance numbers are filed under the wrong version. Without the file the commit shows as unknown.
+
+> [!IMPORTANT] Never commit `build_commit.h`, and do not copy it from one port to another.
+
+### Deploying Code by Hand
+
+Read the warning above first.
 
 1. Upload the source via SFTP to the appropriate `src` directory.
 2. In `src`, move the previous code base into the `backup/` folder after running `make clean` to avoid stale files.

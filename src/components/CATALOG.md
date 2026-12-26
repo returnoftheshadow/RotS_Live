@@ -17,9 +17,9 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
+| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, the next word of a line, fill words, ordinals, the `time` report | Yes |
 | `typed_commands` | Decides how a typed line becomes a command number and the text its handler gets. | The game's command names, splitting a typed line, the `'` `;` `,` `/` shortcuts, the word a social is looked up by | Yes |
-| `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonWriter`, escaping, hex digits | Yes |
+| `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, escaping, quoting, integer text, hex digits | Yes |
 | `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
 | `color_palette` | Decides how colour codes and colour settings become escape sequences. | Shorthand and cube codes, colour slots, nearest ANSI colour | Yes |
 | `domain_ids` | Decides which record numbers may be mixed, by giving each kind its own type. | `PersistentId`, `ConnectionId`, `RoomVnum` | Types |
@@ -31,7 +31,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `clocks` | Decides how time is read and measured, and how often the crash-save runs. | `Clock`, `WorldClock`, `LapTimer`, the crash-save timer | Yes |
-| `pulse_timing` | Decides how the time a game pulse takes is counted, what makes it slow or a hang, and how the performance timer's figures are worded. | Pulse steps and totals, the 99% figure, `PERF:` lines for pulses and the network, history rows, the `perf` screen, which script is running | Yes |
+| `pulse_timing` | Decides how the time a game pulse takes is counted, what makes it slow or a hang, and how the performance timer's figures are worded. | Pulse steps and totals, the 99% figure, `PERF:` lines for pulses, late wake-ups and the network, history rows, the `perf` and `perf days` screens, which script is running | Yes |
 | `dice` | Decides where random draws come from, so game rules can run from a fixed seed. | `RandomSource`, seeded and `std::rand` streams | Yes |
 | `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors, a connection's round-trip time | Yes |
 | `diagnostic_log` | Decides how a library reports a problem without knowing where logs go. | `DiagnosticLogger`, `NullLogger`, `ScopedLogOnce` | Yes |
@@ -52,8 +52,11 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, reading `name.level.race.id.time.flags`, names every system can store | Yes |
-| `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records | Types |
-| `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, the player ID in a damaged legacy save, the board list and its web pages | Partly: `old_enchantments.h` |
+| `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records, and the `Result` and `CodecError` their codecs return | Types |
+| `persistence_codec` | Decides how accounts, characters and their belongings become JSON files and back without losing what the file already held. | Account, character, gear, vault, exploit and claim codecs (`player_codec.h`), the saved names of flags and colour slots (`saved_names.h`) | Offline |
+| `legacy_player_codec` | Decides how old player files are read and what can be rescued from damaged ones. | Version 1 text saves, binary object and exploit saves, legacy passwords, the player ID in a damaged save | Offline |
+| `staff_codecs` | Decides how bans, boards, mail and kill records become file bytes and back, in the old formats and the new one. | The four codecs, their size limits, why a file was refused and where, the board list and its web pages | Offline |
+| `old_enchantments` | Decides which weapons saved before enchantments were recorded carry the enchant weapon spell. | `find_old_enchantment` | Yes |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
 | `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
 | `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id`, `scan_player_roster` (names and IDs a lib already uses) | Offline |
@@ -64,11 +67,10 @@ dependencies.
 
 ## Easily confused
 
-- **Rules the game still runs itself:** skills (`skills[]` in `consts.cpp`), level gains
-  (`profs.cpp`, `limits.cpp`), new-character setup (`db.cpp`, `limits.cpp`) and boards
-  (`boards.cpp`). `skill_catalog.h`, `character_progression.h`, `character_initializer.h` and
-  `board_catalog()` are copies, so change the server and the copy together. A new skill also needs
-  its saved name in `persistence_codec`.
+- **Rules the game still runs itself:** the skill table, level gains, new-character setup and the
+  board list each have a copy in a component. Change the server and the copy together, until
+  [the step that removes one](#copied-game-rules) is done. A new skill also needs its saved name in
+  `persistence_codec`.
 - **Commands:** a new command needs its name in `typed_commands/input_command_list.h` and its
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
@@ -99,3 +101,30 @@ dependencies.
   own rules.
 - **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and
   operational codecs a `CodecError`, and `world_codecs` a `Problem` with a byte offset.
+
+## Copied game rules
+
+Players get the server's version of each rule below. Only `rotstool`, the offline libraries and
+tests use the copy, apart from a few skill numbers and level limits in `skill_catalog.h` that the
+shared functions below read.
+
+| Rule | What players get today | The copy | What must happen before one goes |
+| --- | --- | --- | --- |
+| Skill table: names, professions, levels, difficulty, and the specialization names | `skills[]` and `specialize_name[]` in `consts.cpp`. `recalc_skills()` in `spec_pro.cpp` reads `skills[]`. | `skill_catalog.h` | The server reads those values from `skill_catalog.h`. `skills[]` then keeps only what the catalogue lacks: the spell functions and the casting settings, such as mana cost and targets. |
+| Level gains: the order of the steps, and what each one changes | `gain_exp_regardless()` and `advance_mini_level()` in `limits.cpp`; `advance_level()`, `advance_level_prof()` and `recalc_abilities()` in `profs.cpp` | `advance_to_level()` and the functions beside it in `character_progression.h` | The component offers one step that works on plain values and reports what was gained. The server calls it and keeps the messages, exploit records and saves. `advance_to_level()` repeats the same step. |
+| New characters: starting pools, gold, conditions, preferences and titles | `init_char()` in `db.cpp`; `do_start()` and `finalize_new_character_start_state()` in `limits.cpp` | `CharacterInitializer` in `character_initializer.h` | The server creates characters through `CharacterInitializer` and copies the record into its own structs. The rule for the first player ever stays in the server. `do_start()` also starts existing level 0 characters, at login and in `do_advance()`, so those need the new path too. |
+| Board list: object numbers, file names, titles and sizes | `init_boards()` in `boards.cpp` | `board_catalog()` in `board_codec.h` | `init_boards()` builds its boards from `board_catalog()` and adds the read, write and remove levels, which only the server has. |
+
+The server already shares part of these rules. It includes neither `character_progression.h` nor
+`character_initializer.h`, but both sides call the same functions for experience per level, ability
+rolls and rises, maximum pools, practice sessions and skill knowledge. The server passes those
+functions its own readings, including the skill values from `skills[]`.
+
+These tests fail when a pair drifts apart:
+
+- **Skill table:** `RotstoolFixtureMaker.MatchesLegacySkillAndSpecializationTablesCompletely`.
+  `SavedNames.EverySkillSlotHasTheSameNameInTheCodecAndTheServer` covers the saved names.
+- **Level gains:** `RotstoolFixtureMaker.MatchesLegacyProgressionAcrossSeedsRacesAndHighLevels`, and
+  `MatchesLegacyRecalcSkillsAcrossAll256Slots` for the knowledge that follows.
+- **New characters:** the `CharacterCreationParity` and `IntroducedCharacterParity` suites.
+- **Board list:** `LegacyBoard.RegistersAllBoardNamesTitlesAndCapacitiesInCursorOrder`.

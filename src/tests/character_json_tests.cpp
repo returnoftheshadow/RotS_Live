@@ -4,8 +4,11 @@
 #include "../utils.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -1444,6 +1447,103 @@ TEST(CharacterJson, RejectsAFileWithEverySkillSetBecauseTwoShareAKey)
     std::string error_message;
     EXPECT_FALSE(character_json::deserialize_character_from_json(json, &parsed, &error_message));
     EXPECT_EQ("Duplicate skill key 'trash'.", error_message);
+}
+
+// One edit to a valid character file and the whole message its load must fail with.
+struct RefusedEdit {
+    // Text of the valid file to replace.
+    std::string original;
+    // What replaces it.
+    std::string replacement;
+    // The complete message, not a fragment of it.
+    std::string message;
+};
+
+TEST(CharacterJson, ReportsTheWholeMessageOfAFailureInsideASection)
+{
+    const std::string valid_json = make_valid_character_json();
+    const std::vector<RefusedEdit> refused_edits = {
+        { "\"title\": \"the Ranger\"", "\"title\": 5", "Expected string value." },
+        { "\"str\": 18", "\"str\": \"18\"", "Expected integer value." },
+        { "\"str\": 18", "\"str\": 2147483648", "Integer value is out of range." },
+        { "\"str\": 18", "\"str\": 200", "abilities.temporary.str is out of the supported range." },
+        { "\"str\": 18,", "", "Ability object was missing one or more required fields." },
+        { "\"two_handed\": true", "\"two_handed\": 1", "Expected boolean value." },
+        { "\"mystic\": {", "\"cleric\": {", "Character JSON uses 'mystic' instead of legacy 'cleric'." },
+        { "\"mode\": \"ansi16\"", "\"mode\": \"neon\"", "Unknown color mode." },
+        { "\"mode\": \"ansi16\"", "\"mode\": \"truecolor\"", "Truecolor value object must include r, g, and b." },
+        { "\"narrate\": {", "\"no_such_slot\": {", "Unknown color key." },
+        { "\"bodypart_hit\": [100", "\"bodypart_hit\": [100, 1", "points.bodypart_hit exceeds the supported entry count." },
+        { "\"bodypart_hit\": [100", "\"bodypart_hit\": [256", "points.bodypart_hit[0] is out of the supported range." },
+        { "\"type\": 77, ", "", "Affect record was missing one or more required fields." },
+        { "\"writing\"", "\"scribbling\"", "Unknown player flag 'scribbling'." },
+    };
+
+    for (const RefusedEdit& edit : refused_edits) {
+        SCOPED_TRACE(edit.original + " -> " + edit.replacement);
+        ASSERT_NE(std::string::npos, valid_json.find(edit.original))
+            << "the fixture no longer holds the text this case edits";
+        const std::string json = replace_once(valid_json, edit.original, edit.replacement);
+
+        character_json::CharacterData parsed;
+        parsed.character_name = "unchanged";
+        std::string error_message;
+        EXPECT_FALSE(character_json::deserialize_character_from_json(json, &parsed, &error_message));
+        EXPECT_EQ(edit.message, error_message);
+        EXPECT_EQ("unchanged", parsed.character_name) << "a refused file must not reach the output";
+        EXPECT_FALSE(character_json::deserialize_character_from_json(json, &parsed))
+            << "the message is optional";
+    }
+}
+
+TEST(CharacterJson, ReportsTheFirstOfTwoValuesThatAreOutOfRange)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.sex = 1000;
+    character.points.dodge = 100000;
+
+    char_file_u stored {};
+    std::string error_message;
+    EXPECT_FALSE(character_json::apply_character_data_to_store(character, &stored, &error_message));
+    EXPECT_EQ("identity.sex is out of the supported range.", error_message);
+}
+
+TEST(CharacterJson, LeavesTheProfessionsAfterAMismatchedOneEmpty)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.mystic.points = 1;
+
+    char_file_u stored = make_stored_character();
+    std::string error_message;
+    EXPECT_FALSE(character_json::apply_character_data_to_store(character, &stored, &error_message));
+    EXPECT_EQ("Profession points and coeff must match when both are present.", error_message);
+    EXPECT_EQ(5, stored.profs.prof_level[PROF_MAGE]) << "written before the mismatch was found";
+    EXPECT_EQ(0, stored.profs.prof_level[PROF_CLERIC]);
+    EXPECT_EQ(0, stored.profs.prof_level[PROF_RANGER]);
+    EXPECT_STREQ("", stored.name);
+}
+
+TEST(CharacterJson, ColorSlotParserWritesTheMessageOnlyWhenItFails)
+{
+    std::array<char, MAX_COLOR_FIELDS> colors { };
+    std::array<ColorSlotData, MAX_COLOR_FIELDS> color_settings { };
+    std::string error_message = "earlier message";
+
+    const std::string valid_json = "{\"narrate\": 3}";
+    rots::json::JsonReader valid_reader(valid_json);
+    EXPECT_TRUE(character_json::parse_color_slots_object(
+        &valid_reader, colors.data(), color_settings.data(), &error_message));
+    EXPECT_EQ("earlier message", error_message);
+    EXPECT_EQ(3, colors[COLOR_NARR]);
+
+    const std::string invalid_json = "{\"narrate\": {\"foreground\": {\"mode\": \"ansi16\"}}}";
+    rots::json::JsonReader invalid_reader(invalid_json);
+    EXPECT_FALSE(character_json::parse_color_slots_object(
+        &invalid_reader, colors.data(), color_settings.data(), &error_message));
+    EXPECT_EQ("ANSI16 color value object must include value.", error_message);
+    EXPECT_EQ(3, colors[COLOR_NARR]) << "a refused object must not reach the output";
 }
 
 } // namespace

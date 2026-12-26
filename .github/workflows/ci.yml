@@ -81,10 +81,10 @@ jobs:
           python3 scripts/makefile_parity.py build
           python3 scripts/component_build_tests.py
           python3 scripts/world_corpus_tests.py
-          # The recorded legacy links may only shrink. Changes that add a link without recording it
-          # pass here, and the build check below warns about them.
+          # Each legacy link recorded since the base needs a reason. The build check below finds
+          # links that are not recorded.
           if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
-            python3 scripts/component_graph.py --base "$BASE_REVISION" --strict-legacy
+            python3 scripts/component_graph.py --base "$BASE_REVISION"
           fi
           make -C src clean
           make -C src all -j2 BIN_DIR=../build/make-bin
@@ -137,18 +137,23 @@ jobs:
           rots-dev:ci cmake --build build --target check_components --parallel 2
 
       # Measure object symbols on the same GCC and standard library used for the baseline.
-      # Hard-fail on standalone (Tier A), manifest, ownership, and object errors; report
-      # legacy-to-legacy (Tier B) baseline drift as a warning on the pull request.
+      # A legacy-to-legacy (Tier B) link that is not recorded fails, and the log has the line to
+      # add. A recorded link that is gone is a warning on the pull request.
       - name: Check component dependencies
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci python3 scripts/component_graph.py build --annotate
 
+      # Last, because it rebuilds the component libraries without optimization: an optimized copy
+      # of a function cannot be compared with one that is not.
       - name: Check inline functions that share a name
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci bash -c
-          'python3 scripts/inline_functions_tests.py && python3 scripts/inline_functions.py build'
+          'python3 scripts/inline_functions_tests.py &&
+          cmake -S src -B build -DROTS_LIBRARY_OPTIMIZATION=-O0 &&
+          cmake --build build --parallel 4 &&
+          python3 scripts/inline_functions.py build'
 
   native-components:
     name: Standalone C++ libraries on ${{ matrix.os }}

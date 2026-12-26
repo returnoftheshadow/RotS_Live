@@ -15,7 +15,7 @@ rots_leaf(character_repository
         roster_order
         diagnostic_log
         domain_ids
-    PRIVATE_DEPENDS bit_flags persistence_codec storage_keys
+    PRIVATE_DEPENDS bit_flags old_enchantments storage_keys
     SOURCES
         character_repository.cpp
         player_directory.cpp

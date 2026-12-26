@@ -150,6 +150,28 @@ public:
         return stage([&]() -> void { staged.inventories[key_path] = inventory; });
     }
 
+    StoreStatus rename_character(TransactionGuard& batch, CharacterKey key,
+        const persistence_dto::CharacterRecord& renamed) override
+    {
+        const std::string old_path = path(key);
+        const std::string new_path = path({ key.owner_email, renamed.name });
+        if (staged.characters.count(old_path) == 0) {
+            return StoreStatus::failure(StoreError::NOT_FOUND);
+        }
+
+        if (staged.characters.count(new_path) > 0 || staged.inventories.count(new_path) > 0
+            || staged.histories.count(new_path) > 0) {
+            batch.abort();
+            return StoreStatus::failure(StoreError::CONFLICT);
+        }
+        return stage([&]() -> void {
+            staged.characters.erase(old_path);
+            staged.characters[new_path] = renamed;
+            move_record(staged.inventories, old_path, new_path);
+            move_record(staged.histories, old_path, new_path);
+        });
+    }
+
     StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
     {
         const std::string name = path(key);
@@ -309,6 +331,18 @@ private:
     static std::string path(std::string_view account_name, Side side)
     {
         return std::string(account_name) + "/" + std::to_string(static_cast<int>(side));
+    }
+
+    // Files the record at old_path under new_path, if there is one.
+    template <class Table>
+    static void move_record(
+        Table& in_out_table, const std::string& old_path, const std::string& new_path)
+    {
+        typename Table::node_type record = in_out_table.extract(old_path);
+        if (!record.empty()) {
+            record.key() = new_path;
+            in_out_table.insert(std::move(record));
+        }
     }
 
     bool next_call_fails() const { return ++calls == failing_call; }

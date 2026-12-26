@@ -1,11 +1,23 @@
-#include "direct_json.h"
+#include "canonical_int_diff.h"
+#include "character_names.h"
+#include "character_schema_rules.h"
+#include "encode_path.h"
 #include "schema.h"
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
 namespace rots::persistence_codec {
 namespace {
     using namespace detail;
+
+    // True for the records whose saves compare canonical texts before editing a document. The
+    // other formats always edit theirs.
+    template <class Record>
+    constexpr bool COMPARES_CANONICAL_TEXT = std::is_same_v<Record, persistence_dto::CharacterRecord>
+        || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>;
 
     // Fills the record from the document. Returns false on an invalid field or an unread integer
     // above INT64_MAX.
@@ -19,70 +31,38 @@ namespace {
         return !has_unclaimed_unsigned(in_out_document);
     }
 
-    // Attempts direct canonical encoding for CharacterRecord and InventoryBundleRecord:
-    //   1. Empty source_json: byte-identical to render(schema(record)) + "\n".
-    //   2. Byte-equal source_json: unchanged canonical document.
-    //   3. Lockstep int diff: byte-identical to the DOM editor (only CANONICAL_INT_EDIT_KEYS
-    //      signed-32-bit values changed).
-    //   4. Canonical previous source: source_json round-trips identically through the direct
-    //      decoder and encoder (no unknown fields or custom formatting to keep). Newly added keys
-    //      are written in canonical order.
-    // On true, sets out_path to the branch taken; on false, leaves out_path unchanged.
-    template <class Record>
-    [[nodiscard]] bool try_fast_encode(
-        const Record& record, std::string& out_json, EncodePath& out_path)
+    // Returns the canonical text of a record's projection.
+    [[nodiscard]] std::string render_canonical(const Value& projection)
     {
-        if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
-            || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
-            if (!direct_encode(record, out_json)) {
-                return false;
-            }
-
-            if (record.source_json.empty()) {
-                out_path = EncodePath::DIRECT_EMPTY_SOURCE;
-                return true;
-            }
-
-            if (record.source_json == out_json) {
-                out_path = EncodePath::DIRECT_UNCHANGED;
-                return true;
-            }
-
-            if (same_canonical_with_int_edits(record.source_json, out_json)) {
-                out_path = EncodePath::DIRECT_INT_DIFF;
-                return true;
-            }
-
-            Record previous;
-            std::string previous_canonical;
-            if (try_direct_decode(record.source_json, previous)) {
-                if (direct_encode(previous, previous_canonical)) {
-                    if (previous_canonical == record.source_json) {
-                        out_path = EncodePath::DIRECT_CANONICAL_REWRITE;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
+        std::string canonical_json = render(projection);
+        canonical_json += "\n";
+        return canonical_json;
     }
 
-    // Decodes input into Record, using the direct decoder when eligible and falling back to DOM.
+    // True when a save may replace record's canonical source with new canonical text. False for a
+    // skill past the end of SKILLS and for an RGB fallback outside the palette, which only writing
+    // corrects. Those saves edit the source, which puts new members after the old ones.
+    [[nodiscard]] bool allows_canonical_rewrite(const persistence_dto::CharacterRecord& record)
+    {
+        if (!validate_character(record)) {
+            return false;
+        }
+
+        const auto first_unnamed = record.skills.begin() + std::size(SKILLS);
+        return std::all_of(first_unnamed, record.skills.end(),
+            [](std::int32_t skill_value) -> bool { return skill_value == 0; });
+    }
+
+    // Any inventory may replace its canonical source.
+    [[nodiscard]] bool allows_canonical_rewrite(const persistence_dto::InventoryBundleRecord&)
+    {
+        return true;
+    }
+
+    // Decodes input into a Record.
     template <class Record>
     [[nodiscard]] Result<Record> decode(std::string_view input)
     {
-        // On true, try_direct_decode produces the exact same fields as parse_document() plus
-        // read_schema(); only source_json is assigned here.
-        if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
-            || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
-            Record direct_record;
-            if (try_direct_decode(input, direct_record)) {
-                direct_record.source_json.assign(input);
-                return Result<Record>::success(std::move(direct_record));
-            }
-        }
-
         Value document;
         if (!parse_document(input, document)) {
             return Result<Record>::failure(CodecError::MALFORMED);
@@ -97,19 +77,12 @@ namespace {
         return Result<Record>::success(std::move(record));
     }
 
-    // Encodes input_record, trying the direct paths first, and sets out_path to the branch used.
-    // Fails with INVALID_RECORD when the record or its source_json violates the schema.
+    // Encodes input_record and sets out_path to how the text was chosen. Fails with
+    // INVALID_RECORD when the record or its source_json violates the schema.
     template <class Record>
     [[nodiscard]] Result<std::string> encode_with_path(
         const Record& input_record, EncodePath& out_path)
     {
-        std::string canonical_json;
-        if (try_fast_encode(input_record, canonical_json, out_path)) {
-            return Result<std::string>::success(std::move(canonical_json));
-        }
-
-        out_path = EncodePath::DOM_FALLBACK;
-
         // Takes a copy because writing a schema normalizes the record.
         Record record = input_record;
         Value after;
@@ -117,16 +90,31 @@ namespace {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
-        if (record.source_json.empty()) {
-            std::string fresh = render(after);
-            fresh += "\n";
-            return Result<std::string>::success(std::move(fresh));
+        const std::string& source_json = record.source_json;
+        if (source_json.empty()) {
+            out_path = EncodePath::FRESH;
+            return Result<std::string>::success(render_canonical(after));
+        }
+
+        // Most saves change nothing or a few integers, and need no look at the source's fields.
+        std::string canonical_json;
+        if constexpr (COMPARES_CANONICAL_TEXT<Record>) {
+            canonical_json = render_canonical(after);
+            if (source_json == canonical_json) {
+                out_path = EncodePath::UNCHANGED;
+                return Result<std::string>::success(std::move(canonical_json));
+            }
+
+            if (same_canonical_with_int_edits(source_json, canonical_json)) {
+                out_path = EncodePath::INTEGER_EDIT;
+                return Result<std::string>::success(std::move(canonical_json));
+            }
         }
 
         Value original;
         Value before;
         Record previous;
-        if (!parse_document(record.source_json, original)) {
+        if (!parse_document(source_json, original)) {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
@@ -138,11 +126,22 @@ namespace {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
-        Result<std::string> output = edit(record.source_json, original, before, after);
+        // A canonical source has no unknown fields or custom formatting to keep. Rewriting it
+        // whole keeps it canonical, so later saves stay cheap.
+        if constexpr (COMPARES_CANONICAL_TEXT<Record>) {
+            if (allows_canonical_rewrite(input_record) && allows_canonical_rewrite(previous)
+                && render_canonical(before) == source_json) {
+                out_path = EncodePath::CANONICAL_REWRITE;
+                return Result<std::string>::success(std::move(canonical_json));
+            }
+        }
+
+        out_path = EncodePath::EDITED;
+        Result<std::string> output = edit(source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
         // Revalidate the complete edited record before a store can publish it.
         const std::string* edited = output.value();
-        if (edited != nullptr && *edited != record.source_json) {
+        if (edited != nullptr && *edited != source_json) {
             Value checked;
             Record reloaded;
             if (!parse_document(*edited, checked)) {
@@ -157,11 +156,11 @@ namespace {
         return output;
     }
 
-    // Encodes input_record without reporting which internal encode branch ran.
+    // Encodes input_record without reporting how the text was chosen.
     template <class Record>
     [[nodiscard]] Result<std::string> encode(const Record& input_record)
     {
-        EncodePath ignored_path = EncodePath::DOM_FALLBACK;
+        EncodePath ignored_path = EncodePath::FRESH;
         return encode_with_path(input_record, ignored_path);
     }
 } // namespace

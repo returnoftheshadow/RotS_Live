@@ -197,6 +197,7 @@ TEST(LegacyCharacterArchive, StoresNewBundlesEscapedAndRestoresOnesStoredUnescap
         EXPECT_EQ(read_file(root / "plrobjs" / bucket / (name + ".obj")), "old-items");
         std::error_code error;
         ASSERT_TRUE(fs::remove(root / "players" / bucket / old_file, error)) << error.message();
+        ASSERT_TRUE(fs::remove(root / "plrobjs" / bucket / (name + ".obj"), error)) << error.message();
         const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> second_restore
             = legacy_archive::restore_bundle(root, name, "1000-42-2");
         ASSERT_TRUE(second_restore) << second_restore.error()->message;
@@ -217,6 +218,77 @@ TEST(LegacyCharacterArchive, GivesAnAccountBackupAnIdTheUnescapedFolderDoesNotUs
     const legacy_archive::AccountBackupResult& backup = *backed_up.value();
     EXPECT_EQ(backup.backup_dir, root / "legacy_archive/A-E/u-com0/replaced-account-1000-42-2");
     EXPECT_EQ(read_file(backup.backup_dir / "u-com0.character.json"), "new");
+}
+
+TEST(LegacyCharacterArchive, FindsTheNewestAccountBackupInEitherFolderByTheNumbersInItsName)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const legacy_archive::ArchiveOutcome<fs::path> none
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(none);
+    EXPECT_TRUE(none.value()->empty());
+
+    // Each of these is newer than the ones before it.
+    const std::vector<std::string> backups {
+        "com0/replaced-account-900-42", "u-com0/replaced-account-1000-42",
+        "com0/replaced-account-1000-42-2", "com0/replaced-account-1000-42-10",
+        "u-com0/replaced-account-1001-7"
+    };
+    write_file(root / "legacy_archive/A-E/com0/2000-42/players/com0", "a bundle, not a backup");
+    write_file(root / "legacy_archive/A-E/com0/replaced-account-later/com0.obj", "no numbers");
+    for (const std::string& backup : backups) {
+        write_file(root / "legacy_archive/A-E" / backup / "com0.obj", "items");
+        const legacy_archive::ArchiveOutcome<fs::path> newest
+            = legacy_archive::find_newest_account_backup(root, "Com0");
+        ASSERT_TRUE(newest) << newest.error()->message;
+        EXPECT_EQ(*newest.value(), root / "legacy_archive/A-E" / backup);
+    }
+}
+
+TEST(LegacyCharacterArchive, BreaksATieBetweenAccountBackupsTheSameWayEverywhere)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path bucket = root / "legacy_archive/A-E";
+    constexpr int LARGEST_ID = 20;
+    for (int player_id = 1; player_id <= LARGEST_ID; ++player_id) {
+        write_file(bucket / "com0" / ("replaced-account-1000-" + std::to_string(player_id)) / "com0.obj", "items");
+    }
+    const legacy_archive::ArchiveOutcome<fs::path> largest_id
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(largest_id) << largest_id.error()->message;
+    EXPECT_EQ(*largest_id.value(), bucket / "com0/replaced-account-1000-20");
+
+    // The same name in both folders leaves only the path to decide.
+    write_file(bucket / "u-com0/replaced-account-1000-20/u-com0.obj", "items");
+    const legacy_archive::ArchiveOutcome<fs::path> later_path
+        = legacy_archive::find_newest_account_backup(root, "com0");
+    ASSERT_TRUE(later_path) << later_path.error()->message;
+    EXPECT_EQ(*later_path.value(), bucket / "u-com0/replaced-account-1000-20");
+}
+
+TEST(LegacyCharacterArchive, CountsOnlyRealFoldersAsAccountBackups)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path folder = root / "legacy_archive/P-T/pippin";
+    write_file(folder / "replaced-account-1000-42/pippin.obj", "items");
+    write_file(folder / "replaced-account-2000-42", "a file");
+    const legacy_archive::ArchiveOutcome<fs::path> beside_file
+        = legacy_archive::find_newest_account_backup(root, "pippin");
+    ASSERT_TRUE(beside_file) << beside_file.error()->message;
+    EXPECT_EQ(*beside_file.value(), folder / "replaced-account-1000-42");
+
+    std::error_code error;
+    fs::create_directory_symlink(folder / "replaced-account-1000-42", folder / "replaced-account-3000-42", error);
+    if (error) {
+        GTEST_SKIP() << "This host does not allow links: " << error.message();
+    }
+    const legacy_archive::ArchiveOutcome<fs::path> beside_link
+        = legacy_archive::find_newest_account_backup(root, "pippin");
+    ASSERT_TRUE(beside_link) << beside_link.error()->message;
+    EXPECT_EQ(*beside_link.value(), folder / "replaced-account-1000-42");
 }
 
 TEST(LegacyCharacterArchive, RefusesABundleIdFoundInBothFoldersOfACharacter)
@@ -670,7 +742,7 @@ TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerAndIgnoresNegative
     EXPECT_FALSE(path_exists(root / "players/A-E/aragorn.20.1.42.1000.0"));
 }
 
-TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLive)
+TEST(LegacyCharacterArchive, RestoreCountsEverySavedVersionOfTheNameAsLive)
 {
     // Expected live-conflict outcome for one candidate filename in players/A-E.
     struct NameCase {
@@ -682,8 +754,8 @@ TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLiv
         { "aragorn.1.2.0.4.5", true },
         { "aragorn.1.2.99999999999999999999.4.5", true },
         { "aragorn.1.2." + std::string(80, '0') + "42.4.5", true },
-        { "aragorn..2.42.4.5", false },
-        { "aragorn.1.2..4.5", false },
+        { "aragorn..2.42.4.5", true },
+        { "aragorn.1.2..4.5", true },
         { "aragorn.1.2.42.4.", false },
         { "aragorn.x.y.42.z.w", false },
         { "aragorn.1.2.42.4", false },
@@ -705,6 +777,200 @@ TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLiv
             detail = restored.error()->message;
         }
         EXPECT_EQ(succeeded, !name_case.live) << name_case.file << ": " << detail;
+    }
+}
+
+TEST(LegacyCharacterArchive, RestoresAnArchivedSaveWhoseNameHasEmptyFields)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path live = root / "players/A-E/aragorn..2.42.4.5";
+    write_file(live, "player");
+    legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved
+        = legacy_archive::reserve_bundle(root, "aragorn", 1000, 42);
+    ASSERT_TRUE(reserved);
+    legacy_archive::ReservedBundle bundle = *reserved.value();
+    ASSERT_TRUE(legacy_archive::archive_files(bundle, { live, { }, { }, { } }));
+    ASSERT_FALSE(path_exists(live));
+
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> restored
+        = legacy_archive::restore_bundle(root, "aragorn", bundle.bundle_id);
+    ASSERT_TRUE(restored) << restored.error()->message;
+    EXPECT_EQ(read_file(live), "player");
+}
+
+TEST(LegacyCharacterArchive, RestoreRefusesALaterSavesFileThatTheBundleLacks)
+{
+    for (const std::string file : { "plrobjs/A-E/aragorn.obj", "exploits/A-E/aragorn.exploits" }) {
+        SCOPED_TRACE(file);
+        ScopedTempDir temp;
+        const fs::path root = temp.path();
+        write_file(root / "legacy_archive/A-E/aragorn/1000-1/players/aragorn", "archived");
+        write_file(root / file, "from a later save");
+
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "aragorn", "1000-1");
+        EXPECT_FALSE(path_exists(root / "players/A-E/aragorn"));
+        EXPECT_EQ(read_file(root / file), "from a later save");
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::CONFLICT);
+        // Messages show the path as the host writes it.
+        const std::string native_file = fs::path(file).make_preferred().string();
+        EXPECT_NE(refused.error()->message.find(native_file), std::string::npos) << refused.error()->message;
+        EXPECT_NE(refused.error()->message.find("may be left over from a save after the conversion; move it aside to restore"),
+            std::string::npos)
+            << refused.error()->message;
+
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(root / file, error)) << error.message();
+        EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-1"));
+        EXPECT_FALSE(path_exists(root / file));
+    }
+}
+
+TEST(LegacyCharacterArchive, RestoreRemovesTheFirstCopyWhenTheSecondFails)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path bundle_dir = root / "legacy_archive/A-E/aragorn/1000-1";
+    write_file(bundle_dir / "exploits/aragorn.exploits", "exploits");
+    write_file(bundle_dir / "players/aragorn", "player");
+    std::error_code error;
+    fs::permissions(bundle_dir / "players/aragorn", fs::perms::none, error);
+    ASSERT_FALSE(error) << error.message();
+    if (std::ifstream(bundle_dir / "players/aragorn")) {
+        fs::permissions(bundle_dir / "players/aragorn", fs::perms::owner_all, error);
+        GTEST_SKIP() << "This user or system ignores file permissions";
+    }
+
+    // Files are copied in the order of their names, so the exploits were already live.
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+        = legacy_archive::restore_bundle(root, "aragorn", "1000-1");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::IO_FAILURE);
+    EXPECT_FALSE(path_exists(root / "exploits/A-E/aragorn.exploits"));
+    EXPECT_FALSE(path_exists(root / "players/A-E/aragorn"));
+    EXPECT_EQ(read_file(bundle_dir / "exploits/aragorn.exploits"), "exploits");
+
+    fs::permissions(bundle_dir / "players/aragorn", fs::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-1"));
+    EXPECT_EQ(read_file(root / "exploits/A-E/aragorn.exploits"), "exploits");
+}
+
+TEST(LegacyCharacterArchive, FindsAndKeepsTheCopiesAStoppedRestoreLeft)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob.1.2.42.4.5", "player");
+    write_file(root / "legacy_archive/A-E/bob/1000-1/exploits/bob.exploits", "exploits");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> none
+        = legacy_archive::find_unfinished_copies(root, "bob");
+    ASSERT_TRUE(none);
+    EXPECT_TRUE(none.value()->empty());
+
+    const std::vector<fs::path> unfinished {
+        root / "players/A-E/.bob.1.2.42.4.5.restore-pending", root / "exploits/A-E/.bob.exploits.restore-pending"
+    };
+    for (const fs::path& file : unfinished) {
+        write_file(file, "pl");
+    }
+    write_file(root / "players/A-E/.bobby.restore-pending", "another character's");
+    write_file(root / "players/A-E/.bob.swp", "not a copy");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> found
+        = legacy_archive::find_unfinished_copies(root, "Bob");
+    ASSERT_TRUE(found) << found.error()->message;
+    EXPECT_EQ(*found.value(), unfinished);
+
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+        = legacy_archive::restore_bundle(root, "bob", "1000-1");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::CONFLICT);
+    EXPECT_FALSE(path_exists(root / "exploits/A-E/bob.exploits"));
+    for (const fs::path& file : unfinished) {
+        EXPECT_EQ(read_file(file), "pl");
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(file, error)) << error.message();
+    }
+
+    ASSERT_TRUE(legacy_archive::restore_bundle(root, "bob", "1000-1"));
+    EXPECT_EQ(read_file(root / "players/A-E/bob.1.2.42.4.5"), "player");
+    const legacy_archive::ArchiveOutcome<std::vector<fs::path>> after
+        = legacy_archive::find_unfinished_copies(root, "bob");
+    ASSERT_TRUE(after);
+    EXPECT_TRUE(after.value()->empty());
+}
+
+TEST(LegacyCharacterArchive, RestoreNeverWritesThroughWhatStandsInPlaceOfAnUnfinishedCopy)
+{
+    // What the test puts where the restore makes its unfinished copy.
+    enum class Obstacle {
+        FOLDER, // An empty folder.
+        DANGLING_LINK, // A link to a file that does not exist.
+        LINK_TO_FILE // A link to an existing file.
+    };
+    for (const Obstacle obstacle : { Obstacle::FOLDER, Obstacle::DANGLING_LINK, Obstacle::LINK_TO_FILE }) {
+        SCOPED_TRACE(static_cast<int>(obstacle));
+        ScopedTempDir temp;
+        const fs::path root = temp.path() / "lib";
+        const fs::path outside = temp.path() / "outside";
+        write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob", "player");
+        const fs::path unfinished = root / "players/A-E/.bob.restore-pending";
+        std::error_code error;
+        fs::create_directories(unfinished.parent_path(), error);
+        ASSERT_FALSE(error) << error.message();
+        if (obstacle == Obstacle::FOLDER) {
+            ASSERT_TRUE(fs::create_directory(unfinished, error)) << error.message();
+        } else {
+            if (obstacle == Obstacle::LINK_TO_FILE) {
+                write_file(outside, "someone else's");
+            }
+            fs::create_symlink(outside, unfinished, error);
+            if (error) {
+                GTEST_SKIP() << "This host does not allow links: " << error.message();
+            }
+        }
+
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "bob", "1000-1");
+        EXPECT_FALSE(path_exists(root / "players/A-E/bob"));
+        EXPECT_TRUE(path_exists(unfinished));
+        if (obstacle == Obstacle::LINK_TO_FILE) {
+            EXPECT_EQ(read_file(outside), "someone else's");
+        } else {
+            EXPECT_FALSE(path_exists(outside));
+        }
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::UNSAFE_PATH) << refused.error()->message;
+    }
+}
+
+TEST(LegacyCharacterArchive, LooksForNoUnfinishedCopiesBehindALink)
+{
+    for (const std::string linked : { "players", "players/A-E" }) {
+        SCOPED_TRACE(linked);
+        ScopedTempDir temp;
+        const fs::path root = temp.path() / "lib";
+        write_file(root / "legacy_archive/A-E/bob/1000-1/players/bob", "player");
+        const fs::path elsewhere = temp.path() / "elsewhere" / linked;
+        write_file(temp.path() / "elsewhere/players/A-E/.bob.restore-pending", "pl");
+        const fs::path link = root / linked;
+        std::error_code error;
+        fs::create_directories(link.parent_path(), error);
+        ASSERT_FALSE(error) << error.message();
+        fs::create_directory_symlink(elsewhere, link, error);
+        if (error) {
+            GTEST_SKIP() << "This host does not allow links: " << error.message();
+        }
+
+        const legacy_archive::ArchiveOutcome<std::vector<fs::path>> found
+            = legacy_archive::find_unfinished_copies(root, "bob");
+        ASSERT_TRUE(found) << found.error()->message;
+        EXPECT_TRUE(found.value()->empty());
+        const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> refused
+            = legacy_archive::restore_bundle(root, "bob", "1000-1");
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error()->code, legacy_archive::ArchiveError::UNSAFE_PATH);
     }
 }
 

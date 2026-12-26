@@ -1,5 +1,5 @@
 #include "rots/storage_fs/player_roster.h"
-#include "rots/persistence_codec/legacy_player_id.h"
+#include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
@@ -321,13 +321,14 @@ namespace {
             }
         }
 
-        // Like inspect(), but first reports a link or a file that stands where folder, or a folder
-        // between it and subject's path, belongs.
+        // Like inspect(), but first reports a link or a file that stands where the letter folder
+        // around an account's folder, that folder, or one between it and subject's path, belongs.
         std::optional<fs::file_type> inspect_below(
             const RosterProblem& subject, const fs::path& folder)
         {
             RosterProblem parent = subject;
-            parent.path = folder.parent_path();
+            const fs::path letter_folder = folder.parent_path();
+            parent.path = letter_folder.parent_path();
             const fs::path subject_parent = subject.path.parent_path();
             const fs::path below = subject_parent.lexically_relative(parent.path);
             for (const fs::path& part : below) {
@@ -414,10 +415,10 @@ namespace {
                 return;
             }
 
-            const persistence_codec::LegacyPlayerId saved = persistence_codec::find_legacy_player_id(*bytes);
-            if (saved.status == persistence_codec::LegacyIdStatus::DAMAGED) {
+            const legacy_player_codec::LegacyPlayerId saved = legacy_player_codec::find_legacy_player_id(*bytes);
+            if (saved.status == legacy_player_codec::LegacyIdStatus::DAMAGED) {
                 report(Kind::DAMAGED_PLAYER, subject);
-            } else if (saved.status == persistence_codec::LegacyIdStatus::MISSING) {
+            } else if (saved.status == legacy_player_codec::LegacyIdStatus::MISSING) {
                 if (indexed_id == 0) {
                     report(Kind::NO_ID, subject);
                 }

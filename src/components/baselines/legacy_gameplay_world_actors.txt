@@ -345,9 +345,12 @@ mobact.cpp -> legacy_session_and_transport include color.h
 mobact.cpp -> legacy_session_and_transport include comm.h
 mobact.cpp -> legacy_session_and_transport include interpre.h
 mobact.cpp -> legacy_session_and_transport include msdp_mode.h
+mobact.cpp -> legacy_session_and_transport include perf_monitor.h # times each mob's special procedure, so a slow pulse can name the mob
 mobact.cpp -> legacy_session_and_transport include platdef.h
 mobact.cpp -> legacy_session_and_transport include protocol.h
 mobact.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
+mobact.cpp -> legacy_session_and_transport symbol _ZN15PerfActionScope7for_mobEii # starts timing a mob's special procedure under the mob's number
+mobact.cpp -> legacy_session_and_transport symbol _ZN15PerfActionScopeD1Ev # stops timing a mob's special procedure
 mobact.cpp -> legacy_session_and_transport symbol no_specials
 modify.cpp -> legacy_olc_authoring symbol _Z16shape_text_fieldPK9char_dataPPcPPKcS2_Pi
 modify.cpp -> legacy_session_and_transport include color.h
@@ -366,6 +369,7 @@ mudlle.cpp -> legacy_session_and_transport include color.h
 mudlle.cpp -> legacy_session_and_transport include comm.h
 mudlle.cpp -> legacy_session_and_transport include interpre.h
 mudlle.cpp -> legacy_session_and_transport include msdp_mode.h
+mudlle.cpp -> legacy_session_and_transport include perf_monitor.h # times mob programs, so a slow pulse or a hang can name the one running
 mudlle.cpp -> legacy_session_and_transport include platdef.h
 mudlle.cpp -> legacy_session_and_transport include protocol.h
 mudlle.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
@@ -377,6 +381,9 @@ mudlle.cpp -> legacy_session_and_transport symbol _Z23get_from_txt_block_poolPKc
 mudlle.cpp -> legacy_session_and_transport symbol _ZN11target_data7cleanupEv
 mudlle.cpp -> legacy_session_and_transport symbol _ZN11target_dataaSES_
 mudlle.cpp -> legacy_session_and_transport symbol _ZN11target_dataeqES_
+mudlle.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScope7at_lineEi # notes which mob program is running, so a hang can name it
+mudlle.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScopeC1EN4rots12pulse_timing14PerfScriptKindEi # starts timing a mob program under the mob's number
+mudlle.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScopeD1Ev # stops timing a mob program
 mudlle2.cpp -> legacy_session_and_transport include color.h
 mudlle2.cpp -> legacy_session_and_transport include comm.h
 mudlle2.cpp -> legacy_session_and_transport include interpre.h
@@ -408,12 +415,16 @@ script.cpp -> legacy_session_and_transport include color.h
 script.cpp -> legacy_session_and_transport include comm.h
 script.cpp -> legacy_session_and_transport include interpre.h
 script.cpp -> legacy_session_and_transport include msdp_mode.h
+script.cpp -> legacy_session_and_transport include perf_monitor.h # times scripts, so a slow pulse or a hang can name the one running
 script.cpp -> legacy_session_and_transport include platdef.h
 script.cpp -> legacy_session_and_transport include protocol.h
 script.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
 script.cpp -> legacy_session_and_transport symbol _Z12send_to_roomPKci
 script.cpp -> legacy_session_and_transport symbol _Z19send_to_room_exceptPKciPK9char_data
 script.cpp -> legacy_session_and_transport symbol _Z22start_wait_state_briefP9char_dataiiiil
+script.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScope7at_lineEi # notes which script line is running, so a hang can name it
+script.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScopeC1EN4rots12pulse_timing14PerfScriptKindEi # starts timing a script under its number
+script.cpp -> legacy_session_and_transport symbol _ZN20PerfTimedScriptScopeD1Ev # stops timing a script
 shop.cpp -> legacy_session_and_transport include color.h
 shop.cpp -> legacy_session_and_transport include comm.h
 shop.cpp -> legacy_session_and_transport include interpre.h

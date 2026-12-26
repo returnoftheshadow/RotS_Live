@@ -355,25 +355,46 @@ PERF
 
 Usage:
 > perf
+> perf days
 
-Shows how the server has been running since the last reboot: how long a
-pulse (a quarter of a second) takes, how many were slow, and which steps
-of the game loop took the time, the worst first. A step's average counts
-only the pulses in which it ran. Steps that never took 1ms are only named.
+'perf' shows how the server is running. Each part says what time it covers:
 
- - A slow pulse took 100ms or more. Each one is logged with the step that
-   was slow, at most one line every 10 seconds.
- - Over 250ms means the game fell behind its own clock.
- - A hang took 5 seconds or more. Hangs are counted on their own and left
-   out of the averages. The log says where the game was stuck.
- - Network is the round trip to the players' connections, read once a
-   minute. A clean pulse count with a high network time points to the
+ - Right now: who is playing, and the round trip to their connections,
+   read once a minute. Clean pulses with a high network time point to the
    network, not the game.
+ - Last minute: the whole server and the game on their own. A Freezes line
+   appears only if the game hung or woke late in it.
+ - This boot: how long a pulse (a quarter of a second) takes, and which
+   steps of the game loop took the time, the worst first. Steps that never
+   took 1ms are only named. The worst pulse shows what was running, and
+   any time it spent on log writes, which can be the real cause.
 
-Every hour one line of numbers is added to lib/perf_history, and each
-slow pulse, hang or slow network to lib/perf_log with its date. Both
-survive reboots. Implementors can switch the timer off and on at once
-with 'gameoptions perf_timer 0' and 'gameoptions perf_timer 1'.
+'perf days' shows the last 3 days side by side, average / worst. A step is
+listed only if it once took 100ms or more on one of them.
+
+What the words mean:
+
+ - A slow pulse took 100ms or more. Slow pulses are left out of every
+   average, so one pause does not look like a slower game. Over 250ms means
+   the game fell behind its own clock.
+ - A late wake-up is a pulse that began 100ms or more after it was due: the
+   game was frozen between pulses, not working.
+ - A hang took 5 seconds or more. The log says where the game was stuck.
+ - Log writes: time the game spent writing its own log. A long one usually
+   means the disk was slow. 'perf days' shows the longest single write.
+ - Host took: time the hosting company's machine kept from our server.
+ - Disk wait: the least time something on the server waited for the disk. A
+   high number points to the disk; a low one does not clear it.
+
+If the other ports paused at the same moment, the server paused, not the
+game.
+
+Every hour one line of numbers is added to lib/perf_history. Slow pulses,
+late wake-ups, hangs and a slow network go to lib/perf_log with their date,
+at most one slow or late line every 10 seconds unless a much longer one
+follows. A slow line names the zone, mob, script or command that took the
+time. Both files survive reboots. Implementors can switch the timer off and
+on at once with 'gameoptions perf_timer 0' and 'gameoptions perf_timer 1'.
 
 Needs level 93, the same as shaping scripts.
 #

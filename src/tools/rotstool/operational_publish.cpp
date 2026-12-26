@@ -1,5 +1,5 @@
 #include "operational_publish.h"
-#include "rots/persistence_codec/operational_limits.h"
+#include "rots/staff_codecs/operational_limits.h"
 #include "rots/storage_fs/ban_files.h"
 #include "rots/storage_fs/board_files.h"
 #include "rots/storage_fs/mail_files.h"
@@ -13,7 +13,7 @@ namespace rotstool::operational {
 namespace {
     using namespace rots::storage_fs;
     using namespace rots::storage_ports;
-    using namespace rots::persistence_codec;
+    using namespace rots::staff_codecs;
     namespace disk = std::filesystem;
     constexpr WriteOptions CREATE_ONLY { FileAccess::PRIVATE, true, true };
     constexpr std::size_t BOARD_ARTIFACTS = 3;

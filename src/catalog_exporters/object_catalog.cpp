@@ -2,12 +2,14 @@
 #include "rots/equipment_ratings/armor_absorb.h"
 #include "rots/equipment_ratings/weapon_damage.h"
 #include "rots/equipment_ratings/weapon_hit_type.h"
+#include "rots/text_formatting/argument_split.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -255,60 +257,6 @@ namespace {
 
     constexpr std::string_view HTML_FOOTER = "</BODY>\n"
                                              "</HTML>\n";
-
-    // Converts an ASCII uppercase character to lowercase.
-    char ascii_lower(char character)
-    {
-        if (character >= 'A' && character <= 'Z') {
-            return static_cast<char>(character - 'A' + 'a');
-        }
-        return character;
-    }
-
-    // Returns true for standard ASCII whitespace characters.
-    bool ascii_space(char character)
-    {
-        return character == ' ' || character == '\t' || character == '\n' || character == '\r'
-            || character == '\v' || character == '\f';
-    }
-
-    // Returns true when word is an ignored English fill word in table selectors.
-    bool is_fill_word(std::string_view word)
-    {
-        constexpr std::array<std::string_view, 7> FILL_WORDS = {
-            "in", "from", "with", "the", "on", "at", "to"
-        };
-        return std::find(FILL_WORDS.begin(), FILL_WORDS.end(), word) != FILL_WORDS.end();
-    }
-
-    // Mirrors one_argument() tokenization: skips whitespace and fill words, lowercases ASCII,
-    // and ends cleanly at '\'' or end of input.
-    std::string next_keyword(std::string_view& in_out_rest)
-    {
-        std::string word;
-        do {
-            word.clear();
-            while (!in_out_rest.empty() && ascii_space(in_out_rest.front())) {
-                in_out_rest.remove_prefix(1);
-            }
-
-            if (in_out_rest.empty()) {
-                return word;
-            }
-
-            if (in_out_rest.front() == '\'') {
-                in_out_rest.remove_prefix(1);
-                return word;
-            }
-
-            while (!in_out_rest.empty() && static_cast<unsigned char>(in_out_rest.front()) > ' ') {
-                const char lowered = ascii_lower(in_out_rest.front());
-                word.push_back(lowered);
-                in_out_rest.remove_prefix(1);
-            }
-        } while (is_fill_word(word));
-        return word;
-    }
 
     // Returns true when weapon_type falls in the supported 0..14 weapon type range.
     bool weapon_type_ok(std::int32_t weapon_type)
@@ -893,7 +841,7 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
     bool select_all = false;
     std::string_view rest = keywords;
     for (;;) {
-        const std::string word = next_keyword(rest);
+        const std::string word = take_next_word(rest);
         if (word.empty()) {
             break;
         }

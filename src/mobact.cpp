@@ -20,6 +20,7 @@
 #include "handler.h"
 #include "interpre.h"
 #include "mob_walker.h"
+#include "perf_monitor.h"
 #include "script.h"
 #include "structs.h"
 #include "utils.h"
@@ -237,12 +238,14 @@ void one_mobile_activity(char_data* ch)
             if (!mob_index[ch->nr].func && ch->specials.store_prog_number) {
                 tmpfunc = (SPECIAL(*))virt_program_number(ch->specials.store_prog_number);
                 if (tmpfunc) {
+                    const PerfActionScope timed_program = PerfActionScope::for_mob(running_mob_vnum, ch->specials.store_prog_number);
                     if (tmpfunc(ch, ch, 0, "", SPECIAL_SELF, 0)) {
                         return;
                     }
                 }
             } else {
                 if (mob_index[ch->nr].func) {
+                    const PerfActionScope timed_program = PerfActionScope::for_mob(running_mob_vnum, ch->specials.store_prog_number);
                     if ((*mob_index[ch->nr].func)(ch, ch, 0, "", SPECIAL_SELF, 0)) {
                         return;
                     }

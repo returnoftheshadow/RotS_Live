@@ -14,7 +14,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 
 namespace rots::character_creation {
 namespace {
@@ -195,8 +194,7 @@ void advance_to_level(persistence_dto::CharacterRecord& in_out_character, int ta
         return;
     }
     const int target_experience = xp_to_level(target_level);
-    const int experience_needed = target_experience - in_out_character.points.experience;
-    if (experience_needed <= 0) {
+    if (target_experience <= in_out_character.points.experience) {
         return;
     }
 
@@ -205,11 +203,7 @@ void advance_to_level(persistence_dto::CharacterRecord& in_out_character, int ta
         = compute_derived_maximums(in_out_character, empty_knowledge);
     bool is_altered = false;
 
-    const std::int64_t experience = static_cast<std::int64_t>(in_out_character.points.experience)
-        + static_cast<std::int64_t>(experience_needed);
-    constexpr std::int64_t MAX_EXPERIENCE = std::numeric_limits<std::int32_t>::max();
-    const std::int64_t clamped_experience = std::min<std::int64_t>(experience, MAX_EXPERIENCE);
-    in_out_character.points.experience = static_cast<std::int32_t>(clamped_experience);
+    in_out_character.points.experience = target_experience;
     for (std::int64_t candidate_mini_level = in_out_character.mini_level;
         candidate_mini_level * candidate_mini_level * 3 / 20 <= in_out_character.points.experience;
         ++candidate_mini_level) {
@@ -224,8 +218,10 @@ void advance_to_level(persistence_dto::CharacterRecord& in_out_character, int ta
             }
         }
 
-        const int next_level_experience = xp_to_level(in_out_character.level + 1);
-        if (next_level_experience <= in_out_character.points.experience) {
+        // xp_to_level() gives the same clamped number for every level past its exact range, so
+        // experience alone would not stop at target_level.
+        if (in_out_character.level < target_level
+            && xp_to_level(in_out_character.level + 1) <= in_out_character.points.experience) {
             ++in_out_character.level;
             advance_level(in_out_character, empty_knowledge, current_maximums, random);
         }

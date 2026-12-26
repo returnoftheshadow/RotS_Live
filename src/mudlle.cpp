@@ -11,8 +11,8 @@
 #include "interpre.h"
 #include "limits.h"
 #include "mudlle.h"
+#include "perf_monitor.h"
 #include "protos.h"
-#include "rots/pulse_timing/script_place.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -642,7 +642,7 @@ void int_fromstack(struct char_data* host, const char* arg, int cmd,
     }
 
 // Tells the hang tracker which program host is in now, when its number names one.
-static void note_running_program(rots::pulse_timing::PerfScriptScope& hang_place, const char_data* host)
+static void note_running_program(PerfTimedScriptScope& hang_place, const char_data* host)
 {
     if (mobile_program_zone != nullptr && PROG_NUMBER(host) >= 0 && PROG_NUMBER(host) <= num_of_programs) {
         hang_place.at_line(mobile_program_zone[PROG_NUMBER(host)]);
@@ -672,7 +672,7 @@ SPECIAL(intelligent)
         return FALSE;
 
     // Names the mob and the program it is in, should it never finish.
-    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::MOB_PROGRAM,
+    PerfTimedScriptScope hang_place(PerfScriptKind::MOB_PROGRAM,
         IS_MOB(host) && mob_index != nullptr && host->nr <= top_of_mobt ? mob_index[host->nr].virt : -1);
     note_running_program(hang_place, host);
 
