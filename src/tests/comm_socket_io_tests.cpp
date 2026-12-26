@@ -368,20 +368,43 @@ TEST(ProcessInput, HistorySubstitutionKeepsLaterCaretsAsPartOfTheNewText)
     EXPECT_EQ(connection.next_queued_line(), "say one^two^");
 }
 
-TEST(ProcessInput, APasswordThatLooksLikeAHistorySubstitutionIsPassedOnUnchanged)
+// Passwords and emailed codes must reach the login menus exactly as typed.
+class ProcessInputSecretPrompt : public ::testing::TestWithParam<int> { };
+
+TEST_P(ProcessInputSecretPrompt, PassesOnTextThatLooksLikeAHistoryCommandUnchanged)
+{
+    for (const std::string typed_text : { "^look^Secret99", "^Secret99", "!Secret99", "!" }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.descriptor.connected = GetParam();
+        std::snprintf(connection.descriptor.last_input, sizeof(connection.descriptor.last_input), "%s", "look");
+        socket.queue_input(typed_text + "\n");
+
+        EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+        EXPECT_EQ(connection.next_queued_line(), typed_text);
+        EXPECT_STREQ(connection.descriptor.output, "") << "typed " << typed_text;
+    }
+}
+
+TEST_P(ProcessInputSecretPrompt, DoesNotKeepTheTextAsThePreviousLine)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
-    connection.descriptor.connected = CON_PWDNRM;
+    connection.descriptor.connected = GetParam();
     std::snprintf(connection.descriptor.last_input, sizeof(connection.descriptor.last_input), "%s", "look");
-    socket.queue_input("^look^secret\n");
+    socket.queue_input("Secret99\n");
 
     EXPECT_EQ(process_input(&connection.descriptor), 1);
 
-    EXPECT_EQ(connection.next_queued_line(), "^look^secret");
-    EXPECT_STREQ(connection.descriptor.last_input, "look") << "a password must not be kept as the previous line";
-    EXPECT_STREQ(connection.descriptor.output, "");
+    EXPECT_STREQ(connection.descriptor.last_input, "look");
 }
+
+INSTANTIATE_TEST_SUITE_P(PasswordAndCodePrompts, ProcessInputSecretPrompt,
+    ::testing::Values(CON_PWDNRM, CON_PWDGET, CON_PWDCNF, CON_PWDNQO, CON_PWDNEW, CON_PWDNCNF,
+        CON_DELCNF1, CON_ACCTPWD, CON_ACCTNEWPWD, CON_ACCTNEWPWDCNF, CON_ACCTRESETOLD,
+        CON_ACCTRESETNEW, CON_ACCTRESETCNF, CON_ACCTLEGPWD, CON_ACCTVERIFY, CON_ACCTDELCNF1,
+        CON_ACCTFORGOTCODE, CON_ACCTFORGOTNEW, CON_ACCTFORGOTCNF));
 
 // Skipping the rest of a line that was too long used to run past the end of the new text into
 // what earlier input had left in the buffer, so an old command could run again.

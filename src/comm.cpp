@@ -500,6 +500,9 @@ bool is_secret_input_state(int connection_state)
     case CON_ACCTVERIFY:
     case CON_DELCNF1:
     case CON_ACCTDELCNF1:
+    case CON_ACCTFORGOTCODE:
+    case CON_ACCTFORGOTNEW:
+    case CON_ACCTFORGOTCNF:
         return true;
     default:
         return false;
