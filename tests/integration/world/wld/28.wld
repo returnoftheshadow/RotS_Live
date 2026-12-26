@@ -1,0 +1,121 @@
+#2800
+Quiet Crossroads~
+Lanes lead off to every side of a weathered post. A ladder climbs to a
+platform and a hatch opens on a cellar.
+~
+28 8 0 0
+D0
+~
+~
+0 0 2801 5
+D1
+~
+~
+0 0 2802 5
+D2
+~
+~
+0 0 2803 5
+D3
+~
+~
+0 0 2804 5
+D4
+~
+~
+0 0 2805 5
+D5
+~
+~
+0 0 2806 5
+S
+#2801
+North Lane~
+A grassy lane north of the crossroads.
+~
+28 8 0 0
+D2
+~
+~
+0 0 2800 5
+S
+#2802
+East Lane~
+A stony lane east of the crossroads.
+~
+28 8 0 0
+D3
+~
+~
+0 0 2800 5
+S
+#2803
+South Lane~
+A sandy lane south of the crossroads.
+~
+28 8 0 0
+D0
+~
+~
+0 0 2800 5
+S
+#2804
+West Lane~
+A muddy lane west of the crossroads.
+~
+28 8 0 0
+D1
+~
+~
+0 0 2800 5
+S
+#2805
+Lookout Platform~
+A wooden platform above the crossroads.
+~
+28 8 0 0
+D5
+~
+~
+0 0 2800 5
+S
+#2806
+Root Cellar~
+A low cellar below the crossroads.
+~
+28 8 0 0
+D4
+~
+~
+0 0 2800 5
+S
+#2810
+Shut Gatehouse~
+A bare stone gatehouse where nothing stands open.
+~
+28 8 0 0
+D0
+~
+gate oak~
+3 0 2811 5
+D2
+~
+panel~
+515 0 2811 5
+S
+#2811
+Gatehouse Store~
+An empty store behind the gatehouse.
+~
+28 8 0 0
+D0
+~
+panel~
+515 0 2810 5
+D2
+~
+gate oak~
+3 0 2810 5
+S
+#99999
+$~

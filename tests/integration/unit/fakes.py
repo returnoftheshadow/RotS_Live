@@ -57,6 +57,14 @@ class RecordingSession:
 
         return self._expect_replies.pop(0)
 
+    def wait_for_prompt(self, timeout: float = 8.0, after: str = "") -> Transcript:
+        """Record what the wait follows, then give the next of the expect replies or time out."""
+        self.calls.append(("wait_for_prompt", after))
+        if not self._expect_replies:
+            raise SessionTimeout("no prompt arrived")
+
+        return Transcript(self._expect_replies.pop(0))
+
     def drain(self, timeout: float) -> str:
         """Record the settle time and return the drained text."""
         self.calls.append(("drain", timeout))

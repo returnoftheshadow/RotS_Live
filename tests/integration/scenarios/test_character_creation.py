@@ -25,6 +25,7 @@ from rots_harness.accounts import (
     ROLEPLAY_QUESTION_END,
     ROLEPLAY_QUESTION_FORMAT,
     account_connection,
+    enter_from_character_menu,
     new_name_answer,
     open_account_menu,
     register_account,
@@ -38,11 +39,8 @@ from rots_harness.replies import reply_to
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, account_file, folder_of_account, record_of_account
 from rots_harness.session import (
     ACCOUNT_MENU_PROMPT,
-    CHARACTER_MENU_ENTER,
     CHARACTER_MENU_PROMPT,
-    ENTER_GAME_REPLY,
     GameSession,
-    ends_with_prompt,
 )
 from rots_harness.stat_reading import LEVEL_PATTERN, PRACTICE_SESSIONS_PATTERN, read_stat
 from rots_harness.text_lines import first_number, stripped_lines
@@ -276,13 +274,6 @@ def create_unasked(connection: GameSession, recruit: Recruit) -> None:
     assert CHARACTER_MENU_PROMPT in created and COLOUR_QUESTION not in created, created
 
 
-def enter_new_character(connection: GameSession) -> None:
-    """Enter the game from the character menu and read up to the arrival prompt."""
-    arrival = reply_to(connection, CHARACTER_MENU_ENTER, [ENTER_GAME_REPLY], settle=0)
-    if not ends_with_prompt(arrival):
-        connection.wait_for_prompt(after=CHARACTER_MENU_ENTER)
-
-
 def leave_to_the_account_menu(connection: GameSession) -> None:
     """Quit the playing character back through the character menu."""
     reply_to(connection, "quit", [CHARACTER_MENU_PROMPT], settle=0)
@@ -408,7 +399,7 @@ def assert_new_character_saved(lib_dir: Path, recruit: Recruit) -> dict:
 
 def assert_plays(connection: GameSession, implementor: GameSession, recruit: Recruit, character: dict) -> None:
     """Enter the game as the recruit; assert its room, score, inventory and stat match the file."""
-    enter_new_character(connection)
+    enter_from_character_menu(connection)
     looked = connection.command("look")
     assert looked.room_name() == recruit.start_room_name, looked.text
 

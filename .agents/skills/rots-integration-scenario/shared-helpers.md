@@ -104,6 +104,8 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | Register a new account, left unverified at the email prompt | `accounts.register_account(connection, email, password)` |
 | Mark an account's email verified | `accounts.verify_account(implementor, email)` |
 | Sign in to any account, up to its menu | `accounts.open_account_menu(connection, email, password)` |
+| Pick a character at the account menu, up to its character menu | `accounts.choose_character(connection, name)` |
+| Enter the game from the character menu, up to the arrival prompt | `accounts.enter_from_character_menu(connection)` |
 | Answer the new character name prompt, up to the next prompt | `accounts.new_name_answer(connection, name)` |
 | `account show`'s character list | `accounts.account_show_characters(implementor)` |
 | Account-menu texts | `accounts.ACCOUNT_MENU_NEW_CHARACTER`, `NEW_CHARACTER_NAME_PROMPT`, `INVALID_CREDENTIALS_REPLY`, `SHORT_PASSWORD_REPLY`, `ACCOUNT_SHOW_CHARACTERS_START`, `UNREADABLE_ROW_PART`, `CREATE_ACCOUNT_QUESTION`, `NEW_ACCOUNT_PASSWORD_PROMPT`, `RETYPE_ACCOUNT_PASSWORD_PROMPT`, `VERIFICATION_CODE_PROMPT`, `VERIFICATION_CANCEL`, `ACCOUNT_VERIFIED_REPLY`, `ACCOUNT_MENU_LOG_OUT`, `GOODBYE_REPLY`, `CHARACTER_MENU_BACK`, `NAME_ALREADY_LINKED_REPLY`, `ROLEPLAY_QUESTION_END`, `ROLEPLAY_QUESTION_FORMAT` |

@@ -31,7 +31,9 @@ from rots_harness.accounts import (
     VERIFICATION_CODE_PROMPT,
     account_connection,
     account_show_characters,
+    choose_character,
     closes_within,
+    enter_from_character_menu,
     new_name_answer,
     open_account_menu,
     playing_connection,
@@ -261,6 +263,38 @@ def test_open_account_menu_signs_in_and_returns_the_menu() -> None:
     connection = RecordingSession(["Account password: ", menu])
     assert open_account_menu(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD) == menu
     assert sent_lines(connection) == [NEW_EMAIL, NEW_ACCOUNT_PASSWORD]
+
+
+def test_choose_character_plays_by_name_and_returns_the_character_menu() -> None:
+    menu = "0) Back to Account Menu.\n\r   Make your choice: "
+    connection = RecordingSession(["Character number or name: ", menu])
+    assert choose_character(connection, "Thorin") == menu
+    assert sent_lines(connection) == ["2", "Thorin"]
+
+
+def test_choose_character_fails_with_the_refusal_when_the_account_menu_returns() -> None:
+    refusal = "You are already connected as Balin.\n\rChoice: "
+    connection = RecordingSession(["Character number or name: ", refusal])
+    with pytest.raises(AssertionError, match="already connected as Balin"):
+        choose_character(connection, "Thorin")
+
+
+def test_enter_from_character_menu_reads_on_when_the_room_comes_after_the_greeting() -> None:
+    connection = RecordingSession(["Here we go...\n\r", "A Hall\n\r\n\r>"])
+    assert enter_from_character_menu(connection) == "Here we go...\n\rA Hall\n\r\n\r>"
+    assert sent_lines(connection) == ["1"]
+
+
+def test_enter_from_character_menu_reads_no_further_once_the_prompt_has_come() -> None:
+    arrival = "Here we go...\n\rA Hall\n\r\n\r>"
+    connection = RecordingSession([arrival])
+    assert enter_from_character_menu(connection) == arrival
+
+
+def test_enter_from_character_menu_fails_with_the_refusal_when_a_menu_returns() -> None:
+    connection = RecordingSession(["It has not entered the game.\n\r   Make your choice: "])
+    with pytest.raises(AssertionError, match="has not entered the game"):
+        enter_from_character_menu(connection)
 
 
 def test_new_name_answer_sends_the_name_and_returns_the_reply() -> None:
