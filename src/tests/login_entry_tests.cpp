@@ -25,6 +25,7 @@
 #include <utility>
 
 ACMD(do_whois);
+void check_pre_login_idle();
 extern PKILL* pkill_tab;
 extern int pkill_tab_len;
 extern long top_idnum;
@@ -521,6 +522,58 @@ TEST_F(SecondConnectionTest, ClosingOneAtTheMenuLeavesTheOthersObjectsToLoad)
     EXPECT_EQ(connection.state(), CON_PLYNG);
     EXPECT_EQ(loaded_alias(connection.character()), "first");
     EXPECT_EQ(position_of(connection.output(), "Your equipment was lost!"), std::string::npos);
+}
+
+// Connections left silent, each holding the character the game gives them at the login prompt.
+class IdleConnectionTest : public LoginWorldTest {
+protected:
+    // Adds a connection in connection_state that sent its last line minutes_ago.
+    void add_connection(int connection_state, int minutes_ago)
+    {
+        descriptor_data* connection = nullptr;
+        CREATE1(connection, descriptor_data);
+        connection->output = connection->small_outbuf;
+        connection->bufspace = SMALL_BUFSIZE - 1;
+        connection->pos = -1;
+        connection->connected = connection_state;
+        connection->last_input_time = time(nullptr) - minutes_ago * 60;
+        CREATE(connection->character, struct char_data, 1);
+        clear_char(connection->character, MOB_VOID);
+        register_pc_char(connection->character);
+        connection->character->desc = connection;
+        connection->next = descriptor_list;
+        descriptor_list = connection;
+    }
+
+    // Whether the idle check closes a connection in connection_state, silent for minutes_ago.
+    bool is_closed(int connection_state, int minutes_ago)
+    {
+        add_connection(connection_state, minutes_ago);
+        check_pre_login_idle();
+        if (descriptor_list == nullptr) {
+            return true;
+        }
+        free_char(descriptor_list->character);
+        RELEASE(descriptor_list);
+        descriptor_list = nullptr;
+        return false;
+    }
+};
+
+// Such connections took a place each for good, until nobody else could connect.
+TEST_F(IdleConnectionTest, SilentConnectionsOutsideTheGameAreClosedAfterFifteenMinutes)
+{
+    for (const int connection_state : { CON_NME, CON_ACCTPWD, CON_ACCTMENU, CON_ACCTSLCT, CON_SLCT }) {
+        EXPECT_FALSE(is_closed(connection_state, 14)) << "connection state " << connection_state;
+        EXPECT_TRUE(is_closed(connection_state, 16)) << "connection state " << connection_state;
+    }
+}
+
+TEST_F(IdleConnectionTest, PlayersInTheGameKeepTheirOwnIdleRules)
+{
+    for (const int connection_state : { CON_PLYNG, CON_LINKLS }) {
+        EXPECT_FALSE(is_closed(connection_state, 60)) << "connection state " << connection_state;
+    }
 }
 
 TEST_F(SecondConnectionTest, EnteringUsesTheCharacterAsItWasLastSaved)

@@ -969,18 +969,18 @@ void msdp_update()
     }
 }
 
-// Closes pre-login descriptors (those without a char_data) idle longer than 15 minutes.
+// Closes connections outside the game that have sent nothing for 15 minutes. Having a character does
+// not mean being in the game: a connection gets one with its first line at the login prompt.
 void check_pre_login_idle()
 {
-    const int PRE_LOGIN_IDLE_TIMEOUT = 15 * 60; /* seconds; covers name/password/menu entry only --
-                                                     logged-in players are handled by check_idling() */
+    const int PRE_LOGIN_IDLE_TIMEOUT = 15 * 60; // Seconds.
     descriptor_data *point, *next_point;
 
     for (point = descriptor_list; point; point = next_point) {
         next_point = point->next;
 
-        if (point->character) {
-            continue; /* has a char_data -- check_idling() covers this one */
+        if (point->connected == CON_PLYNG || point->connected == CON_LINKLS) {
+            continue; // check_idling() covers players in the game.
         }
 
         if (time(0) - point->last_input_time > PRE_LOGIN_IDLE_TIMEOUT) {
