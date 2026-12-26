@@ -43,9 +43,11 @@ set(ROTSTOOL_LEAF_LIST
     equipment_ratings
     json
     legacy_archive
+    legacy_player_codec
     outcome
     persistence_codec
     persistence_dto
+    staff_codecs
     storage_fs
     storage_keys
     storage_ports

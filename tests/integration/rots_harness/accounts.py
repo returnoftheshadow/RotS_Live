@@ -18,6 +18,7 @@ from pathlib import Path
 
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE, ServerHandle
+from rots_harness.legacy_files import LegacyCharacter
 from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
 
 # The account menu's create-a-new-character choice (show_account_menu, interpre.cpp).
@@ -109,7 +110,9 @@ def account_connection(handle: ServerHandle, transcript_dir: Path, label: str) -
 
 
 @contextlib.contextmanager
-def playing_connection(handle: ServerHandle, transcript_dir: Path, character: Character) -> Iterator[GameSession]:
+def playing_connection(
+    handle: ServerHandle, transcript_dir: Path, character: Character | LegacyCharacter
+) -> Iterator[GameSession]:
     """Yield a connection logged in as character with GameSession.login, closed when the block ends.
 
     LoginRefused and transport errors from the login pass through. The server fixture does not

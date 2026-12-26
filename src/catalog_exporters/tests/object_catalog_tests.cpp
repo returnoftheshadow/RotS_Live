@@ -130,6 +130,11 @@ namespace {
         EXPECT_EQ(all_weapon.value()->matches, 0u);
         EXPECT_EQ(all_weapon.value()->keys.size(), 47u);
 
+        const SelectionResult filled = select_tables(" THE key\tfrom the  LEVER ");
+        ASSERT_TRUE(filled);
+        EXPECT_EQ(filled.value()->matches, 2u);
+        EXPECT_EQ(filled.value()->keys.size(), 2u);
+
         const SelectionResult quoted = select_tables("key ' all");
         ASSERT_TRUE(quoted);
         EXPECT_EQ(quoted.value()->matches, 1u);

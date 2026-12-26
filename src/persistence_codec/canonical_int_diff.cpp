@@ -1,4 +1,4 @@
-#include "direct_json.h"
+#include "canonical_int_diff.h"
 #include "rots/json/json_text.h"
 #include <charconv>
 #include <cstddef>
@@ -35,8 +35,7 @@ namespace {
             return false;
         }
 
-        // Reject "-0" so unchanged documents carrying "-0" fall back to DOM edit() and keep
-        // their exact source bytes.
+        // Reject "-0" so that a document holding it is edited in place and keeps its spelling.
         if (data[token_start] == '-' && digit_count == 1 && data[digit_start] == '0') {
             return false;
         }

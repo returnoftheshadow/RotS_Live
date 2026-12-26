@@ -11,7 +11,8 @@ change to the harness, `src/CMakeLists.txt`
 or a `lib/` file the harness copies into every test's lib runs every group. The one local-only
 rule: a changed game header (`src/**/*.h` outside `src/harness/` and `src/tests/`) also runs every
 group. CI leaves it out because most pull requests touch a header. Changed game code (`.cpp`)
-selects no group; it is listed so the reader can name groups with GROUP= or run every scenario.
+selects no group, except code that loads, saves or converts players or vaults; it is listed so the
+reader can name groups with GROUP= or run every scenario.
 
 Run from the repository root as `make integration-changed`; it prints the choice and then runs
 `make integration` with it.
@@ -121,7 +122,13 @@ def select_local_groups(
         reason = _local_every_group_reason(path)
         if reason is not None:
             return ci_groups.Selection(None, [reason])
-    game_code = [path for path in changed_list if _is_game_source(path, ".cpp")]
+    game_code = [
+        path
+        for path in changed_list
+        if _is_game_source(path, ".cpp")
+        and not ci_groups.is_player_storage_path(path)
+        and not ci_groups.is_bank_path(path)
+    ]
     selection.reasons.extend(f"{path} changed: {GAME_CODE_NOTE}" for path in game_code)
     return selection
 

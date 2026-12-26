@@ -10,12 +10,6 @@
 
 namespace rots::json {
 
-// Controls whether \u0000 escapes are accepted while decoding JSON strings.
-enum class NullEscapePolicy {
-    ALLOW, // Decodes \u0000 to a NUL byte.
-    REJECT // Fails on \u0000.
-};
-
 // Returns true for JSON whitespace characters: space, tab, LF, CR, form feed, and vertical tab.
 [[nodiscard]] inline bool is_json_whitespace(char character) noexcept
 {
@@ -191,119 +185,6 @@ inline void append_integer_text(std::string& out_text, Integer value)
     }
 
     out_text.append(write_pos, static_cast<std::size_t>((buffer + sizeof(buffer)) - write_pos));
-}
-
-// Parses one JSON string literal beginning at data[in_out_pos] == '"' into out_text and advances
-// in_out_pos past the closing quote. Returns false on invalid syntax, control bytes, non-ASCII \u
-// escapes, or \u0000 when null_policy is REJECT. out_text contents are unspecified on false.
-[[nodiscard]] inline bool parse_json_string(const char* data, std::size_t size,
-    std::size_t& in_out_pos, std::string& out_text, NullEscapePolicy null_policy)
-{
-    if (in_out_pos >= size || data[in_out_pos] != '"') {
-        return false;
-    }
-
-    ++in_out_pos;
-    const std::size_t start = in_out_pos;
-    std::size_t scan = in_out_pos;
-    while (scan < size) {
-        const char character = data[scan];
-        if (character == '"') {
-            out_text.assign(data + start, scan - start);
-            in_out_pos = scan + 1;
-            return true;
-        }
-
-        if (character == '\\' || static_cast<unsigned char>(character) < 0x20) {
-            break;
-        }
-
-        ++scan;
-    }
-
-    if (scan >= size) {
-        return false;
-    }
-
-    constexpr std::size_t ESCAPE_GROWTH_HEADROOM = 16;
-    out_text.clear();
-    out_text.reserve((scan - start) + ESCAPE_GROWTH_HEADROOM);
-    out_text.assign(data + start, scan - start);
-    in_out_pos = scan;
-    while (in_out_pos < size) {
-        const char character = data[in_out_pos++];
-        if (character == '"') {
-            if (null_policy == NullEscapePolicy::REJECT) {
-                return out_text.find('\0') == std::string::npos;
-            }
-
-            return true;
-        }
-
-        if (character == '\\') {
-            if (in_out_pos >= size) {
-                return false;
-            }
-
-            const char escaped = data[in_out_pos++];
-            switch (escaped) {
-            case '"':
-            case '\\':
-            case '/':
-                out_text.push_back(escaped);
-                break;
-            case 'b':
-                out_text.push_back('\b');
-                break;
-            case 'f':
-                out_text.push_back('\f');
-                break;
-            case 'n':
-                out_text.push_back('\n');
-                break;
-            case 'r':
-                out_text.push_back('\r');
-                break;
-            case 't':
-                out_text.push_back('\t');
-                break;
-            case 'u': {
-                if (in_out_pos + 4 > size) {
-                    return false;
-                }
-
-                unsigned int code_point = 0;
-                for (int digit_index = 0; digit_index < 4; ++digit_index) {
-                    unsigned int nibble = 0;
-                    if (!parse_hex_digit(data[in_out_pos + digit_index], nibble)) {
-                        return false;
-                    }
-
-                    code_point = (code_point << 4) | nibble;
-                }
-
-                in_out_pos += 4;
-                if (code_point > 0x7fu
-                    || (null_policy == NullEscapePolicy::REJECT && code_point == 0u)) {
-                    return false;
-                }
-
-                out_text.push_back(static_cast<char>(code_point));
-                break;
-            }
-            default:
-                return false;
-            }
-        } else {
-            if (static_cast<unsigned char>(character) < 0x20) {
-                return false;
-            }
-
-            out_text.push_back(character);
-        }
-    }
-
-    return false;
 }
 
 } // namespace rots::json

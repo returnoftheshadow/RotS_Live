@@ -1,17 +1,20 @@
 #ifndef ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
 #define ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
 
-#include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/claim_record.h"
+#include "rots/persistence_dto/codec_result.h"
 #include "rots/persistence_dto/exploit_history.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include <string>
 #include <string_view>
 
 namespace rots::persistence_codec {
+
+using persistence_dto::CodecError;
+using persistence_dto::Result;
 
 // Each decode_ function reads one complete JSON document and keeps the input in the record's
 // source_json. Fails with MALFORMED when the input is not one supported JSON object, and with

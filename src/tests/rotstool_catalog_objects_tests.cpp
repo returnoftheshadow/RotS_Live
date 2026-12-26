@@ -257,6 +257,36 @@ namespace {
         EXPECT_EQ(snapshot_tree(root / "lib"), before);
     }
 
+    TEST_F(CatalogObjectsTest, RefusesAWorldFileOrFolderThatIsALink)
+    {
+        const std::vector<std::string> linked_paths { "lib/world/obj/11.obj", "lib/world/obj" };
+        for (const std::string& path : linked_paths) {
+            SCOPED_TRACE(path);
+            const disk::path original = root / path;
+            const disk::path moved = root / "moved";
+            std::error_code error;
+            disk::rename(original, moved, error);
+            ASSERT_FALSE(error) << error.message();
+            if (disk::is_directory(moved, error)) {
+                disk::create_directory_symlink(moved, original, error);
+            } else {
+                disk::create_symlink(moved, original, error);
+            }
+            if (error) {
+                GTEST_SKIP() << "This host does not allow links: " << error.message();
+            }
+
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("WORLD_LOAD_FAILED"), std::string::npos) << err.str();
+            EXPECT_TRUE(disk::is_empty(root / "output", error));
+            ASSERT_TRUE(disk::remove(original, error)) << error.message();
+            disk::rename(moved, original, error);
+            ASSERT_FALSE(error) << error.message();
+        }
+    }
+
     TEST_F(CatalogObjectsTest, MatchesGoldenCatalogHtmlOfflineAndLeavesSourceUntouched)
     {
         const std::string objects = "#4512\nbase weapon~\ntext 4512~\n~\n~\n"

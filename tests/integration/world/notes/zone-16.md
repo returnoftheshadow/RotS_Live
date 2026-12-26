@@ -33,6 +33,7 @@ here. These notes hold what the numbers do not show.
 | 1607 | `token` | pewter token with the `NORENT` flag, so it is unrentable |
 | 1608 | `waterskin` | a waterskin holding 10 of its 20 drinks of water |
 | 1609 | `relic` | strange relic with every named extra flag but `INVISIBLE` and `NODROP`, and wear flags `TAKE` and `THROW` |
+| 1610 | `lamp` | brass lamp, a light with 48 hours of oil: a light and a drink container are the only objects whose saved values a login brings back (`Crash_obj2char`, `objsave.cpp`) |
 
 ## The innkeeper
 

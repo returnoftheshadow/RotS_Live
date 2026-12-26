@@ -710,7 +710,8 @@ class RefDeployTest(RefFixture):
 
         batch = [call[1] for call in self.runner.calls if call[0] == "sftp"][0]
         worktree = self.work_dir / "ref-worktree"
-        self.assertEqual(self.lcd_paths(batch), [str(worktree / "src"), str(worktree / "lib" / "text")],
+        self.assertEqual(self.lcd_paths(batch), [str(worktree / "src"), str(self.runner.work_dir),
+                                                 str(worktree / "lib" / "text")],
                          "the upload must come from the ref's worktree, not the checkout")
         self.assertEqual(self.run_git("rev-parse", "live-2026-12-12^{commit}").strip(), self.tagged,
                          "the live tag must record the ref's commit, not release-frodo's tip")
@@ -1374,17 +1375,27 @@ class RevertRemoteCommandTest(RemoteCommandTestCase):
 
 class SftpBatchTest(unittest.TestCase):
     def test_uploads_src_then_each_help_file(self) -> None:
-        batch = deploy.sftp_batch(TEST_ENV, Path("/home/me/RotS"), ["help", "help_tbl"])
+        batch = deploy.sftp_batch(TEST_ENV, Path("/home/me/RotS"), ["help", "help_tbl"],
+                                  Path("/tmp/rots-deploy-1/build_commit.h"))
 
         self.assertEqual(batch, "\n".join([
             'lcd "/home/me/RotS/src"',
             'cd "/rots/zzz-forge-test/src"',
             "put -r *",
+            'lcd "/tmp/rots-deploy-1"',
+            'put "build_commit.h"',
             'lcd "/home/me/RotS/lib/text"',
             'cd "/rots/zzz-forge-test/lib/text"',
             'put "help"',
             'put "help_tbl"',
         ]) + "\n")
+
+    def test_the_commit_header_names_the_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = deploy.write_commit_header(Path(folder), "abc1234def5678")
+
+            self.assertEqual(path, Path(folder) / "build_commit.h")
+            self.assertEqual(path.read_text().splitlines()[1:], ['#define ROTS_BUILD_COMMIT "abc1234d"'])
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1610,6 +1621,9 @@ class FakeRunner:
         self.unwritable = list(unwritable)
         self.listing = listing
         self.fail_status = fail_status
+        self._work = tempfile.TemporaryDirectory()
+        self.work_dir = Path(self._work.name)
+        self.commit_header = None
 
     def _record(self, call):
         self.calls.append(call)
@@ -1631,6 +1645,7 @@ class FakeRunner:
         return ""
 
     def sftp(self, batch):
+        self.commit_header = (self.work_dir / deploy.COMMIT_HEADER).read_text()
         self._record(("sftp", batch))
 
     def close(self):
@@ -1704,6 +1719,20 @@ class DeployTest(unittest.TestCase):
         self.assertIn("Tag: test-2026-09-13.", self.text())
         self.assertIn("someone@example.org:/rots/dev-building4802", self.text())
         self.assertIn("Restart the port to run the new build.", self.text())
+
+    def test_uploads_the_deployed_commit_and_leaves_the_checkout_alone(self) -> None:
+        self.assertEqual(self.run_deploy("test"), 0)
+
+        self.assertIn('"abc1234d"', self.runner.commit_header)
+        batch = [call[1] for call in self.runner.calls if call[0] == "sftp"][0]
+        self.assertIn(f'put -r *\nlcd "{self.runner.work_dir}"\nput "build_commit.h"\n', batch)
+        self.assertFalse((Path(self.checkout.repo) / "src" / deploy.COMMIT_HEADER).exists())
+
+    def test_dry_run_lists_the_commit_header_and_writes_nothing(self) -> None:
+        self.assertEqual(self.run_deploy("test", dry_run=True), 0)
+
+        self.assertIn('put "build_commit.h"', self.text())
+        self.assertEqual(list(self.runner.work_dir.iterdir()), [])
 
     def test_restart_runs_after_the_tag_through_a_tty(self) -> None:
         self.assertEqual(self.run_deploy("test", restart=True), 0)

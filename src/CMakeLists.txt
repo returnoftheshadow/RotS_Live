@@ -64,6 +64,12 @@ target_compile_options(rots_codegen INTERFACE
 )
 target_link_options(rots_codegen INTERFACE -m32)
 
+# The component libraries are optimized; the older server code is not. That code may still write
+# past a buffer unnoticed, and Ubuntu's g++ turns such a write into an abort when it optimizes.
+# src/Makefile's ROTS_LIBRARY_CXXFLAGS repeats this; change both together. To step through a
+# library in a debugger, configure with -DROTS_LIBRARY_OPTIMIZATION=-O0.
+set(ROTS_LIBRARY_OPTIMIZATION -O2 CACHE STRING "Optimization option for the component libraries")
+
 get_filename_component(ROTS_REPO_ROOT "${PROJECT_SOURCE_DIR}/.." ABSOLUTE)
 # A second build tree (an ASan or scratch build) can point this elsewhere so it does not
 # overwrite the primary tree's bin/ageland.

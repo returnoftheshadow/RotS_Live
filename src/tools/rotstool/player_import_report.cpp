@@ -3,13 +3,17 @@
 
 namespace rotstool {
 using namespace rots::storage_fs;
-using rots::persistence_codec::InventorySection;
+using rots::legacy_player_codec::InventorySection;
 namespace {
     std::string_view label(HoldReason value)
     {
         switch (value) {
         case HoldReason::MISSING_PLAYER:
             return "MISSING_PLAYER";
+        case HoldReason::MISSING_INVENTORY:
+            return "MISSING_INVENTORY";
+        case HoldReason::MISSING_EXPLOITS:
+            return "MISSING_EXPLOITS";
         case HoldReason::INVALID_PLAYER:
             return "INVALID_PLAYER";
         case HoldReason::INVALID_INVENTORY:
@@ -95,11 +99,14 @@ void PlayerImportReport::reject(std::string_view reason) noexcept
     failures.append({ current, reason, { }, { }, 0 });
 }
 
-void PlayerImportReport::reject(const PlayerSnapshotReader::Problem& problem) noexcept
+void PlayerImportReport::reject(
+    const std::vector<PlayerSnapshotReader::Problem>& problems) noexcept
 {
-    InputName name;
-    name.assign(problem.file);
-    failures.append({ current, problem.reason, name, { }, problem.system });
+    for (const PlayerSnapshotReader::Problem& problem : problems) {
+        InputName name;
+        name.assign(problem.file);
+        failures.append({ current, problem.reason, name, { }, problem.system });
+    }
 }
 
 void PlayerImportReport::reject(

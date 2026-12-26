@@ -45,7 +45,9 @@ struct InventoryBundleRecord {
     // Unused fields of the old rent header, kept for round trips.
     std::array<std::int32_t, 8> spare { };
 
-    // Last read position per board.
+    // Saved halves of the board read positions, not one position per board: elements 2n and 2n+1
+    // are the low and high 16 bits of board n's position, for boards 0 to 10. The positions of
+    // boards 11 to 21 are not saved.
     std::vector<std::int32_t> board_points = std::vector<std::int32_t>(22);
 
     std::vector<Alias> aliases; // Player-defined commands.

@@ -47,6 +47,7 @@ MOB_SHORT_DESCRIPTIONS = [
     (world.MOB_MYSTERIOUS_TRAVELLER, "a mysterious traveller"),
     (world.MOB_PORTER, "a porter"),
     (world.MOB_PRACTICE_DUMMY, "a practice dummy"),
+    (world.MOB_TAWNY_WARG, "a tawny warg"),
 ]
 # Each room name constant and the room it names.
 ROOM_NAMES = [

@@ -509,6 +509,14 @@ public:
         return status;
     }
 
+    // Delegates renaming directly to m_inner.
+    StoreStatus rename_character(
+        TransactionGuard& batch, CharacterKey key, const CharacterRecord& renamed) override
+    {
+        auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
+        return m_inner.rename_character(wrapped.underlying(), key, renamed);
+    }
+
     // Delegates unsaved-character reservation directly to m_inner.
     StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
     {

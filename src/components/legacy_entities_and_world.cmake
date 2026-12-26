@@ -88,10 +88,11 @@ rots_component(
         class_catalog
         equipment_ratings
         character_creation
-        persistence_codec
+        old_enchantments
         account_domain
         storage_keys
         boot_options
         json
         net
+        pulse_timing
 )

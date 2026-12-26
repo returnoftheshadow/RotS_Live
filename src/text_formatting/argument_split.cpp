@@ -73,6 +73,31 @@ int fill_word(char* in_out_word)
     return 0;
 }
 
+// one_argument() has its own loop because it writes to the caller's buffer as it reads, which
+// decides the result when that buffer overlaps the text. A test runs both over the same lines.
+std::string take_next_word(std::string_view& in_out_text)
+{
+    std::string word;
+    do {
+        word.clear();
+        while (!in_out_text.empty() && ascii::is_space(in_out_text.front())) {
+            in_out_text.remove_prefix(1);
+        }
+
+        if (!in_out_text.empty() && in_out_text.front() == '\'') {
+            in_out_text.remove_prefix(1);
+            return word;
+        }
+
+        while (!in_out_text.empty() && static_cast<unsigned char>(in_out_text.front()) > ' ') {
+            const char lowered = ascii::to_lower(in_out_text.front());
+            word.push_back(lowered);
+            in_out_text.remove_prefix(1);
+        }
+    } while (is_fill_word(word));
+    return word;
+}
+
 namespace {
 const char* skip_whitespace(const char* text)
 {

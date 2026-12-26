@@ -45,8 +45,7 @@ namespace {
     // Adds a folder the copy may leave out. Returns false for any other, or a repeated one.
     bool parse_absent(const std::string& folder, std::set<std::string>& in_out_absent)
     {
-        const bool optional = folder == "accounts" || folder == "plrobjs" || folder == "exploits";
-        return optional && in_out_absent.insert(folder).second;
+        return PlayerSnapshotReader::may_be_absent(folder) && in_out_absent.insert(folder).second;
     }
 
     bool parse(const std::vector<std::string>& arguments, Request& in_out_request)
@@ -181,7 +180,7 @@ namespace {
         };
         const auto verify = [&](ReservationPolicy policy) -> bool {
             if (!reader.still_holds(snapshot)) {
-                report.reject(reader.problem());
+                report.reject(reader.problems());
                 return false;
             }
             return matches(plan, store, report, policy);
@@ -213,7 +212,7 @@ namespace {
         PlayerSnapshotReader reader(*source, request.absent);
         std::vector<SnapshotFile> snapshot;
         if (!reader.read(snapshot)) {
-            report.reject(reader.problem());
+            report.reject(reader.problems());
             return publication_exit::REFUSED;
         }
 

@@ -1374,6 +1374,39 @@ TEST_F(LoginEntryTest, LegacyPasswordLoginReportsFailedLoginsAndSavesThemCleared
     EXPECT_EQ(saved.specials2.bad_pws, 0);
 }
 
+TEST_F(LoginEntryTest, DeletionWithoutAnAccountClearsTheKillsOfTheConnectionsPlayerIndexEntry)
+{
+    // Deleted player files go here.
+    std::error_code error;
+    std::filesystem::create_directories("players/ZZZ", error);
+    ASSERT_FALSE(error) << error.message();
+    constexpr int BOROMIR_INDEX = 0;
+    ASSERT_EQ(create_entry("boromir"), BOROMIR_INDEX);
+    TestConnection legacy_connection(CON_DELCNF2);
+    char_data* gimli = nullptr;
+    ASSERT_NO_FATAL_FAILURE(prepare_legacy_password_prompt(legacy_connection, 0, &gimli));
+    const int gimli_index = legacy_connection.descriptor().pos;
+    ASSERT_NE(gimli_index, BOROMIR_INDEX);
+    gimli->player.level = 10;
+    // Creating a character sets the connection's index entry and leaves this one at 0.
+    gimli->player_index = 0;
+    for (int index = 0; index <= gimli_index; ++index) {
+        player_table[index].rank = PKILL_UNRANKED;
+        player_table[index].totalrank = PKILL_UNRANKED;
+    }
+    PKILL kill { };
+    kill.killer = gimli_index;
+    kill.victim = BOROMIR_INDEX;
+    const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
+    const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
+
+    legacy_connection.send("yes");
+
+    EXPECT_NE(position_of(legacy_connection.output(), "deleted!"), std::string::npos) << legacy_connection.output();
+    EXPECT_EQ(kill.killer, -1);
+    EXPECT_EQ(kill.victim, BOROMIR_INDEX);
+}
+
 TEST_F(LoginEntryTest, LegacyPasswordLoginReportsOneFailedLoginInTheSingular)
 {
     TestConnection legacy_connection(CON_PWDNRM);

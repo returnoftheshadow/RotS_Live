@@ -5,7 +5,8 @@ and `@integration-test-all` runs every group. A changed scenario file adds the g
 only their subgroups for a group whose subgroups it also marks, and the groups of every scenario
 file that imports it (one level). A changed group file
 (tests/integration/groups/<group>.txt, or <group>/<sub>.txt for a subgroup) adds its group or
-subgroup. These run every group:
+subgroup. A change to the code that loads, saves or converts players adds the groups that sign
+characters in and check what is saved. These run every group:
 a push, a change to the harness itself, a change to shared or standalone component build
 settings, and a change to the `lib/` files the harness copies into every test's lib
 (`lib/text/` and the `lib/misc` files in libbuilder.TRACKED_MISC_FILES). Only a run of every group
@@ -72,6 +73,37 @@ HARNESS_FILES = frozenset({
     ".github/workflows/integration.yml",
     ".github/actions/dev-image/action.yml",
 })
+# The groups that sign characters in and check their saved files.
+PLAYER_STORAGE_GROUPS = ("account_menu_store", "character_round_trip")
+# The components that hold accounts, characters and their belongings, under src/.
+PLAYER_STORAGE_COMPONENTS = (
+    "account_domain",
+    "character_repository",
+    "json",
+    "legacy_archive",
+    "legacy_player_codec",
+    "old_enchantments",
+    "persistence_codec",
+    "persistence_dto",
+    "storage_fs",
+    "storage_keys",
+    "storage_ports",
+)
+# How the names of the server's own files that load and save players start, under src/.
+PLAYER_STORAGE_FILE_PREFIXES = (
+    "account_",
+    "character_json",
+    "exploits_json",
+    "objects_json",
+    "objsave",
+    "player_file_finalize",
+    "roster_cache",
+)
+# The group that uses the bank, and the file that keeps its vaults.
+BANK_GROUP = "bank"
+BANK_FILE_PREFIX = "src/mob_progs/banker"
+# The endings of the C++ files a program is built from.
+CPP_SUFFIXES = (".cpp", ".h")
 # The lib folder the lib builder copies whole into every test's lib.
 COPIED_LIB_TEXT_DIRECTORY = "lib/text/"
 # The lib/misc files the lib builder copies into every test's lib.
@@ -239,6 +271,24 @@ def is_harness_path(path: str) -> bool:
     return path.startswith(SCENARIO_DIRECTORY) and not Path(path).name.startswith("test_")
 
 
+def is_player_storage_path(path: str) -> bool:
+    """Return whether this repository path is code that loads, saves or converts players.
+
+    A component's own tests are not, since no scenario runs them.
+    """
+    if not (path.startswith("src/") and path.endswith(CPP_SUFFIXES)):
+        return False
+    folder, _, rest = path[len("src/"):].partition("/")
+    if not rest:
+        return folder.startswith(PLAYER_STORAGE_FILE_PREFIXES)
+    return folder in PLAYER_STORAGE_COMPONENTS and not rest.startswith("tests/")
+
+
+def is_bank_path(path: str) -> bool:
+    """Return whether this repository path is the banker's code, which loads and saves the vaults."""
+    return path.startswith(BANK_FILE_PREFIX) and path.endswith(CPP_SUFFIXES)
+
+
 def read_build_files(repo_root: Path) -> frozenset[str]:
     """Read the same standalone components as CMake and native CI for this checkout."""
     inventory = repo_root / "src/components/standalone.txt"
@@ -325,6 +375,15 @@ def select_groups(
             if group_name in groups and group_name not in selected:
                 selected.append(group_name)
                 reasons.append(f"{group_name}: its group file {path[len(GROUPS_DIRECTORY):]} changed")
+            continue
+        if is_bank_path(path) and BANK_GROUP in groups and BANK_GROUP not in selected:
+            selected.append(BANK_GROUP)
+            reasons.append(f"{BANK_GROUP}: {path} changed, which loads and saves the vaults")
+        if is_player_storage_path(path):
+            for name in PLAYER_STORAGE_GROUPS:
+                if name in groups and name not in selected:
+                    selected.append(name)
+                    reasons.append(f"{name}: {path} changed, which loads, saves or converts players")
             continue
         if not (path.startswith(SCENARIO_DIRECTORY) and path.endswith(".py")):
             continue

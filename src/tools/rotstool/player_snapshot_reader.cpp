@@ -1,5 +1,6 @@
 #include "player_snapshot_reader.h"
 #include "rots/storage_fs/player_import_plan.h"
+#include "rots/storage_keys/player_paths.h"
 #include <algorithm>
 #include <cerrno>
 #include <fstream>
@@ -10,6 +11,39 @@
 namespace rotstool {
 namespace disk = std::filesystem;
 using rots::storage_fs::SnapshotFile;
+namespace {
+    // The only folder a copy may lack without a word: a game that never converted has none.
+    constexpr std::string_view ARCHIVE_FOLDER = "legacy_archive";
+
+    // Returns the letter folders of folder that the import reads. OTHER_FOLDER holds only deleted
+    // characters, except below accounts/, where it holds accounts like the others.
+    std::vector<std::string> letter_folders(std::string_view folder)
+    {
+        std::vector<std::string> result;
+        if (folder == ARCHIVE_FOLDER) {
+            return result;
+        }
+
+        for (const std::string_view letters : rots::storage_keys::PLAYER_FOLDERS) {
+            if (letters != rots::storage_keys::OTHER_FOLDER || folder == "accounts") {
+                result.push_back(std::string(folder) + "/" + std::string(letters));
+            }
+        }
+        return result;
+    }
+} // namespace
+
+bool PlayerSnapshotReader::may_be_absent(std::string_view folder)
+{
+    for (const std::string_view top : { "accounts", "plrobjs", "exploits" }) {
+        const std::vector<std::string> letters = letter_folders(top);
+        if (folder == top || std::find(letters.begin(), letters.end(), folder) != letters.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 PlayerSnapshotReader::PlayerSnapshotReader(disk::path root, std::set<std::string> absent)
     : snapshot_root(std::move(root))
     , absent_folders(std::move(absent))
@@ -18,8 +52,36 @@ PlayerSnapshotReader::PlayerSnapshotReader(disk::path root, std::set<std::string
 
 bool PlayerSnapshotReader::fail(std::string_view reason, const disk::path& file, int system)
 {
-    failure = { reason, file, system };
+    failures.push_back({ reason, file, system });
     return false;
+}
+
+bool PlayerSnapshotReader::check_folder(const std::string& folder)
+{
+    std::error_code error;
+    const disk::file_status status = disk::symlink_status(snapshot_root / folder, error);
+    if (status.type() == disk::file_type::none) {
+        return fail("UNREADABLE_ENTRY", folder, error.value());
+    }
+
+    const bool confirmed_absent = absent_folders.count(folder) != 0;
+    if (status.type() == disk::file_type::not_found) {
+        // Without an accounts folder, owned characters would look unowned. Without the others,
+        // characters would vanish or lose their belongings or history unseen.
+        if (!confirmed_absent && folder != ARCHIVE_FOLDER) {
+            fail("REQUIRED_SOURCE_DIRECTORY_MISSING", folder);
+        }
+        return false;
+    }
+
+    if (confirmed_absent) {
+        return fail("CONFIRMED_ABSENT_DIRECTORY_EXISTS", folder);
+    }
+
+    if (!disk::is_directory(status)) {
+        return fail("NOT_A_DIRECTORY", folder, error.value());
+    }
+    return true;
 }
 
 bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
@@ -31,32 +93,25 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
         return fail("SNAPSHOT_NOT_A_DIRECTORY", { }, error.value());
     }
 
+    std::vector<std::string> folders;
     for (const std::string folder :
         { "accounts", "players", "plrobjs", "exploits", "legacy_archive" }) {
-        const disk::path top = snapshot_root / folder;
-        const disk::file_status status = disk::symlink_status(top, error);
-        if (status.type() == disk::file_type::none) {
-            return fail("UNREADABLE_ENTRY", folder, error.value());
-        }
-
-        const bool confirmed_absent = absent_folders.count(folder) != 0;
-        if (status.type() == disk::file_type::not_found) {
-            // Without accounts, owned characters would look unowned. Without the other two,
-            // characters would lose their belongings or history unseen.
-            if (!confirmed_absent && folder != "legacy_archive") {
-                return fail("REQUIRED_SOURCE_DIRECTORY_MISSING", folder);
-            }
+        if (!check_folder(folder)) {
             continue;
         }
 
-        if (confirmed_absent) {
-            return fail("CONFIRMED_ABSENT_DIRECTORY_EXISTS", folder);
+        folders.push_back(folder);
+        for (const std::string& letters : letter_folders(folder)) {
+            check_folder(letters);
         }
+    }
 
-        if (!disk::is_directory(status)) {
-            return fail("NOT_A_DIRECTORY", folder, error.value());
-        }
+    if (!failures.empty()) {
+        return false;
+    }
 
+    for (const std::string& folder : folders) {
+        const disk::path top = snapshot_root / folder;
         disk::recursive_directory_iterator entry(top, error);
         for (; !error && entry != disk::recursive_directory_iterator(); entry.increment(error)) {
             const disk::path relative = entry->path().lexically_relative(snapshot_root);
@@ -65,18 +120,25 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
                 return fail("UNREADABLE_ENTRY", relative, error.value());
             }
 
+            std::string key = relative.generic_string();
             if (type == disk::file_type::directory) {
-                continue;
-            }
+                const bool empty = disk::is_empty(entry->path(), error);
+                if (error) {
+                    return fail("UNREADABLE_DIRECTORY", relative, error.value());
+                }
 
-            if (type != disk::file_type::regular) {
+                if (!empty) {
+                    continue;
+                }
+                key += '/';
+            } else if (type != disk::file_type::regular) {
                 return fail("LINK_OR_SPECIAL_FILE", relative);
             }
 
             if (out_files.size() == MAX_FILES) {
                 return fail("TOO_MANY_FILES", relative);
             }
-            out_files.push_back({ relative.generic_string(), { } });
+            out_files.push_back({ std::move(key), { } });
         }
 
         if (error) {
@@ -135,7 +197,7 @@ bool PlayerSnapshotReader::load(SnapshotFile& in_out_file, std::size_t& in_out_t
 
 bool PlayerSnapshotReader::read(std::vector<SnapshotFile>& out_files)
 {
-    failure = { };
+    failures.clear();
     if (!list(out_files)) {
         return false;
     }
@@ -151,7 +213,7 @@ bool PlayerSnapshotReader::read(std::vector<SnapshotFile>& out_files)
 
 bool PlayerSnapshotReader::still_holds(const std::vector<SnapshotFile>& files)
 {
-    failure = { };
+    failures.clear();
     std::vector<SnapshotFile> current;
     if (!list(current)) {
         return false;

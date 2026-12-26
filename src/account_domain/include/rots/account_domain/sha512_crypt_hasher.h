@@ -10,7 +10,8 @@
 
 namespace rots::account_domain {
 
-// Portable SHA-512-crypt ($6$) password hasher compatible with glibc and libxcrypt.
+// Portable SHA-512-crypt ($6$) password hasher compatible with glibc and libxcrypt. It is for the
+// offline tool only: the live server hashes with the system's crypt().
 class Sha512CryptHasher final : public PasswordHasher {
 public:
     // Rounds a verifier uses when it names none.
