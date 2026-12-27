@@ -1,10 +1,13 @@
 #include "allocated_bytes.h"
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
+#include "scoped_command_log.h"
 #include "scoped_global.h"
+#include "scripted_socket.h"
 #include "test_connection.h"
 
 #include "account_management.h"
+#include "big_brother.h"
 #include "comm.h"
 #include "interpre.h"
 #include "objects_json.h"
@@ -26,7 +29,9 @@
 
 ACMD(do_whois);
 void check_pre_login_idle();
+int process_input(struct descriptor_data* descriptor);
 extern PKILL* pkill_tab;
+extern struct weather_data weather_info;
 extern int pkill_tab_len;
 extern long top_idnum;
 
@@ -557,14 +562,16 @@ TEST_F(SecondConnectionTest, ClosingOneAtTheMenuLeavesTheOthersObjectsToLoad)
 // Connections left silent, each holding the character the game gives them at the login prompt.
 class IdleConnectionTest : public LoginWorldTest {
 protected:
-    // Adds a connection in connection_state that sent its last line minutes_ago.
-    void add_connection(int connection_state, int minutes_ago)
+    // Adds a connection in connection_state that sent its last line minutes_ago, on socket when
+    // the test reads what it is told.
+    void add_connection(int connection_state, int minutes_ago, SocketType socket = NO_SOCKET)
     {
         descriptor_data* connection = nullptr;
         CREATE1(connection, descriptor_data);
         connection->output = connection->small_outbuf;
         connection->bufspace = SMALL_BUFSIZE - 1;
         connection->pos = -1;
+        connection->descriptor = socket;
         connection->connected = connection_state;
         connection->last_input_time = time(nullptr) - minutes_ago * 60;
         CREATE(connection->character, struct char_data, 1);
@@ -596,6 +603,50 @@ TEST_F(IdleConnectionTest, SilentConnectionsOutsideTheGameAreClosedAfterFifteenM
     for (const int connection_state : { CON_NME, CON_ACCTPWD, CON_ACCTMENU, CON_ACCTSLCT, CON_SLCT }) {
         EXPECT_FALSE(is_closed(connection_state, 14)) << "connection state " << connection_state;
         EXPECT_TRUE(is_closed(connection_state, 16)) << "connection state " << connection_state;
+    }
+}
+
+TEST_F(IdleConnectionTest, ASilentConnectionIsToldWhyItIsClosed)
+{
+    socket_test_support::ScriptedSocket socket;
+    add_connection(CON_SLCT, 16, socket.handle());
+
+    check_pre_login_idle();
+
+    EXPECT_EQ(descriptor_list, nullptr);
+    EXPECT_EQ(socket.written(), "\n\rNo input for 15 minutes. Closing the connection.\n\r");
+}
+
+// Someone whose connection is stuck must not keep their place by it.
+TEST_F(IdleConnectionTest, ASilentConnectionThatCannotBeToldIsStillClosed)
+{
+    socket_test_support::ScriptedSocket socket;
+    socket.set_send_buffer_full(true);
+    add_connection(CON_SLCT, 16, socket.handle());
+
+    check_pre_login_idle();
+
+    EXPECT_EQ(descriptor_list, nullptr);
+}
+
+TEST_F(IdleConnectionTest, ALineRestartsTheFifteenMinutes)
+{
+    const rots_tests::ScopedCommandLog command_log("last_cmds");
+    for (const std::string_view typed : { "4\n", "\n" }) {
+        socket_test_support::ScriptedSocket socket;
+        add_connection(CON_SLCT, 16, socket.handle());
+        descriptor_data* menu_connection = descriptor_list;
+        socket.queue_input(typed);
+
+        EXPECT_EQ(process_input(menu_connection), 1);
+        check_pre_login_idle();
+
+        ASSERT_EQ(descriptor_list, menu_connection) << "closed although a line had just arrived";
+        EXPECT_EQ(socket.written(), "");
+        clear_queue_after(menu_connection->input, 0);
+        free_char(menu_connection->character);
+        RELEASE(menu_connection);
+        descriptor_list = nullptr;
     }
 }
 
@@ -700,6 +751,32 @@ TEST_F(SecondConnectionTest, LeavingTheGameClearsOnlyAStackTooLongForTheMenu)
         EXPECT_EQ(waiting_lines.line_count, leaving_case.lines_at_the_menu);
         clear_queue_after(waiting_lines, 0);
     }
+}
+
+// Lines are read before the lost connection behind them is noticed, and must not run after it.
+TEST_F(SecondConnectionTest, LinesThatArriveWithALostConnectionNeverRun)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    const rots_tests::ScopedCommandLog command_log("last_cmds");
+    // Losing the link is reported to big brother.
+    if (!game_rules::big_brother::is_created()) {
+        game_rules::big_brother::create(weather_info, &world);
+    }
+    socket_test_support::ScriptedSocket socket;
+    descriptor_data& playing = connection.descriptor();
+    playing.descriptor = socket.handle();
+    // Two whole lines and part of a third, as the network may cut a paste.
+    socket.queue_input("north\nnorth\nopen do");
+    socket.queue_end_of_file();
+
+    ASSERT_EQ(process_input(&playing), -1) << "the lost connection must be noticed in the same call";
+    close_socket(&playing, FALSE);
+
+    EXPECT_EQ(connection.state(), CON_LINKLS);
+    EXPECT_EQ(playing.input.line_count, 0);
+    EXPECT_EQ(playing.input.head, nullptr);
 }
 
 TEST_F(SecondConnectionTest, EnteringAgainEndsHidingAndSneaking)

@@ -973,7 +973,9 @@ void msdp_update()
 // not mean being in the game: a connection gets one with its first line at the login prompt.
 void check_pre_login_idle()
 {
-    const int PRE_LOGIN_IDLE_TIMEOUT = 15 * 60; // Seconds.
+    constexpr int PRE_LOGIN_IDLE_MINUTES = 15;
+    const std::string notice = "\n\rNo input for " + std::to_string(PRE_LOGIN_IDLE_MINUTES)
+        + " minutes. Closing the connection.\n\r";
     descriptor_data *point, *next_point;
 
     for (point = descriptor_list; point; point = next_point) {
@@ -983,7 +985,9 @@ void check_pre_login_idle()
             continue; // check_idling() covers players in the game.
         }
 
-        if (time(0) - point->last_input_time > PRE_LOGIN_IDLE_TIMEOUT) {
+        if (time(0) - point->last_input_time > PRE_LOGIN_IDLE_MINUTES * 60) {
+            // Tried once: a connection that cannot take it is closed all the same.
+            write_to_descriptor(point->descriptor, notice.c_str());
             close_socket(point);
         }
     }
