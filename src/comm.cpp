@@ -1162,6 +1162,16 @@ static void read_typed_input(const fd_set& input_set)
     }
 }
 
+// Whether the lines typed on connection go to a text its character is writing. An immortal inside a
+// mob has only the text itself to tell: the number of PLR_WRITING is MOB_NOBASH on a mob.
+static bool is_writing(const descriptor_data& connection)
+{
+    if (IS_NPC(connection.character)) {
+        return connection.str != nullptr;
+    }
+    return PLR_FLAGGED(connection.character, PLR_WRITING);
+}
+
 /* Runs one typed line per connection: a command in the game, or an answer to the login menus.
  * A character still waiting on a delayed action keeps their input queued. A line typed at the
  * account email prompt is offered to <entry_policy> before the login menus read it. */
@@ -1196,13 +1206,10 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     point->character->delay.wait_value = 1;
                     point->character->specials.timer = 0;
                 }
-                if (point->character && IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
+                if (point->character && is_writing(*point)) {
                     // PLR_WRITING is saved with a player; after a fresh load no text is being
-                    // edited, so clear it. On a mob the bit is MOB_NOBASH and is left alone.
-                    // Bug: for a mob with MOB_NOBASH, string_add ignores the line (no d->str)
-                    // and the check below skips command_interpreter, so every command typed
-                    // through it is lost.
-                    if (!point->str && !IS_NPC(point->character))
+                    // edited, so clear it.
+                    if (!point->str)
                         REMOVE_BIT(PLR_FLAGS(point->character), PLR_MAILING | PLR_WRITING);
                     else
                         string_add(point, comm);
@@ -1213,7 +1220,7 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     if (point->showstr_point) {
                         show_string(point, comm);
                     } else {
-                        if (!IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
+                        if (!is_writing(*point)) {
                             replace_aliases(point->character, comm);
                             command_interpreter(point->character, comm, 0);
                         }
@@ -1333,7 +1340,7 @@ static void send_prompts()
     for (point = descriptor_list; point; point = point->next)
         if (point->prompt_mode && point->descriptor) {
             if (point->character) {
-                tmp = (IS_SET(PLR_FLAGS(point->character), PLR_WRITING));
+                tmp = is_writing(*point);
             } else {
                 tmp = !(point->connected);
             }

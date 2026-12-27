@@ -7,7 +7,8 @@ import re
 import pytest
 
 from rots_harness import world
-from rots_harness.characters import custom_mage
+from rots_harness.characters import IMPLEMENTOR, custom_mage
+from rots_harness.immortal_commands import load_mob
 from rots_harness.replies import reply_to
 
 pytestmark = [pytest.mark.scenario, pytest.mark.typed_input]
@@ -34,6 +35,10 @@ COMMANDS_BEHIND_A_QUIT = 100
 
 # What a player outside the game is told as the connection closes (process_input, comm.cpp).
 TOO_MANY_LINES_NOTICE = "Too many lines waiting. Closing the connection."
+
+# A mob with the NOBASH flag (the banker, zone 13).
+NOBASH_MOB = 1301
+NOBASH_MOB_KEYWORD = "banker"
 
 # A paste of ordinary lines, sent at once: more than the 8,191 characters the server holds of an
 # unfinished line (MAX_STRING_LENGTH, structs.h), and far fewer lines than may wait.
@@ -138,3 +143,20 @@ def test_the_game_hears_a_player_again_after_an_endless_line(server):
     text = reply_to(mage, "say still here", ["You say 'still here'"])
 
     assert "the end of the same line" not in text, text
+
+
+@pytest.mark.characters(IMPLEMENTOR)
+@pytest.mark.schedule("affect-hours")
+def test_an_immortal_inside_a_mob_that_cannot_be_bashed_can_return(server):
+    """Pins that commands run inside a mob with the NOBASH flag, as inside any other.
+
+    The flag has the number of a player's "is writing" flag, and every command, return included,
+    was taken for a line of a text.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    load_mob(implementor, NOBASH_MOB)
+
+    reply_to(implementor, f"switch {NOBASH_MOB_KEYWORD}", ["Ok."])
+    reply_to(implementor, "look", [world.ROOM_IMMORTAL_START_NAME])
+    reply_to(implementor, "return", ["You return to your original body."])
+    reply_to(implementor, "say outside", ["You say 'outside'"])
