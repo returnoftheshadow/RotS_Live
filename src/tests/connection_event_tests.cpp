@@ -1,17 +1,25 @@
-// Plays out the things that can happen to a player's connection, in every order, and checks after
-// each one the rules that must hold between connections, characters and snoops. A new command or
-// way to leave belongs in event_list(): it is then tried before and after every other.
+// Plays a small game in processes of their own, so that one crash hides no other.
+//
+// One test plays out the things that can happen to a player's connection, in every order, and checks
+// after each one the rules that must hold between connections, characters and snoops. A new command
+// or way to leave belongs in event_list(): it is then tried before and after every other.
+//
+// The other types very long words after every command. Most of what it finds shows only under
+// AddressSanitizer: elsewhere a word that overruns its buffer often does no visible harm.
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
 #include "scoped_command_log.h"
 #include "scripted_socket.h"
 
+#include "boards.h"
 #include "comm.h"
 #include "freed_watch.h"
 #include "handler.h"
+#include "input_command_list.h"
 #include "interpre.h"
 #include "note_writing.h"
 #include "object_text.h"
+#include "skill_timer.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -63,6 +71,19 @@ int register_npc_char(char_data* mob);
 void set_fighting(char_data* fighter, char_data* opponent);
 void string_add(struct descriptor_data* connection, char* line);
 void string_add_init(struct descriptor_data* connection, char** text);
+extern char* credits;
+extern char* handbook;
+extern char* immlist;
+extern char* info;
+extern char* news;
+extern char* policies;
+extern char* wizlist;
+extern board_info_type* board_info[];
+extern int news_board_number;
+extern board_info_type* mail_board;
+extern board_info_type* news_board;
+extern char_data* mob_proto;
+extern int top_of_mobt;
 extern char_data* combat_list;
 extern index_data* mob_index;
 extern index_data* obj_index;
@@ -93,7 +114,7 @@ constexpr const char* INNKEEPER = "clerk";
 struct GameEvent {
     std::string name;
     std::function<void()> happen;
-    // Nothing is played afterwards, so only a crash counts.
+    // Nothing is played afterwards.
     bool ends_the_game = false;
 };
 
@@ -104,6 +125,36 @@ const std::string DISCONNECTING_NOBODY = "the immortal disconnects number -1";
 
 // How long one event may take before it counts as an endless loop.
 constexpr unsigned int SECONDS_PER_EVENT = 5;
+
+// How a process ends that has done all it had to. The game itself exits with 0 on some errors.
+constexpr int FINISHED = 42;
+
+// How a child process ended.
+enum class ChildEnd { Finished,
+    Crashed,
+    Hung,
+    NeverStarted };
+
+// Has action happen in a process of its own and waits for it to end.
+ChildEnd run_in_child(const std::function<void()>& action)
+{
+    const pid_t child = fork();
+    if (child < 0) {
+        return ChildEnd::NeverStarted;
+    }
+    if (child == 0) {
+        action();
+        _exit(FINISHED);
+    }
+    int status = 0;
+    if (waitpid(child, &status, 0) != child) {
+        return ChildEnd::NeverStarted;
+    }
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
+        return ChildEnd::Hung;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == FINISHED ? ChildEnd::Finished : ChildEnd::Crashed;
+}
 
 class ConnectionEventTest : public LoginWorldTest {
 protected:
@@ -130,11 +181,11 @@ protected:
         log_in_player();
         join_game(IMMORTAL, LEVEL_IMPL, 9797);
         join_game(BYSTANDER, 30, 3030);
-        add_mob(MOB, MOB_MOUNT)->nr = -1;
-        static index_data innkeeper_index {};
-        innkeeper_index.func = receptionist;
-        mob_index = &innkeeper_index;
-        add_mob(INNKEEPER, 0)->nr = 0;
+        static index_data mob_kinds[2] {};
+        mob_index = mob_kinds;
+        add_mob(MOB, MOB_MOUNT)->nr = 0;
+        mob_kinds[1].func = receptionist;
+        add_mob(INNKEEPER, 0)->nr = 1;
         static index_data object_index {};
         static obj_data object_prototype;
         clear_object(&object_prototype);
@@ -142,10 +193,48 @@ protected:
         text.name = "stone";
         text.short_description = "a stone";
         object_prototype.set_text(create_object_text(std::move(text)));
+        add_what_other_commands_read();
         obj_index = &object_index;
         obj_proto = &object_prototype;
         top_of_objt = 0;
         watch_characters();
+    }
+
+    // What boot gives the game and only some commands ask for.
+    static void add_what_other_commands_read()
+    {
+        game_timer::skill_timer::create(weather_info, &world);
+        static char some_text[] = "Some text.\n\r";
+        for (char** text : { &credits, &news, &info, &wizlist, &immlist, &policies, &handbook }) {
+            *text = some_text;
+        }
+        mail_board = news_board;
+        board_info[0] = news_board;
+        news_board_number = 0;
+        static char zone_name[] = "The Testing Zone";
+        zone_table[0].name = zone_name;
+        static char_data mob_prototypes[2];
+        for (char_data& prototype : mob_prototypes) {
+            clear_char(&prototype, MOB_ISNPC);
+            prototype.player.name = copy_for_game("prototype");
+            prototype.player.short_descr = copy_for_game("a prototype");
+        }
+        mob_proto = mob_prototypes;
+        top_of_mobt = 1;
+        for (char_data* character = character_list; character != nullptr; character = character->next) {
+            if (character->player.title == nullptr) {
+                character->player.title = copy_for_game("the Tester");
+            }
+            for (char_ability_data* abilities :
+                { &character->abilities, &character->tmpabilities, &character->constabilities }) {
+                abilities->str = 15;
+                abilities->dex = 15;
+                abilities->con = 15;
+                abilities->intel = 15;
+                abilities->wil = 15;
+                abilities->lea = 15;
+            }
+        }
     }
 
     std::vector<GameEvent> event_list()
@@ -318,23 +407,38 @@ protected:
     // orders that break a rule or stop the game. An order that starts with one of those is not tried.
     std::vector<std::string> find_broken_orders(int depth)
     {
+        std::vector<std::string> broken_orders;
+        for (const std::string& line : play_in_workers(event_list().size(),
+                 [this, depth](std::size_t first_event) { try_event(first_event, "", depth); })) {
+            if (line.rfind(CHANGE_MARK, 0) == 0) {
+                m_events_with_an_effect.insert(line.substr(CHANGE_MARK.size()));
+            } else {
+                broken_orders.push_back(line);
+            }
+        }
+        return broken_orders;
+    }
+
+    // Runs play in worker_count processes at once, each with its number, in a game of its own.
+    // Returns the lines they wrote with write_result(), in alphabetical order.
+    std::vector<std::string> play_in_workers(std::size_t worker_count, const std::function<void(std::size_t)>& play)
+    {
         int results[2];
         if (pipe(results) != 0) {
             return { "could not make a pipe" };
         }
         std::vector<pid_t> workers;
-        const std::size_t event_count = event_list().size();
-        for (std::size_t first_event = 0; first_event < event_count; ++first_event) {
+        for (std::size_t worker_number = 0; worker_number < worker_count; ++worker_number) {
             const pid_t worker = fork();
             if (worker == 0) {
                 close(results[0]);
                 m_results = results[1];
                 become_quiet();
-                enter_own_folder(first_event);
+                enter_own_folder(worker_number);
                 fpCommand = std::fopen("last_cmds", "w");
                 enter_the_game();
-                try_event(first_event, "", depth);
-                _exit(0);
+                play(worker_number);
+                _exit(FINISHED);
             }
             workers.push_back(worker);
         }
@@ -349,26 +453,21 @@ protected:
         close(results[0]);
         for (std::size_t worker_number = 0; worker_number < workers.size(); ++worker_number) {
             int status = 0;
-            waitpid(workers[worker_number], &status, 0);
+            const bool has_ended = workers[worker_number] > 0 && waitpid(workers[worker_number], &status, 0) > 0;
             std::error_code error;
             std::filesystem::remove_all(worker_folder(getpid(), worker_number), error);
-            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            if (!has_ended || !WIFEXITED(status) || WEXITSTATUS(status) != FINISHED) {
                 text += "a worker stopped before it was done\n";
             }
         }
-        std::vector<std::string> broken_orders;
+        std::vector<std::string> lines;
         for (std::size_t start = 0; start < text.size();) {
             const std::size_t end = text.find('\n', start);
-            const std::string line = text.substr(start, end - start);
-            if (line.rfind(CHANGE_MARK, 0) == 0) {
-                m_events_with_an_effect.insert(line.substr(CHANGE_MARK.size()));
-            } else {
-                broken_orders.push_back(line);
-            }
+            lines.push_back(text.substr(start, end - start));
             start = end + 1;
         }
-        std::sort(broken_orders.begin(), broken_orders.end());
-        return broken_orders;
+        std::sort(lines.begin(), lines.end());
+        return lines;
     }
 
     // Set before SetUp() has run: whether the player logs in with a password of their own.
@@ -378,7 +477,6 @@ protected:
     // The events that changed something in at least one order. One that never does tests nothing.
     std::set<std::string> m_events_with_an_effect;
 
-private:
     // Starts the line a child process writes when its event changed the game.
     static constexpr std::string_view CHANGE_MARK = "changed the game: ";
 
@@ -430,36 +528,32 @@ private:
     {
         const std::vector<GameEvent> events = event_list();
         const std::string order = earlier_events + (earlier_events.empty() ? "" : ", then ") + events[event_index].name;
-        const pid_t child = fork();
-        if (child == 0) {
+        const ChildEnd end = run_in_child([&] {
             alarm(SECONDS_PER_EVENT);
             const std::string game_before = describe_game();
             events[event_index].happen();
-            if (events[event_index].ends_the_game) {
-                _exit(0);
-            }
             const std::string problem = broken_rule();
             alarm(0);
-            // After an event that changed nothing, the order goes on as a shorter one does.
-            const bool changed_the_game = describe_game() != game_before;
-            if (problem.empty() && changed_the_game) {
-                write_result(std::string(CHANGE_MARK) + events[event_index].name);
-            }
             if (!problem.empty()) {
                 report(problem, order);
-            } else if (depth > 1 && changed_the_game) {
+                return;
+            }
+            // After an event that changed nothing, the order goes on as a shorter one does.
+            if (describe_game() == game_before) {
+                return;
+            }
+            write_result(std::string(CHANGE_MARK) + events[event_index].name);
+            if (depth > 1 && !events[event_index].ends_the_game) {
                 for (std::size_t next_event = 0; next_event < events.size(); ++next_event) {
                     try_event(next_event, order, depth - 1);
                 }
             }
-            _exit(0);
-        }
-        int status = 0;
-        waitpid(child, &status, 0);
-        if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
-            report("the game hangs", order);
-        } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            report("the game crashes", order);
+        });
+        if (end != ChildEnd::Finished) {
+            report(end == ChildEnd::Hung       ? "the game hangs"
+                    : end == ChildEnd::Crashed ? "the game crashes"
+                                               : "the event was never played",
+                order);
         }
     }
 
@@ -784,7 +878,7 @@ private:
 // The orders in a form that reads well in a failure.
 std::string as_list(const std::vector<std::string>& broken_orders)
 {
-    std::string text = std::to_string(broken_orders.size()) + " orders break a rule:\n";
+    std::string text = std::to_string(broken_orders.size()) + " found:\n";
     for (const std::string& order : broken_orders) {
         text += "  " + order + "\n";
     }
@@ -803,8 +897,7 @@ TEST_F(ConnectionEventTest, EveryOrderOfEventsKeepsTheRules)
 
     EXPECT_TRUE(broken_orders.empty()) << as_list(broken_orders);
     for (const GameEvent& event : event_list()) {
-        // Talking and disconnecting nobody change nothing, and nothing is compared after the last event.
-        if (!event.ends_the_game && event.name != TALKING && event.name != DISCONNECTING_NOBODY) {
+        if (event.name != TALKING && event.name != DISCONNECTING_NOBODY) {
             EXPECT_EQ(m_events_with_an_effect.count(event.name), 1u) << "never did anything: " << event.name;
         }
     }
@@ -834,6 +927,104 @@ TEST_F(ConnectionEventWithoutAccountTest, EveryOrderOfEventsKeepsTheRules)
 
     EXPECT_TRUE(broken_orders.empty()) << as_list(broken_orders);
     EXPECT_EQ(m_events_with_an_effect.count("the player rents"), 1u) << "the player never got into the game";
+}
+
+// Everything that may be typed after a command to put a very long word, #, where it is copied.
+const std::vector<std::string> LONG_WORD_FORMS = {
+    "#",
+    "# #",
+    "# # #",
+    "'#' #",
+    "# hi",
+    "hi #",
+    "-n #",
+    "-h #",
+    "1 #",
+    "1 # #",
+    "all #",
+    "on #",
+    "file #",
+    "player #",
+    "mob #",
+    "obj #",
+    "room #",
+    "zone #",
+    "name #",
+    "title #",
+    "legolas #",
+    "legolas # #",
+    "legolas name #",
+    "legolas title #",
+    "file legolas # #",
+    "stone # clerk",
+};
+
+class LongWordTest : public ConnectionEventTest {
+protected:
+    // form with each # as long as makes the whole typed line the longest one the game keeps.
+    static std::string fill_line(const std::string& command_name, const std::string& form)
+    {
+        constexpr std::size_t LONGEST_LINE = MAX_INPUT_LENGTH - 2;
+        const std::size_t word_count = std::count(form.begin(), form.end(), '#');
+        const std::size_t other_length = command_name.size() + 1 + form.size() - word_count;
+        return replace_words(form, std::string((LONGEST_LINE - other_length) / word_count, 'a'));
+    }
+
+    static std::string replace_words(const std::string& form, const std::string& word)
+    {
+        std::string line;
+        for (const char character : form) {
+            line += character == '#' ? word : std::string(1, character);
+        }
+        return line;
+    }
+
+    // How the game ends when the named player types the line in a process of its own.
+    ChildEnd type_line(const char* name, const std::string& line)
+    {
+        return run_in_child([&] {
+            alarm(SECONDS_PER_EVENT);
+            std::string typed = line;
+            command_interpreter(connection_of(name)->character, typed.data());
+        });
+    }
+
+    // Types the command with every form, as each kind of player. A line that fails with short words
+    // too asks something of the game that this one does not have, so nothing is known about it.
+    void try_command(const std::string& command_name)
+    {
+        for (const char* name : { IMMORTAL, PLAYER }) {
+            for (const std::string& form : LONG_WORD_FORMS) {
+                const std::string start = command_name + " ";
+                if (type_line(name, start + fill_line(command_name, form)) == ChildEnd::Finished) {
+                    continue;
+                }
+                const bool works_with_short_words = type_line(name, start + replace_words(form, "a")) == ChildEnd::Finished;
+                write_result((works_with_short_words ? "broken by long words: " : "not tried: ") + std::string(name)
+                    + " types " + start + form);
+            }
+        }
+    }
+};
+
+TEST_F(LongWordTest, NoCommandIsBrokenByAVeryLongWord)
+{
+    std::vector<std::string> command_names;
+    for (const char* name : COMMAND_NAMES) {
+        if (*name != '\0' && *name != '\n') {
+            command_names.push_back(name);
+        }
+    }
+    ASSERT_GT(command_names.size(), 200u);
+    constexpr std::size_t WORKER_COUNT = 16;
+
+    const std::vector<std::string> broken_lines = play_in_workers(WORKER_COUNT, [&](std::size_t worker_number) {
+        for (std::size_t index = worker_number; index < command_names.size(); index += WORKER_COUNT) {
+            try_command(command_names[index]);
+        }
+    });
+
+    EXPECT_TRUE(broken_lines.empty()) << as_list(broken_lines);
 }
 
 } // namespace
