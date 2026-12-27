@@ -3559,7 +3559,6 @@ static std::optional<std::string> new_character_name_refusal(const std::string& 
     if (fill_word(lowercased_name.data())) {
         return "That word cannot be used as a character name.";
     }
-    // valid_name checks the length too, but not when it cannot read the list of forbidden words.
     if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
         return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
             + std::to_string(MAX_NAME_LENGTH) + " letters long.";
