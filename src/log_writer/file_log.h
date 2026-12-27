@@ -14,8 +14,8 @@ class FileLog final : public LogDestination {
 public:
     explicit FileLog(std::filesystem::path path);
 
-    // The text is on its way to the disk when this returns. A failed write is not repeated, and
-    // does not stop later ones.
+    // The text is on its way to the disk when this returns. A failed write does not stop later ones;
+    // its text may still appear, whole or in part, with a later line.
     void write(std::string_view text) override;
 
     // Creates the file, or empties the one that is there.

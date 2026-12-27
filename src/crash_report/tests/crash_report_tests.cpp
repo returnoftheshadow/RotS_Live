@@ -41,7 +41,19 @@ TEST(CrashWatchdogDeathTest, EndsAStuckProgramWithTheGivenStatus)
         ::testing::ExitedWithCode(CRASH_STATUS), "");
 }
 
-TEST(CrashWatchdogDeathTest, KeepsToTheFirstCountdown)
+TEST(CrashWatchdogDeathTest, KeepsToTheSoonerOfTwoCountdowns)
+{
+    EXPECT_EXIT(
+        {
+            CrashWatchdog watchdog;
+            watchdog.start_countdown(STUCK, CRASH_STATUS + 1);
+            watchdog.start_countdown(std::chrono::milliseconds(500), CRASH_STATUS);
+            std::this_thread::sleep_for(STUCK);
+        },
+        ::testing::ExitedWithCode(CRASH_STATUS), "");
+}
+
+TEST(CrashWatchdogDeathTest, ALaterCountdownDoesNotPutTheEndOff)
 {
     EXPECT_EXIT(
         {

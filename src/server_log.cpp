@@ -32,8 +32,6 @@ constexpr const char* CRASH_COMMANDS_PATH = "crash_cmds";
 
 // How long a crashing server waits for a slow disk to take its last lines.
 constexpr std::chrono::seconds CRASH_LIMIT(5);
-// How long it may take in all, with as much time again for the crash report.
-constexpr std::chrono::seconds CRASH_TOTAL_LIMIT(10);
 
 StandardErrorLog standard_error_log;
 
@@ -71,7 +69,7 @@ void handle_abort(int)
     finish_background_log_in_signal_handler();
 }
 
-// For an exit that does not go through end_program(), such as a failed boot.
+// For an exit that does not go through end_program(), such as the CREATE macro's when memory runs out.
 void stop_at_exit()
 {
     static_cast<void>(stop_background_log());
@@ -226,11 +224,11 @@ bool background_log_thread_runs()
 }
 
 //============================================================================
-void limit_crash_time()
+void limit_crash_time(std::chrono::seconds limit)
 {
     BackgroundLog* const running = background_log;
     if (running != nullptr) {
-        running->watchdog.start_countdown(CRASH_TOTAL_LIMIT, EXIT_FAILURE);
+        running->watchdog.start_countdown(limit, EXIT_FAILURE);
     }
 }
 

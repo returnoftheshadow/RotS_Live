@@ -519,8 +519,9 @@ void sigsegv_handler(int sig)
 {
     const bool has_second_thread = background_log_thread_runs();
     if (has_second_thread) {
-        // The restart script waits for this program to end, even if the disk never answers.
-        limit_crash_time();
+        // The restart script waits for this program to end. The limit leaves as much time for the
+        // report as finish_background_log_in_signal_handler() takes for the log.
+        limit_crash_time(std::chrono::seconds(10));
         finish_background_log_in_signal_handler();
     }
 

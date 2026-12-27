@@ -2123,10 +2123,13 @@ TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
     static SlowLog last_commands;
     run_pulse(PerfStep::Combat, 2 * MS);
     start_background_log(server_log, last_commands);
+    // The game asks once a pulse. A stopped log reports nothing more, so ask until the write is done.
+    constexpr int MOST_PULSES = 1000;
     write_server_log("one\n");
-    // The report of a stopped log would be lost, so it is asked for once the write is done.
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    report_background_log();
+    for (int pulse = 0; pulse < MOST_PULSES; ++pulse) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        report_background_log();
+    }
     EXPECT_TRUE(stop_background_log());
     perf_finish();
 

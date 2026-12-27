@@ -450,7 +450,7 @@ TEST_F(ServerLogTest, EndingTheProgramGivesUpOnAStalledDiskAndKeepsItsStatus)
     EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(30));
 }
 
-// An exit that does not go through end_program(), such as a failed boot.
+// An exit that does not go through end_program(), such as the CREATE macro's when memory runs out.
 TEST_F(ServerLogTest, ExitingWritesTheLastLines)
 {
     EXPECT_EXIT(

@@ -33,11 +33,14 @@ CrashWatchdog::~CrashWatchdog()
 //============================================================================
 void CrashWatchdog::start_countdown(std::chrono::milliseconds limit, int exit_status)
 {
-    if (looks_left != NO_COUNTDOWN) {
-        return;
+    const int new_looks = static_cast<int>(limit / LOOK_INTERVAL);
+    int current_looks = looks_left;
+    while (current_looks == NO_COUNTDOWN || new_looks < current_looks) {
+        status = exit_status;
+        if (looks_left.compare_exchange_weak(current_looks, new_looks)) {
+            return;
+        }
     }
-    status = exit_status;
-    looks_left = static_cast<int>(limit / LOOK_INTERVAL);
 }
 
 //============================================================================

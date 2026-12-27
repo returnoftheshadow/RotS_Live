@@ -15,7 +15,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 using log_writer::LogDestination;
@@ -42,7 +41,6 @@ public:
         changed.wait(lock, [this]() -> bool { return !stalled; });
         contents.append(text);
         writes.emplace_back(text);
-        changed.notify_all();
     }
 
     void start_over() override
@@ -71,13 +69,6 @@ public:
     {
         std::unique_lock<std::mutex> lock(guard);
         return changed.wait_for(lock, LONG_WAIT, [&]() -> bool { return writes_started >= count; });
-    }
-
-    // Waits until count writes have finished.
-    [[nodiscard]] bool wait_for_finished_write(std::size_t count)
-    {
-        std::unique_lock<std::mutex> lock(guard);
-        return changed.wait_for(lock, LONG_WAIT, [&]() -> bool { return writes.size() >= count; });
     }
 
     [[nodiscard]] std::string text()
@@ -119,6 +110,22 @@ public:
     std::atomic<LogWriter*> writer { nullptr };
     // How long the write waited. Read it only once the writer has finished.
     std::chrono::steady_clock::duration waited { 0 };
+};
+
+// A log that gives its writer another line at every write, so that something always waits.
+class NeverIdleLog final : public LogDestination {
+public:
+    void write(std::string_view) override
+    {
+        if (gives_more) {
+            writer.load()->write(LogFile::SERVER_LOG, "more\n");
+        }
+    }
+
+    void start_over() override { }
+
+    std::atomic<LogWriter*> writer { nullptr };
+    std::atomic<bool> gives_more { true };
 };
 
 class LogWriterTest : public ::testing::Test {
@@ -244,6 +251,17 @@ TEST_F(LogWriterTest, FinishGivesUpAtItsLimit)
     EXPECT_TRUE(writer->finish(LONG_WAIT));
 }
 
+TEST_F(LogWriterTest, FinishDoesNotWaitForLinesGivenLater)
+{
+    NeverIdleLog never_idle_log;
+    LogWriter busy_writer(never_idle_log, last_commands);
+    never_idle_log.writer = &busy_writer;
+    busy_writer.write(LogFile::SERVER_LOG, "first\n");
+
+    EXPECT_TRUE(busy_writer.finish(LONG_WAIT));
+    never_idle_log.gives_more = false;
+}
+
 TEST_F(LogWriterTest, SignalHandlerWaitsForTheWritingAndGivesUpAtItsLimit)
 {
     ASSERT_NO_FATAL_FAILURE(stall_in_a_write());
@@ -293,20 +311,6 @@ TEST_F(LogWriterTest, DestroyingTheWriterWritesWhatWaits)
 
     EXPECT_EQ(server_log.text(), "stalled\nlast\n");
     EXPECT_EQ(last_commands.text(), "quit\n");
-}
-
-TEST_F(LogWriterTest, FinishDoesNotWaitForLinesGivenLater)
-{
-    ASSERT_NO_FATAL_FAILURE(stall_in_a_write());
-    std::thread later_writer([this]() -> void {
-        server_log.recover();
-        ASSERT_TRUE(server_log.wait_for_finished_write(1));
-        server_log.stall();
-        writer->write(LogFile::SERVER_LOG, "later\n");
-    });
-
-    EXPECT_TRUE(writer->finish(LONG_WAIT)) << "the stalled line was written, and only that was asked for";
-    later_writer.join();
 }
 
 namespace {

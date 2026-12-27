@@ -41,7 +41,8 @@ void start_background_log(log_writer::LogDestination& server_log, log_writer::Lo
 // up on it. True when it was never started.
 [[nodiscard]] bool stop_background_log(std::chrono::milliseconds limit = STOP_LIMIT);
 
-// Ends the program with exit_status once the logs are written, or after limit without them.
+// Ends the program with exit_status once the logs are written, or after limit without them. Linux
+// may still keep the program until a stalled disk answers.
 [[noreturn]] void end_program(int exit_status, std::chrono::milliseconds limit = STOP_LIMIT);
 
 // Passes the time the background log spent writing to the performance timer, and logs how many
@@ -51,9 +52,10 @@ void report_background_log();
 // True from the start of the background log until its thread has ended. Safe in a signal handler.
 [[nodiscard]] bool background_log_thread_runs();
 
-// Ends the program with a failure in about 10 seconds, however stuck its crash handler is. For
-// signal handlers, and only while the background log's thread runs.
-void limit_crash_time();
+// Ends the program with a failure in about limit, however stuck its crash handler is, though Linux
+// may keep it until a stalled disk answers. For signal handlers, and only while the background
+// log's thread runs.
+void limit_crash_time(std::chrono::seconds limit);
 
 // Gives the waiting lines up to 5 seconds to be written, then writes later lines at once. For the
 // handlers of fatal signals only: the background log is not started again.

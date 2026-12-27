@@ -24,7 +24,7 @@ public:
     CrashWatchdog& operator=(const CrashWatchdog&) = delete;
 
     // Ends the program with exit_status about limit from now, unless it has ended by then. Safe in a
-    // signal handler. Only the first countdown counts.
+    // signal handler. Of several countdowns the one that ends first counts.
     void start_countdown(std::chrono::milliseconds limit, int exit_status);
 
 private:

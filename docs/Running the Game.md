@@ -67,7 +67,8 @@ By default the game waits for the disk at every line of both, so a stalled disk 
 
 - Lines keep their order, and each still shows when it was logged.
 - A shutdown, a reboot or a crash writes the waiting lines first. If the disk is stalled, a shutdown or reboot
-  waits up to 60 seconds for it, and a memory crash up to 10. Lines not written by then are lost.
+  waits up to 60 seconds for it, and a memory crash up to 10. Lines not written by then are lost. Linux itself may
+  keep the old process until the disk answers.
 - `kill -9` loses the lines still waiting.
 - If 4 MB is waiting, new lines are dropped. The log then says how many.
 - Saving players still waits for the disk. So do a few rare error messages that go straight to standard error,
