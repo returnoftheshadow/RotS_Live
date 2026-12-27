@@ -262,7 +262,9 @@ private parents during preparation. Failed batches remove only newly created,
 empty directories in reverse order. A pending reservation blocks reuse of
 its missing target as a parent. Readers can use `list(directory)` for sorted
 immediate children, excluding reservations. Empty input selects the root.
-An invalid entry or incomplete scan fails the whole listing.
+An invalid entry or incomplete scan fails the whole listing. `survey(directory)`
+instead returns every entry with its kind, reservations and refused names
+included, for a caller that reports what it cannot use.
 
 Published files default to owner read/write (0600) on mode-based filesystems.
 Use `FileAccess::PRESERVE` for existing world files (ordinary access bits only,
@@ -535,15 +537,18 @@ returns `RECOVERY_REQUIRED` until it is gone. To recover:
 Use `PlayerFiles` under the coordinator's exclusive access contract from read
 through commit. The host owns the unique account and character indexes, roster
 changes and assignment of issued IDs. The adapter refuses to save a player ID
-above 2147483647, the highest the server can hold, in any record. A rename checks
-the character's own record but moves its gear, history and backup unchecked, and an
-archive copies every file as it is. The adapter does not check that an ID was given
-out. ID 2147483647 itself can be saved, but not recorded or imported, because no ID
-can follow it. `find_used_player_ids` reports it as `too_high`.
+above 2147483647, the highest the server can hold, in any record. It does not load
+a character with such an ID of its own or its owner's, or gear that names such a
+loader. A rename checks the character's own record but moves its gear, history and
+backup unchecked, and an archive copies every file as it is. The adapter does not
+check that an ID was given out. ID 2147483647 itself can be saved, but not
+recorded or imported, because no ID can follow it. `find_used_player_ids` reports
+it as `too_high`.
 Save a new character before its inventory or history in the same batch.
 An ordinary read sees only committed data. A character cannot be created over
-leftover equipment, history or migration files. Appends check every victim
-reference in the merged history. Keys identify the account and character name.
+leftover equipment, history or migration files, or an unfinished write of any of its
+files. Appends check every victim reference in the merged history. Keys identify the
+account and character name.
 Before reusing a name, the host must cancel pending saves for the old character
 or verify the expected persistent ID under exclusive access before staging.
 Deletion includes all four files. Archives use
@@ -690,6 +695,53 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   roster, so it uses `commit_unindexed_change`, which invalidates snapshots only
   when it stops halfway.
 
+#### Damaged records
+
+One bad character or account never blocks the others. `scan_accounts` and
+`scan_characters` return what is usable, and a `ScanProblem` for each record that
+is set aside or needs attention. `ScanProblem::Kind` lists the kinds. A record set
+aside is left out of the index and never changed on disk. A scan fails only when
+the storage does: `accounts/` or one of the game's letter folders in it is not a
+real folder or cannot be listed.
+
+`rebuild_index` succeeds whatever the scans report, and `problems()` then returns
+their problems and its own. They hold addresses and names, so show them to staff
+and never log them. A location can hold control characters from a file's name, so
+clean it first. The repository logs only how many there are.
+
+* **An account set aside** keeps its address and, when its record can be read, its
+  account name. Registration refuses the address with `STORAGE_FAILED`. Nobody else
+  can take its characters' names, as far as its record and its files show them.
+* **A damaged character** harms only itself. It is never written over, and staff can
+  repair its file or erase it.
+* **A name that several usable accounts list** can be used by none of them: every
+  change and login is `CONFLICT`. Edit the accounts until one is left, and rebuild.
+* **An ID that several characters have** stops none of them. The host keeps them from
+  playing at the same time.
+* **An unfinished write** blocks saves of its file until staff clear it as described
+  under "Recovery and durability". `load_for_login` looks for one each time and
+  refuses the character with `RECOVERY_REQUIRED`. One beside only the backup or a
+  vault does not stop a login. Until it is cleared the character cannot be renamed
+  or deleted, whichever of its files it lies beside. One can also appear while the
+  character is played. After `COMMITTED_CLEANUP_FAILED`, or a `CONFLICT` from a save,
+  the host calls `check_writable`. On `RECOVERY_REQUIRED` it tells staff and the
+  player, because later saves will fail too.
+
+`load_for_login` asks the index as well as the files, so that nobody plays a
+character that could not be saved: it needs one successful `rebuild_index`, and
+refuses a character whose owner or ID the index does not agree with. After a repair
+on disk, call `rebuild_index`. An index that is not current refuses no login by
+itself, but it does refuse saves. The host rebuilds it and retries every save that
+returned `INDEX_STALE`.
+
+Some damage is not found this way:
+
+* Scans do not read gear, so damaged gear shows only when its character logs in.
+* An old account record that cannot be read gives no address. That address can be
+  registered again, as on the live server, so the conversion must notice the record.
+* A file is read whole, whatever its size, so a huge one can use up the memory of a
+  32-bit server.
+
 #### Differences from the live functions
 
 * Renaming refuses a name that any account lists. The live command checks only
@@ -700,6 +752,19 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   behind under the old one.
 * An unreadable account is reported as a storage failure. The live login and
   password reset hide it from the player, and a caller must do the same.
+* The names of a damaged account's characters stay taken. The live server gives
+  them away.
+* A linked account folder and an old record outside a folder of its own are set
+  aside, though the live server uses both. Give each such account a real folder
+  before the switch.
+* A folder without `account.json` keeps its address, unless it is empty or holds
+  only `account.json.tmp`. The live server gives the address away.
+* Two accounts with one account name both work. On the live server neither can
+  sign in.
+* Two accounts that list one character name lose that character until staff act.
+  The live server refuses to boot, or refuses the name.
+* The leftover of a crash during a save keeps its character from logging in. The
+  live server writes over it.
 * A save from before enchantments were recorded stays at its old schema while a
   weapon that looks enchanted has no prototype in the catalog, and a warning is
   logged. The live server marks such a save as current.
@@ -730,10 +795,12 @@ Haradrim. The catalog holds the values new characters get, and
 Besides the rejected saves and the power-loss guarantees described above, settle
 these first:
 
-* **One damaged record stops everyone.** `rebuild_index` fails on any unreadable,
-  duplicate or unlisted character, and every change waits for it. Registration
-  likewise reads every account to find a free name. The live server sets a bad
-  account aside and carries on. Choose a policy for damaged records.
+* **The host must show `problems()` to staff** at boot and after each rebuild, and
+  decide how many are too many to open the game with. The live server refuses to
+  boot with more than 10 unreadable accounts.
+* **Unfinished writes are cleared by hand.** Until something clears them at boot, a
+  crash during a save keeps that player out.
+* **Registration reads every account** to find a free name, each time.
 * **Two kinds of field have no writer.** Neither service stores the roster sort
   or the account's shared preferences, which the live server writes with each
   save.

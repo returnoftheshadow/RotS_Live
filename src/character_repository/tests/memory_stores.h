@@ -26,6 +26,9 @@ struct Records {
     std::map<std::string, persistence_dto::ExploitHistory, std::less<>> histories; // Exploit histories by "email/name".
     std::map<std::string, persistence_dto::BankVaultRecord, std::less<>> vaults; // Bank vaults by "email/side".
     std::vector<std::string> archived; // Keys of deleted characters that were kept.
+    // Why the record of a saved character cannot be used, by "email/name". Scans leave it out, and
+    // neither a load nor a save of it succeeds. It can be erased when it is only undecodable.
+    std::map<std::string, storage_ports::StoreError, std::less<>> damaged;
 };
 
 // Returns the fields the repository decides, one record a line, to compare stores whole.
@@ -70,6 +73,10 @@ inline std::string to_text(const Records& records)
     for (const std::string& key : records.archived) {
         text << "archived " << key << "\n";
     }
+
+    for (const auto& [key, reason] : records.damaged) {
+        text << "damaged " << key << " reason=" << static_cast<int>(reason) << "\n";
+    }
     return text.str();
 }
 
@@ -97,10 +104,9 @@ public:
         return stage([&]() -> void { staged.accounts[account.normalized_email] = account; });
     }
 
-    storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
-    list_all() const override
+    storage_ports::StoreResult<AccountScan> scan_accounts() const override
     {
-        using Accounts = storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>;
+        using Accounts = storage_ports::StoreResult<AccountScan>;
         if (next_call_fails()) {
             return Accounts::failure(StoreError::IO_FAILURE);
         }
@@ -110,7 +116,7 @@ public:
         for (const std::pair<const std::string, persistence_dto::AccountRecord>& entry : records.accounts) {
             accounts.push_back(entry.second);
         }
-        return Accounts::success(std::move(accounts));
+        return Accounts::success({ std::move(accounts), account_problems });
     }
 
     storage_ports::StoreResult<persistence_dto::CharacterRecord> load_character(
@@ -120,7 +126,14 @@ public:
             return storage_ports::StoreResult<persistence_dto::CharacterRecord>::failure(
                 StoreError::IO_FAILURE);
         }
-        return load(records.characters, path(key));
+
+        const std::string key_path = path(key);
+        const auto damage = records.damaged.find(key_path);
+        if (damage != records.damaged.end()) {
+            return storage_ports::StoreResult<persistence_dto::CharacterRecord>::failure(
+                damage->second);
+        }
+        return load(records.characters, key_path);
     }
 
     storage_ports::StoreResult<persistence_dto::InventoryBundleRecord> load_inventory(
@@ -136,6 +149,12 @@ public:
         if (reserved_names.count(name)) {
             batch.abort();
             return StoreStatus::failure(StoreError::CONFLICT);
+        }
+
+        const auto damage = staged.damaged.find(name);
+        if (damage != staged.damaged.end()) {
+            batch.abort();
+            return StoreStatus::failure(damage->second);
         }
         return stage([&]() -> void { staged.characters[name] = character; });
     }
@@ -192,7 +211,15 @@ public:
         if (staged.characters.count(key_path) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
+
+        const auto damage = staged.damaged.find(key_path);
+        const bool undecodable
+            = damage != staged.damaged.end() && damage->second == StoreError::CORRUPT_DATA;
+        if (damage != staged.damaged.end() && (!undecodable || removal == Removal::ARCHIVE)) {
+            return StoreStatus::failure(damage->second);
+        }
         return stage([&]() -> void {
+            staged.damaged.erase(key_path);
             staged.characters.erase(key_path);
             staged.inventories.erase(key_path);
             staged.histories.erase(key_path);
@@ -202,9 +229,18 @@ public:
         });
     }
 
-    storage_ports::StoreResult<std::vector<Summary>> scan_summaries() const override
+    StoreStatus check_writable(CharacterKey key) const override
     {
-        using Summaries = storage_ports::StoreResult<std::vector<Summary>>;
+        const auto reason = unwritable.find(path(key));
+        if (reason != unwritable.end()) {
+            return StoreStatus::failure(reason->second);
+        }
+        return StoreStatus::success({ });
+    }
+
+    storage_ports::StoreResult<CharacterScan> scan_characters() const override
+    {
+        using Summaries = storage_ports::StoreResult<CharacterScan>;
         if (next_call_fails()) {
             return Summaries::failure(StoreError::IO_FAILURE);
         }
@@ -212,13 +248,17 @@ public:
         std::vector<Summary> summaries;
         summaries.reserve(records.characters.size());
         for (const std::pair<const std::string, persistence_dto::CharacterRecord>& entry : records.characters) {
+            if (records.damaged.count(entry.first) > 0) {
+                continue;
+            }
+
             const persistence_dto::CharacterRecord& character = entry.second;
             const std::size_t slash = entry.first.find('/');
             const std::string owner_email = entry.first.substr(0, slash);
             summaries.push_back(
                 { character.persistent_id, character.name, character.level, owner_email });
         }
-        return Summaries::success(std::move(summaries));
+        return Summaries::success({ std::move(summaries), taken_names, character_problems });
     }
 
     storage_ports::StoreResult<persistence_dto::BankVaultRecord> load_vault(
@@ -272,6 +312,11 @@ public:
     }
 
     Records records; // What is stored.
+    // What check_writable reports for a character, by "email/name". Nothing else looks at it.
+    std::map<std::string, StoreError, std::less<>> unwritable;
+    std::vector<storage_ports::ScanProblem> account_problems; // What every scan of accounts reports.
+    std::vector<storage_ports::ScanProblem> character_problems; // The same for characters.
+    std::vector<std::string> taken_names; // Names every scan of characters reserves.
     int failing_call = 0; // Counts from 1 the call that fails with IO_FAILURE; 0 for none.
     bool character_loads_fail = false; // Every load_character fails with IO_FAILURE while set.
     std::optional<StoreError> commit_failure; // What every commit reports instead of success.

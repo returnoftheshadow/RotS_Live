@@ -256,6 +256,7 @@ namespace detail {
 namespace {
     using namespace detail;
     using Listing = StoreResult<std::vector<DirectoryEntry>>;
+    using Survey = StoreResult<std::vector<SurveyedEntry>>;
     using Report = StoreResult<std::vector<Reservation>>;
 
     // Which entries scan() returns.
@@ -280,24 +281,49 @@ namespace {
         }
     };
 
+    // Succeed when directory, or the root for an empty one, is a real folder under a valid root.
+    StoreStatus check_listable(const disk::path& root, const disk::path& directory, KeyRules rules,
+        const Operation& operation)
+    {
+        if (!directory.empty() && !valid_key(directory, rules)) {
+            return report_failure<StoreStatus>(operation, "list", StoreError::INVALID_ARGUMENT);
+        }
+
+        const StoreStatus checked
+            = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
+        if (!checked || directory.empty()) {
+            return checked;
+        }
+        return check_components(root, directory, operation, "list");
+    }
+
+    // Return what an entry is that belongs to no unfinished commit.
+    EntryKind kind_of(disk::file_type type)
+    {
+        switch (type) {
+        case disk::file_type::regular:
+            return EntryKind::FILE;
+        case disk::file_type::directory:
+            return EntryKind::FOLDER;
+        case disk::file_type::symlink:
+            return EntryKind::LINK;
+        case disk::file_type::none:
+        case disk::file_type::not_found:
+        case disk::file_type::unknown:
+            return EntryKind::UNKNOWN;
+        default:
+            return EntryKind::OTHER;
+        }
+    }
+
     // List directory's entries or its reservations, sorted by key. A limit selects strict
     // offline inventory. Any invalid entry fails the whole scan.
     Listing scan(const disk::path& root, const disk::path& directory, KeyRules rules,
         ScanKind kind, Operation operation, std::optional<std::size_t> max_children = std::nullopt)
     {
-        if (!directory.empty() && !valid_key(directory, rules)) {
-            return report_failure<Listing>(operation, "list", StoreError::INVALID_ARGUMENT);
-        }
-        const StoreStatus checked = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
+        const StoreStatus checked = check_listable(root, directory, rules, operation);
         if (!checked) {
             return Listing::failure(*checked.error());
-        }
-
-        if (!directory.empty()) {
-            const StoreStatus child = check_components(root, directory, operation, "list");
-            if (!child) {
-                return Listing::failure(*child.error());
-            }
         }
         Inventory inventory;
         std::vector<DirectoryEntry> entries;
@@ -393,6 +419,45 @@ Listing AtomicFileStore::list_bounded(
     }
     return scan(root, directory, rules, kind,
         { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() }, max_children);
+}
+
+Survey AtomicFileStore::survey(const disk::path& directory) const
+{
+    const Operation operation { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() };
+    const StoreStatus checked = check_listable(root, directory, rules, operation);
+    if (!checked) {
+        return Survey::failure(*checked.error());
+    }
+
+    std::vector<SurveyedEntry> entries;
+    std::error_code error;
+    disk::directory_iterator cursor(root / directory, error);
+    const disk::directory_iterator end;
+    for (; !error && cursor != end; cursor.increment(error)) {
+        const disk::path name = cursor->path().filename();
+        // Unlike string(), this cannot fail on a Windows name outside the code page.
+        std::string target_name = name.u8string();
+        const bool reservation = target_name.size() > SCRATCH_PREFIX.size()
+            && target_name.compare(0, SCRATCH_PREFIX.size(), SCRATCH_PREFIX) == 0;
+        if (reservation) {
+            target_name.erase(0, SCRATCH_PREFIX.size());
+            entries.push_back({ directory / disk::u8path(target_name), EntryKind::RESERVATION });
+            continue;
+        }
+
+        std::error_code type_error;
+        const disk::file_status status = cursor->symlink_status(type_error);
+        entries.push_back({ directory / name, kind_of(status.type()) });
+    }
+
+    if (error) {
+        return report_failure<Survey>(operation, "list", StoreError::IO_FAILURE, error);
+    }
+    std::sort(entries.begin(), entries.end(),
+        [](const SurveyedEntry& left, const SurveyedEntry& right) -> bool {
+            return left.key < right.key;
+        });
+    return Survey::success(std::move(entries));
 }
 
 Report AtomicFileStore::inspect_recovery(const disk::path& directory) const

@@ -29,9 +29,9 @@ public:
         return StoreStatus::failure(StoreError::CONFLICT);
     }
 
-    StoreResult<std::vector<AccountRecord>> list_all() const override
+    StoreResult<AccountScan> scan_accounts() const override
     {
-        return StoreResult<std::vector<AccountRecord>>::success({ });
+        return StoreResult<AccountScan>::success({ });
     }
 };
 
@@ -43,9 +43,9 @@ TEST(StoragePorts, DistinguishesMissingAccountFromAnEmptySuccessfulScan)
     ASSERT_NE(loaded.error(), nullptr);
     EXPECT_EQ(*loaded.error(), StoreError::NOT_FOUND);
     EXPECT_EQ(loaded.value(), nullptr);
-    const StoreResult<std::vector<AccountRecord>> scanned = accounts.list_all();
+    const StoreResult<AccountStore::AccountScan> scanned = accounts.scan_accounts();
     ASSERT_TRUE(scanned);
-    EXPECT_TRUE(scanned.value()->empty());
+    EXPECT_TRUE(scanned.value()->accounts.empty());
 }
 
 // Lists three mobile files and records the key of each one saved.

@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -62,11 +63,11 @@ public:
         return StoreStatus::success({ });
     }
 
-    StoreResult<std::vector<AccountRecord>> list_all() const override
+    StoreResult<AccountScan> scan_accounts() const override
     {
         ++lists;
         if (failing_step == Step::LIST) {
-            return StoreResult<std::vector<AccountRecord>>::failure(failure);
+            return StoreResult<AccountScan>::failure(failure);
         }
 
         std::vector<AccountRecord> accounts;
@@ -74,7 +75,7 @@ public:
         for (const std::pair<const std::string, AccountRecord>& entry : records) {
             accounts.push_back(entry.second);
         }
-        return StoreResult<std::vector<AccountRecord>>::success(std::move(accounts));
+        return StoreResult<AccountScan>::success({ std::move(accounts), problems });
     }
 
     StoreResult<std::unique_ptr<TransactionGuard>> begin_write() override
@@ -101,10 +102,11 @@ public:
     }
 
     std::map<std::string, AccountRecord, std::less<>> records; // Committed accounts by address.
+    std::vector<ScanProblem> problems; // What every scan reports beside them.
     std::optional<Step> failing_step; // The step that fails, if any.
     StoreError failure = StoreError::IO_FAILURE; // What that step reports.
     int commits = 0; // Batches that published their accounts.
-    mutable int lists = 0; // Calls to list_all.
+    mutable int lists = 0; // Calls to scan_accounts.
 
 private:
     // The one open batch of its store.
@@ -419,6 +421,92 @@ TEST_F(AccountServiceTest, RegisteringStoresNothingWhenAnyStepFails)
     const AccountResult<AccountRecord> no_hash = service.register_account(EMAIL, NEW_PASSWORD, NOW);
     EXPECT_EQ(error_of(no_hash), AccountError::SECRET_UNAVAILABLE);
     EXPECT_TRUE(store.records.empty());
+}
+
+// Every kind of problem a store can report with an account.
+constexpr std::array<ScanProblem::Kind, 7> ACCOUNT_PROBLEMS { ScanProblem::Kind::UNUSABLE_ENTRY,
+    ScanProblem::Kind::OLD_ACCOUNT_RECORD, ScanProblem::Kind::ACCOUNT_WITHOUT_RECORD,
+    ScanProblem::Kind::DAMAGED_ACCOUNT, ScanProblem::Kind::MISPLACED_ACCOUNT,
+    ScanProblem::Kind::SHARED_ACCOUNT_NAME, ScanProblem::Kind::UNFINISHED_WRITE };
+
+// Returns a problem that names these addresses and this account name, as far as they are known.
+ScanProblem make_problem(ScanProblem::Kind kind, const std::string& folder_email,
+    const std::string& record_email = "", const std::string& account_name = "")
+{
+    ScanProblem problem;
+    problem.kind = kind;
+    problem.location = "accounts/A-E/somewhere";
+    problem.folder_email = folder_email;
+    problem.record_email = record_email;
+    problem.account_name = account_name;
+    return problem;
+}
+
+TEST_F(AccountServiceTest, RegisteringWorksWhileOtherAccountsAreSetAside)
+{
+    for (const ScanProblem::Kind kind : ACCOUNT_PROBLEMS) {
+        // The last has a similar address, and nothing is known of the second.
+        store.problems.push_back(make_problem(kind, "other@example.com", "third@example.com", "other"));
+        store.problems.push_back(make_problem(kind, ""));
+        store.problems.push_back(make_problem(kind, "a" + EMAIL, EMAIL + ".org"));
+    }
+    const AccountResult<AccountRecord> created
+        = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    ASSERT_TRUE(created);
+    EXPECT_EQ(created.value()->account_name, "player");
+    EXPECT_EQ(store.records.size(), 1u);
+}
+
+TEST_F(AccountServiceTest, RegisteringReportsAnAccountInUseWhateverProblemNamesItsAddress)
+{
+    const AccountRecord existing = make_full_record();
+    store.put(existing);
+    for (const ScanProblem::Kind kind : ACCOUNT_PROBLEMS) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        store.problems = { make_problem(kind, EMAIL, EMAIL, "player") };
+        const AccountResult<AccountRecord> duplicate
+            = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+        EXPECT_EQ(error_of(duplicate), AccountError::ALREADY_EXISTS);
+    }
+    EXPECT_EQ(stored_text(), record_text(existing));
+    EXPECT_EQ(store.commits, 0);
+}
+
+TEST_F(AccountServiceTest, RegisteringKeepsTheAddressesOfAnAccountThatIsSetAside)
+{
+    for (const ScanProblem::Kind kind : ACCOUNT_PROBLEMS) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        const std::vector<ScanProblem> problems { make_problem(kind, EMAIL),
+            make_problem(kind, "", EMAIL), make_problem(kind, "copy@example.com", EMAIL, "other"),
+            make_problem(kind, EMAIL, "copy@example.com", "other") };
+        for (const ScanProblem& problem : problems) {
+            // The address can be in any problem, not only the first.
+            store.problems = { make_problem(kind, "other@example.com"), problem };
+            const AccountResult<AccountRecord> refused
+                = service.register_account(" Player@EXAMPLE.com", NEW_PASSWORD, NOW);
+            EXPECT_EQ(error_of(refused), AccountError::STORAGE_FAILED);
+        }
+    }
+    EXPECT_TRUE(store.records.empty());
+    EXPECT_EQ(store.commits, 0);
+
+    store.problems.clear();
+    EXPECT_TRUE(service.register_account(EMAIL, NEW_PASSWORD, NOW)) << "Once staff repaired it";
+}
+
+TEST_F(AccountServiceTest, RegisteringPassesOverTheNameOfAnAccountThatIsSetAside)
+{
+    AccountRecord healthy;
+    healthy.account_name = "player1";
+    healthy.normalized_email = "healthy@example.com";
+    store.put(healthy);
+    const ScanProblem::Kind kind = ScanProblem::Kind::MISPLACED_ACCOUNT;
+    store.problems = { make_problem(kind, "", "other@example.com", "player"),
+        make_problem(kind, "copy@example.com", "third@example.com", "player2") };
+    const AccountResult<AccountRecord> created
+        = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    ASSERT_TRUE(created);
+    EXPECT_EQ(created.value()->account_name, "player3");
 }
 
 TEST_F(AccountServiceTest, SigningInNeedsTheRightPasswordOnAVerifiedAccount)

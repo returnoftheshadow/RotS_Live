@@ -2,6 +2,7 @@
 
 #include "rots/storage_keys/identity.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace rots::character_repository {
@@ -11,35 +12,38 @@ using storage_ports::StoreError;
 using storage_ports::StoreStatus;
 
 StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
-    const std::vector<storage_ports::CharacterStore::Summary>& saved_characters)
+    const std::vector<storage_ports::CharacterStore::Summary>& saved_characters,
+    const std::vector<std::string>& reserved_names)
 {
     PlayerDirectory rebuilt;
     for (const AccountRecord& account : accounts) {
         for (const std::string& name : account.characters) {
-            if (rebuilt.find(name) != nullptr) {
+            if (rebuilt.listed_by(name, account.normalized_email)) {
                 return StoreStatus::failure(StoreError::CONFLICT);
             }
-            rebuilt.add({ name, account.normalized_email });
+            const std::string normalized_name = normalize(name);
+            rebuilt.insert({ normalized_name, account.normalized_email });
         }
     }
 
     for (const storage_ports::CharacterStore::Summary& saved : saved_characters) {
-        const Entry* const listed = rebuilt.find(saved.name);
-        if (listed == nullptr || listed->owner_email != saved.owner_email
-            || saved.persistent_id.value() == 0) {
+        const auto listed = rebuilt.locate(saved.name, saved.owner_email);
+        if (listed == rebuilt.entries.end() || saved.persistent_id.value() == 0) {
             return StoreStatus::failure(StoreError::CORRUPT_DATA);
         }
 
-        const bool saved_twice = listed->persistent_id.value() != 0;
-        const bool used_elsewhere = rebuilt.used_by_another(saved.persistent_id, saved.name);
-        if (saved_twice || used_elsewhere) {
+        Entry entry = listed->second;
+        if (entry.persistent_id.value() != 0) {
             return StoreStatus::failure(StoreError::CONFLICT);
         }
+        entry.persistent_id = saved.persistent_id;
+        entry.level = saved.level;
+        rebuilt.entries.erase(listed);
+        rebuilt.insert(entry);
+    }
 
-        const bool updated = rebuilt.update(saved.name, saved.persistent_id, saved.level);
-        if (!updated) {
-            return StoreStatus::failure(StoreError::CONFLICT);
-        }
+    for (const std::string& name : reserved_names) {
+        rebuilt.reserved.insert(normalize(name));
     }
 
     *this = std::move(rebuilt);
@@ -49,53 +53,93 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
 const PlayerDirectory::Entry* PlayerDirectory::find(std::string_view name) const
 {
     const std::string normalized_name = normalize(name);
-    const auto found = entries.find(normalized_name);
-    if (found == entries.end()) {
+    if (entries.count(normalized_name) != 1) {
         return nullptr;
     }
-    return &found->second;
+    return &entries.find(normalized_name)->second;
+}
+
+bool PlayerDirectory::listed_by(std::string_view name, std::string_view owner_email) const
+{
+    return locate(name, owner_email) != entries.end();
+}
+
+bool PlayerDirectory::shared(std::string_view name) const
+{
+    const std::string normalized_name = normalize(name);
+    return entries.count(normalized_name) > 1;
+}
+
+bool PlayerDirectory::name_taken(std::string_view name) const
+{
+    const std::string normalized_name = normalize(name);
+    return entries.count(normalized_name) > 0 || reserved.count(normalized_name) > 0;
 }
 
 bool PlayerDirectory::used_by_another(
     domain_ids::PersistentId persistent_id, std::string_view name) const
 {
-    const auto found = names_by_id.find(persistent_id.value());
-    if (found == names_by_id.end()) {
-        return false;
-    }
-
     const std::string normalized_name = normalize(name);
-    return found->second != normalized_name;
+    const auto [first, last] = names_by_id.equal_range(persistent_id.value());
+    return std::any_of(first, last,
+        [&normalized_name](const std::pair<const std::uint64_t, std::string>& holder) -> bool {
+            return holder.second != normalized_name;
+        });
+}
+
+std::vector<PlayerDirectory::Entry> PlayerDirectory::sharing_a_name() const
+{
+    std::vector<Entry> sharers;
+    for (const std::pair<const std::string, Entry>& listed : entries) {
+        if (entries.count(listed.first) > 1) {
+            sharers.push_back(listed.second);
+        }
+    }
+    return sharers;
+}
+
+std::vector<PlayerDirectory::Entry> PlayerDirectory::sharing_an_id() const
+{
+    std::vector<Entry> sharers;
+    for (const std::pair<const std::string, Entry>& listed : entries) {
+        if (names_by_id.count(listed.second.persistent_id.value()) > 1) {
+            sharers.push_back(listed.second);
+        }
+    }
+    return sharers;
 }
 
 void PlayerDirectory::add(const Entry& entry)
 {
     Entry added = entry;
     added.name = normalize(entry.name);
-    const bool inserted = entries.emplace(added.name, added).second;
-    if (inserted && added.persistent_id.value() != 0) {
-        names_by_id.emplace(added.persistent_id.value(), added.name);
+    if (entries.count(added.name) == 0) {
+        insert(added);
     }
 }
 
 bool PlayerDirectory::update(
     std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level)
 {
-    const std::string normalized_name = normalize(name);
-    const auto found = entries.find(normalized_name);
-    if (found == entries.end() || persistent_id.value() == 0) {
+    const Entry* const listed = find(name);
+    if (listed == nullptr || persistent_id.value() == 0) {
         return false;
     }
 
-    if (used_by_another(persistent_id, name)) {
-        return false;
+    Entry updated = *listed;
+    updated.level = level;
+    if (updated.persistent_id != persistent_id) {
+        if (used_by_another(persistent_id, name)) {
+            return false;
+        }
+        updated.persistent_id = persistent_id;
     }
 
-    Entry& entry = found->second;
-    names_by_id.erase(entry.persistent_id.value());
-    names_by_id.emplace(persistent_id.value(), entry.name);
-    entry.persistent_id = persistent_id;
-    entry.level = level;
+    const bool removed = remove(name);
+    if (!removed) {
+        return false;
+    }
+    insert(updated);
     return true;
 }
 
@@ -107,8 +151,7 @@ bool PlayerDirectory::rename(std::string_view name, std::string_view new_name)
     }
 
     const std::string target_name = normalize(new_name);
-    const auto existing = entries.find(target_name);
-    if (existing != entries.end() && target_name != listed->name) {
+    if (target_name != listed->name && name_taken(target_name)) {
         return false;
     }
 
@@ -119,21 +162,57 @@ bool PlayerDirectory::rename(std::string_view name, std::string_view new_name)
         return false;
     }
 
-    add(renamed);
+    insert(renamed);
     return true;
 }
 
 bool PlayerDirectory::remove(std::string_view name)
 {
-    const std::string normalized_name = normalize(name);
-    const auto found = entries.find(normalized_name);
-    if (found == entries.end()) {
+    const Entry* const listed = find(name);
+    if (listed == nullptr) {
         return false;
     }
 
-    names_by_id.erase(found->second.persistent_id.value());
-    entries.erase(found);
+    const std::string normalized_name = listed->name;
+    release_id(listed->persistent_id, normalized_name);
+    entries.erase(normalized_name);
     return true;
+}
+
+PlayerDirectory::Entries::const_iterator PlayerDirectory::locate(
+    std::string_view name, std::string_view owner_email) const
+{
+    const std::string normalized_name = normalize(name);
+    const auto [first, last] = entries.equal_range(normalized_name);
+    const auto listed = std::find_if(first, last,
+        [owner_email](const std::pair<const std::string, Entry>& candidate) -> bool {
+            return candidate.second.owner_email == owner_email;
+        });
+    if (listed == last) {
+        return entries.end();
+    }
+    return listed;
+}
+
+void PlayerDirectory::insert(const Entry& entry)
+{
+    entries.emplace(entry.name, entry);
+    if (entry.persistent_id.value() != 0) {
+        names_by_id.emplace(entry.persistent_id.value(), entry.name);
+    }
+}
+
+void PlayerDirectory::release_id(
+    domain_ids::PersistentId persistent_id, const std::string& normalized_name)
+{
+    const auto [first, last] = names_by_id.equal_range(persistent_id.value());
+    const auto held = std::find_if(first, last,
+        [&normalized_name](const std::pair<const std::uint64_t, std::string>& holder) -> bool {
+            return holder.second == normalized_name;
+        });
+    if (held != last) {
+        names_by_id.erase(held);
+    }
 }
 
 } // namespace rots::character_repository

@@ -16,6 +16,7 @@ constexpr char LATIN1_SMALL_E_ACUTE = static_cast<char>(0xE9);
 
 static_assert(ascii::equals_ignoring_case("Mudlet", "MUDLET"), "equality works at compile time");
 static_assert(ascii::starts_with_ignoring_case("MTTS 137", "mtts "), "prefixes work at compile time");
+static_assert(ascii::ends_with("ada.character.json", ".json"), "endings work at compile time");
 static_assert(ascii::less_ignoring_case("apple", "Banana"), "ordering works at compile time");
 
 } // namespace
@@ -74,6 +75,20 @@ TEST(AsciiCase, StartsWithIgnoringCaseNeedsTheWholePrefix)
     EXPECT_TRUE(ascii::starts_with_ignoring_case("anything", ""));
     EXPECT_FALSE(ascii::starts_with_ignoring_case("al", "all"));
     EXPECT_FALSE(ascii::starts_with_ignoring_case("mudlet", "mudlex"));
+}
+
+TEST(AsciiCase, EndsWithNeedsTheWholeEndingInTheSameCase)
+{
+    EXPECT_TRUE(ascii::ends_with("ada.character.json", ".character.json"));
+    EXPECT_TRUE(ascii::ends_with(".json", ".json"));
+    EXPECT_TRUE(ascii::ends_with("anything", ""));
+    EXPECT_TRUE(ascii::ends_with("", ""));
+    EXPECT_FALSE(ascii::ends_with("", ".json"));
+    EXPECT_FALSE(ascii::ends_with("json", ".json"));
+    EXPECT_FALSE(ascii::ends_with("ada.objects.json", ".character.json"));
+    EXPECT_FALSE(ascii::ends_with("ada.JSON", ".json"));
+    EXPECT_FALSE(ascii::ends_with("ada.json", ".JSON"));
+    EXPECT_FALSE(ascii::ends_with("ada.json.bak", ".json")) << "the ending is only earlier in the text";
 }
 
 TEST(AsciiCase, LessIgnoringCaseSortsAsTheLowerCaseCopiesDo)

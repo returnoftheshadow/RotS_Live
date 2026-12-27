@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -444,9 +445,10 @@ TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
     }
     ASSERT_TRUE(repository.index_current());
     ASSERT_TRUE(second.index_current());
-    add_to_roster(records().accounts[SECOND_EMAIL], "aragorn");
-    const StoreStatus conflict_rebuild = repository.rebuild_index();
-    EXPECT_EQ(error_of(conflict_rebuild), StoreError::CONFLICT);
+    records().characters[SECOND_EMAIL + "/boromir"] = make_character("Boromir", 9, 1);
+    const StoreStatus faulty_rebuild = repository.rebuild_index();
+    EXPECT_EQ(error_of(faulty_rebuild), StoreError::CORRUPT_DATA)
+        << "a store must not return a character that its account does not list";
     EXPECT_EQ(world.messages.text,
         "character index not rebuilt, accounts unreadable\n"
         "character index not rebuilt, characters unreadable\n"
@@ -1161,6 +1163,627 @@ TEST(CharacterRepositoryFailures, DirectoryUpdateFailureAfterCommitMarksIndexSta
     ASSERT_TRUE(repository.rebuild_index());
     EXPECT_TRUE(repository.index_current());
     EXPECT_TRUE(repository.record_last_played(LEGOLAS));
+}
+
+// Returns one line with everything a problem says.
+std::string to_line(const ScanProblem& problem)
+{
+    return "kind " + std::to_string(static_cast<int>(problem.kind)) + " at '" + problem.location
+        + "' folder '" + problem.folder_email + "' record '" + problem.record_email + "' name '"
+        + problem.account_name + "' character '" + problem.character + "'";
+}
+
+// Returns the problems as text, sorted because no order is promised.
+std::vector<std::string> to_lines(const std::vector<ScanProblem>& problems)
+{
+    std::vector<std::string> lines;
+    lines.reserve(problems.size());
+    for (const ScanProblem& problem : problems) {
+        lines.push_back(to_line(problem));
+    }
+    std::sort(lines.begin(), lines.end());
+    return lines;
+}
+
+const std::string THIRD_EMAIL = "three@example.com";
+
+// Returns a problem with a character of the first account, as the store reports it.
+ScanProblem first_account_problem(ScanProblem::Kind kind, const std::string& character)
+{
+    return { kind, "accounts/K-O/one@example.com", FIRST_EMAIL, FIRST_EMAIL, "first", character };
+}
+
+// Returns a problem the repository finds itself: it knows no path.
+ScanProblem shared_problem(ScanProblem::Kind kind, const std::string& email,
+    const std::string& account_name, const std::string& character)
+{
+    return { kind, "", email, email, account_name, character };
+}
+
+// Runs a repository over records that scans find something wrong with.
+class SetAsideTest : public CharacterRepositoryTest {
+protected:
+    // Rebuilds the index over what the test changed, and takes the new state as the start.
+    void rebuild()
+    {
+        EXPECT_EQ(error_of(repository.rebuild_index()), std::nullopt);
+        EXPECT_TRUE(repository.index_current());
+        records_before = to_text(records());
+        index_before = world.index_text();
+        world.stores.batches = 0;
+    }
+
+    // Lists a character on an account and saves it, unless number is 0.
+    void add_character(const std::string& email, const std::string& name, std::uint64_t number)
+    {
+        add_to_roster(records().accounts[email], name);
+        if (number != 0) {
+            records().characters[email + "/" + name] = make_character(name, number, 40);
+        }
+    }
+
+    // Opens a third account, which lists nothing yet.
+    void add_third_account()
+    {
+        AccountRecord& third = records().accounts[THIRD_EMAIL];
+        third.account_name = "third";
+        third.normalized_email = THIRD_EMAIL;
+    }
+
+    // Returns the level the index holds for name, or -1 when it does not know the name.
+    int indexed_level(const std::string& name) const
+    {
+        const PlayerDirectory::Entry* const entry = repository.find_player(name);
+        if (entry == nullptr) {
+            return -1;
+        }
+        return entry->level;
+    }
+
+    std::optional<StoreError> login_error(CharacterKey key) const
+    {
+        return error_of(repository.load_for_login(key));
+    }
+
+    StoreStatus create(const std::string& email, const std::string& name, std::uint64_t number)
+    {
+        return repository.create_character(email, make_bundle(name, number), NOW);
+    }
+
+    // Expects the changes that a player or staff can make to key to succeed, ending with its
+    // deletion. Its number must be the one it was saved with.
+    void expect_full_use(CharacterKey key, std::uint64_t number)
+    {
+        SCOPED_TRACE(key.name);
+        const std::string name(key.name);
+        const InventoryBundleRecord inventory = make_inventory(77);
+        EXPECT_EQ(login_error(key), std::nullopt);
+        EXPECT_EQ(error_of(repository.save(key, make_character(name, number, 41), &inventory)),
+            std::nullopt);
+        EXPECT_EQ(error_of(repository.append_exploits(key, make_history({ "newest" }).entries)),
+            std::nullopt);
+        EXPECT_EQ(error_of(repository.commit_bank_transaction(key, VaultStore::Side::LIGHT, { },
+                      make_character(name, number, 42), &inventory)),
+            std::nullopt);
+        EXPECT_EQ(error_of(repository.record_last_played(key)), std::nullopt);
+        const PlayerDirectory::Entry* const entry = repository.find_player(name);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(entry->level, 42);
+        EXPECT_EQ(entry->owner_email, key.owner_email);
+        const CharacterKey renamed { key.owner_email, "Renamed" };
+        EXPECT_EQ(error_of(repository.rename_character(key, renamed.name, NOW)), std::nullopt);
+        EXPECT_EQ(login_error(renamed), std::nullopt);
+        EXPECT_EQ(login_error(key), StoreError::NOT_FOUND);
+        EXPECT_EQ(
+            error_of(repository.delete_character(renamed, CharacterStore::Removal::ERASE, NOW)),
+            std::nullopt);
+        EXPECT_EQ(repository.find_player(renamed.name), nullptr);
+        EXPECT_TRUE(repository.index_current());
+    }
+
+    // Expects every change to key, and signing in with it, to be refused with error.
+    void expect_no_use(CharacterKey key, std::uint64_t number, StoreError error)
+    {
+        SCOPED_TRACE(std::string(key.owner_email) + " " + std::string(key.name));
+        const std::string name(key.name);
+        const InventoryBundleRecord inventory = make_inventory(77);
+        const CharacterRecord character = make_character(name, number, 41);
+        expect_refused(repository.save(key, character, &inventory), error);
+        expect_refused(
+            repository.append_exploits(key, make_history({ "newest" }).entries), error);
+        expect_refused(repository.commit_bank_transaction(
+                           key, VaultStore::Side::LIGHT, { }, character, &inventory),
+            error);
+        expect_refused(repository.record_last_played(key), error);
+        expect_refused(repository.rename_character(key, "Renamed", NOW), error);
+        for (const CharacterStore::Removal removal :
+            { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+            expect_refused(repository.delete_character(key, removal, NOW), error);
+        }
+        EXPECT_EQ(login_error(key), error);
+        EXPECT_EQ(world.stores.batches, 0) << "no batch may open";
+    }
+};
+
+TEST_F(SetAsideTest, ARebuildSucceedsAndKeepsWhateverProblemsTheScansReport)
+{
+    EXPECT_TRUE(repository.problems().empty());
+    EXPECT_EQ(world.messages.text, "") << "nothing is wrong, so nothing is logged";
+    std::vector<ScanProblem>& of_accounts = world.stores.account_problems;
+    std::vector<ScanProblem>& of_characters = world.stores.character_problems;
+    of_accounts = { { ScanProblem::Kind::DAMAGED_ACCOUNT, "accounts/K-O/secret@example.com",
+                        "secret@example.com", "", "", "" },
+        { ScanProblem::Kind::MISPLACED_ACCOUNT, "accounts/old/secret@example.com",
+            "secret@example.com", "hidden@example.com", "covert", "" } };
+    of_characters = { first_account_problem(ScanProblem::Kind::UNLISTED_CHARACTER, "frodo") };
+    rebuild();
+
+    std::vector<ScanProblem> expected = of_accounts;
+    expected.insert(expected.end(), of_characters.begin(), of_characters.end());
+    EXPECT_EQ(to_lines(repository.problems()), to_lines(expected));
+    ASSERT_EQ(world.messages.severities.size(), 1u) << world.messages.text;
+    EXPECT_EQ(world.messages.severities.front(), rots::diagnostic_log::Severity::WARNING);
+    EXPECT_NE(world.messages.text.find('3'), std::string::npos) << world.messages.text;
+    for (const std::string secret : { "secret", "hidden", "covert", "frodo", "example", "accounts/" }) {
+        EXPECT_EQ(world.messages.text.find(secret), std::string::npos) << world.messages.text;
+    }
+    EXPECT_EQ(world.stores.batches, 0) << "a rebuild writes nothing";
+    expect_full_use(ARAGORN, 1);
+}
+
+TEST_F(SetAsideTest, TheProblemsAreThoseOfTheLastSuccessfulRebuild)
+{
+    CharacterRepository unindexed({ world.stores, world.stores, world.stores, world.stores, world.stores },
+        world.prototypes, world.messages);
+    world.stores.character_problems
+        = { first_account_problem(ScanProblem::Kind::DAMAGED_CHARACTER, "frodo") };
+    EXPECT_TRUE(unindexed.problems().empty());
+    rebuild();
+    const std::vector<std::string> found = to_lines(repository.problems());
+    ASSERT_EQ(found.size(), 1u);
+
+    world.stores.character_problems.clear();
+    for (const int failing_call : { 1, 2 }) {
+        world.stores.calls = 0;
+        world.stores.failing_call = failing_call;
+        EXPECT_FALSE(repository.rebuild_index());
+        EXPECT_EQ(to_lines(repository.problems()), found) << failing_call;
+    }
+    world.stores.failing_call = 0;
+    records().characters[SECOND_EMAIL + "/stranger"] = make_character("Stranger", 9, 1);
+    EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::CORRUPT_DATA);
+    EXPECT_EQ(to_lines(repository.problems()), found) << "the store's own fault";
+    records().characters.erase(SECOND_EMAIL + "/stranger");
+
+    world.messages.text.clear();
+    rebuild();
+    EXPECT_TRUE(repository.problems().empty());
+    EXPECT_EQ(world.messages.text, "");
+}
+
+TEST_F(SetAsideTest, AReservedNameIsRefusedUntilARebuildNoLongerFindsIt)
+{
+    world.stores.taken_names = { "boromir" };
+    rebuild();
+    for (const std::string name : { "boromir", "Boromir", "BOROMIR" }) {
+        EXPECT_TRUE(repository.name_taken(name));
+        expect_refused(create(SECOND_EMAIL, name, 9), StoreError::ALREADY_EXISTS);
+        expect_refused(
+            repository.rename_character(ARAGORN, name, NOW), StoreError::ALREADY_EXISTS);
+    }
+    EXPECT_EQ(repository.find_player("boromir"), nullptr);
+    EXPECT_EQ(login_error({ SECOND_EMAIL, "boromir" }), StoreError::NOT_FOUND);
+
+    world.stores.taken_names.clear();
+    EXPECT_TRUE(repository.name_taken("boromir")) << "a repair needs a rebuild";
+    world.stores.calls = 0;
+    world.stores.failing_call = 1;
+    EXPECT_FALSE(repository.rebuild_index());
+    world.stores.failing_call = 0;
+    EXPECT_TRUE(repository.name_taken("boromir")) << "a failed rebuild frees nothing";
+    rebuild();
+    EXPECT_FALSE(repository.name_taken("boromir"));
+    EXPECT_EQ(error_of(create(SECOND_EMAIL, "Boromir", 9)), std::nullopt);
+}
+
+TEST_F(SetAsideTest, AnAccountThatListsAReservedNameHasFullUseOfIt)
+{
+    world.stores.taken_names = { "aragorn", "sam", "legolas" };
+    rebuild();
+    EXPECT_NE(repository.find_player("aragorn"), nullptr);
+    EXPECT_EQ(error_of(repository.save(SAM, make_character("Sam", 4, 1), nullptr)), std::nullopt);
+    expect_full_use(SAM, 4);
+    expect_full_use(LEGOLAS, 2);
+
+    // Renamed or deleted, a character leaves its reserved name behind.
+    for (const std::string name : { "sam", "Legolas" }) {
+        EXPECT_TRUE(repository.name_taken(name)) << name;
+        EXPECT_EQ(repository.find_player(name), nullptr) << name;
+        EXPECT_EQ(error_of(create(FIRST_EMAIL, name, 19)), StoreError::ALREADY_EXISTS) << name;
+        EXPECT_EQ(error_of(repository.rename_character(GIMLI, name, NOW)),
+            StoreError::ALREADY_EXISTS)
+            << name;
+    }
+    ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
+    EXPECT_TRUE(repository.name_taken("aragorn"));
+    EXPECT_EQ(error_of(create(FIRST_EMAIL, "Aragorn", 19)), StoreError::ALREADY_EXISTS);
+
+    world.stores.taken_names.clear();
+    rebuild();
+    EXPECT_EQ(error_of(create(FIRST_EMAIL, "Aragorn", 19)), std::nullopt);
+    EXPECT_EQ(error_of(create(SECOND_EMAIL, "Legolas", 20)), std::nullopt);
+}
+
+TEST_F(SetAsideTest, ANameIsTakenWhileAnAccountListsIt)
+{
+    CharacterRepository unindexed({ world.stores, world.stores, world.stores, world.stores, world.stores },
+        world.prototypes, world.messages);
+    EXPECT_FALSE(unindexed.name_taken("aragorn")) << "nothing is known before the first rebuild";
+    for (const std::string name : { "aragorn", "ARAGORN", "Sam", "gimli" }) {
+        EXPECT_TRUE(repository.name_taken(name)) << name;
+    }
+    EXPECT_FALSE(repository.name_taken("boromir"));
+    EXPECT_FALSE(repository.name_taken(""));
+
+    ASSERT_TRUE(create(SECOND_EMAIL, "Boromir", 9));
+    EXPECT_TRUE(repository.name_taken("boromir"));
+    ASSERT_TRUE(repository.rename_character(ARAGORN, "Strider", NOW));
+    EXPECT_FALSE(repository.name_taken("aragorn"));
+    EXPECT_TRUE(repository.name_taken("strider"));
+    ASSERT_TRUE(repository.delete_character(LEGOLAS, CharacterStore::Removal::ERASE, NOW));
+    EXPECT_FALSE(repository.name_taken("legolas"));
+}
+
+TEST_F(SetAsideTest, ASharedNameIsRefusedOnEveryAccountThatListsIt)
+{
+    add_third_account();
+    add_character(SECOND_EMAIL, "aragorn", 8);
+    rebuild();
+    EXPECT_EQ(to_lines(repository.problems()),
+        to_lines({ shared_problem(ScanProblem::Kind::SHARED_CHARACTER_NAME, FIRST_EMAIL, "first", "aragorn"),
+            shared_problem(
+                ScanProblem::Kind::SHARED_CHARACTER_NAME, SECOND_EMAIL, "second", "aragorn") }));
+    ASSERT_EQ(world.messages.severities.size(), 1u);
+    EXPECT_EQ(world.messages.severities.front(), rots::diagnostic_log::Severity::WARNING);
+    EXPECT_NE(world.messages.text.find('2'), std::string::npos) << world.messages.text;
+    EXPECT_EQ(world.messages.text.find("aragorn"), std::string::npos) << world.messages.text;
+
+    EXPECT_EQ(repository.find_player("aragorn"), nullptr);
+    EXPECT_TRUE(repository.name_taken("Aragorn"));
+    expect_no_use(ARAGORN, 1, StoreError::CONFLICT);
+    expect_no_use({ FIRST_EMAIL, "ARAGORN" }, 1, StoreError::CONFLICT);
+    expect_no_use({ SECOND_EMAIL, "aragorn" }, 8, StoreError::CONFLICT);
+    expect_no_use({ THIRD_EMAIL, "aragorn" }, 1, StoreError::NOT_FOUND);
+    expect_refused(create(THIRD_EMAIL, "Aragorn", 9), StoreError::ALREADY_EXISTS);
+    expect_refused(repository.rename_character(GIMLI, "Aragorn", NOW), StoreError::ALREADY_EXISTS);
+    expect_refused(create(THIRD_EMAIL, "Boromir", 1), StoreError::CONFLICT);
+    expect_refused(create(THIRD_EMAIL, "Boromir", 8), StoreError::CONFLICT);
+
+    for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
+        const StoreResult<std::vector<RosterEntry>> roster
+            = repository.roster(email, RosterSort::NAME, RosterFilter::NONE);
+        ASSERT_TRUE(roster);
+        EXPECT_EQ(roster.value()->front().name, "aragorn") << email;
+        EXPECT_TRUE(roster.value()->front().readable) << email;
+    }
+    expect_full_use(LEGOLAS, 2);
+    expect_full_use(GIMLI, 3);
+    EXPECT_EQ(error_of(create(SECOND_EMAIL, "Boromir", 9)), std::nullopt);
+}
+
+TEST_F(SetAsideTest, ANameIsSharedWhetherOrNotAnyoneSavedIt)
+{
+    add_third_account();
+    add_character(SECOND_EMAIL, "sam", 0);
+    add_character(THIRD_EMAIL, "sam", 0);
+    add_character(THIRD_EMAIL, "legolas", 0);
+    rebuild();
+    EXPECT_EQ(repository.problems().size(), 5u);
+    for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL, THIRD_EMAIL }) {
+        expect_no_use({ email, "Sam" }, 9, StoreError::CONFLICT);
+    }
+    expect_no_use(LEGOLAS, 2, StoreError::CONFLICT);
+    expect_no_use({ THIRD_EMAIL, "Legolas" }, 9, StoreError::CONFLICT);
+    expect_full_use(ARAGORN, 1);
+}
+
+TEST_F(SetAsideTest, ASharedNameIsFreeAgainAtTheRebuildAfterItsRepair)
+{
+    add_character(SECOND_EMAIL, "aragorn", 8);
+    rebuild();
+    AccountRecord& second = records().accounts[SECOND_EMAIL];
+    second.characters = { "gimli" };
+    second.character_links.pop_back();
+    records().characters.erase(SECOND_EMAIL + "/aragorn");
+    EXPECT_EQ(login_error(ARAGORN), StoreError::CONFLICT) << "a repair needs a rebuild";
+    EXPECT_EQ(login_error({ SECOND_EMAIL, "aragorn" }), StoreError::NOT_FOUND);
+    rebuild();
+    EXPECT_TRUE(repository.problems().empty());
+    expect_full_use(ARAGORN, 1);
+}
+
+TEST_F(SetAsideTest, EveryCharacterWithASharedIdCanBeUsed)
+{
+    add_character(SECOND_EMAIL, "boromir", 1);
+    add_character(SECOND_EMAIL, "frodo", 1);
+    rebuild();
+    EXPECT_EQ(to_lines(repository.problems()),
+        to_lines({ shared_problem(ScanProblem::Kind::SHARED_PLAYER_ID, FIRST_EMAIL, "first", "aragorn"),
+            shared_problem(ScanProblem::Kind::SHARED_PLAYER_ID, SECOND_EMAIL, "second", "boromir"),
+            shared_problem(ScanProblem::Kind::SHARED_PLAYER_ID, SECOND_EMAIL, "second", "frodo") }));
+    ASSERT_EQ(world.messages.severities.size(), 1u);
+    EXPECT_NE(world.messages.text.find('3'), std::string::npos) << world.messages.text;
+
+    // A new level of one leaves the others as they were.
+    ASSERT_TRUE(repository.save(ARAGORN, make_character("Aragorn", 1, 11), nullptr));
+    EXPECT_TRUE(repository.index_current());
+    EXPECT_EQ(indexed_level("aragorn"), 11);
+    EXPECT_EQ(indexed_level("boromir"), 40);
+    EXPECT_EQ(indexed_level("frodo"), 40);
+
+    const auto expect_id_in_use = [this]() -> void {
+        EXPECT_EQ(error_of(create(SECOND_EMAIL, "Bilbo", 1)), StoreError::CONFLICT);
+        EXPECT_EQ(error_of(repository.save(SAM, make_character("Sam", 1, 1), nullptr)),
+            StoreError::CONFLICT);
+        EXPECT_EQ(error_of(repository.save(GIMLI, make_character("Gimli", 1, 1), nullptr)),
+            StoreError::CONFLICT);
+    };
+    expect_id_in_use();
+    expect_full_use({ SECOND_EMAIL, "boromir" }, 1);
+    expect_id_in_use();
+    expect_full_use(ARAGORN, 1);
+    expect_id_in_use();
+    EXPECT_EQ(repository.problems().size(), 3u) << "problems change only in a rebuild";
+    expect_full_use({ SECOND_EMAIL, "frodo" }, 1);
+    EXPECT_EQ(error_of(create(SECOND_EMAIL, "Bilbo", 1)), std::nullopt) << "the last one is gone";
+}
+
+TEST_F(SetAsideTest, ACharacterWithASharedIdKeepsIt)
+{
+    add_character(SECOND_EMAIL, "boromir", 1);
+    rebuild();
+    for (const std::uint64_t other_id : { 2, 9 }) {
+        expect_refused(
+            repository.save(ARAGORN, make_character("Aragorn", other_id, 11), nullptr),
+            StoreError::CONFLICT);
+    }
+}
+
+TEST_F(SetAsideTest, ACopiedCharacterSharesItsNameAndItsId)
+{
+    add_character(SECOND_EMAIL, "aragorn", 1);
+    add_character(SECOND_EMAIL, "boromir", 1);
+    rebuild();
+    const ScanProblem::Kind shared_name = ScanProblem::Kind::SHARED_CHARACTER_NAME;
+    const ScanProblem::Kind shared_id = ScanProblem::Kind::SHARED_PLAYER_ID;
+    EXPECT_EQ(to_lines(repository.problems()),
+        to_lines({ shared_problem(shared_name, FIRST_EMAIL, "first", "aragorn"),
+            shared_problem(shared_name, SECOND_EMAIL, "second", "aragorn"),
+            shared_problem(shared_id, FIRST_EMAIL, "first", "aragorn"),
+            shared_problem(shared_id, SECOND_EMAIL, "second", "aragorn"),
+            shared_problem(shared_id, SECOND_EMAIL, "second", "boromir") }));
+    expect_no_use(ARAGORN, 1, StoreError::CONFLICT);
+    expect_no_use({ SECOND_EMAIL, "aragorn" }, 1, StoreError::CONFLICT);
+    expect_full_use({ SECOND_EMAIL, "boromir" }, 1);
+    EXPECT_EQ(error_of(create(SECOND_EMAIL, "Bilbo", 1)), StoreError::CONFLICT)
+        << "the copies still have the ID";
+}
+
+TEST_F(SetAsideTest, ADamagedCharacterHarmsOnlyItself)
+{
+    for (const StoreError reason : { StoreError::CORRUPT_DATA, StoreError::IO_FAILURE }) {
+        SCOPED_TRACE(static_cast<int>(reason));
+        World damaged_world;
+        CharacterRepository& tested = damaged_world.repository;
+        Records& stored = damaged_world.stores.records;
+        stored.damaged[FIRST_EMAIL + "/aragorn"] = reason;
+        damaged_world.stores.character_problems
+            = { first_account_problem(ScanProblem::Kind::DAMAGED_CHARACTER, "aragorn") };
+        ASSERT_TRUE(tested.rebuild_index());
+        const std::string before = to_text(stored);
+
+        const CharacterRecord aragorn = make_character("Aragorn", 1, 11);
+        const InventoryBundleRecord inventory = make_inventory(1);
+        EXPECT_EQ(error_of(tested.load_for_login(ARAGORN)), reason);
+        EXPECT_EQ(error_of(tested.save(ARAGORN, aragorn, &inventory)), reason);
+        EXPECT_EQ(error_of(tested.commit_bank_transaction(
+                      ARAGORN, VaultStore::Side::LIGHT, { }, aragorn, &inventory)),
+            reason);
+        EXPECT_EQ(error_of(tested.rename_character(ARAGORN, "Strider", NOW)), reason);
+        EXPECT_EQ(
+            error_of(tested.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
+            reason);
+        EXPECT_EQ(to_text(stored), before);
+        EXPECT_TRUE(tested.name_taken("aragorn"));
+
+        EXPECT_EQ(error_of(tested.load_for_login(LEGOLAS)), std::nullopt);
+        EXPECT_EQ(error_of(tested.save(LEGOLAS, make_character("Legolas", 2, 21), &inventory)),
+            std::nullopt);
+        EXPECT_EQ(error_of(tested.save(SAM, make_character("Sam", 4, 1), nullptr)), std::nullopt);
+        EXPECT_EQ(error_of(tested.create_character(FIRST_EMAIL, make_bundle("Boromir", 9), NOW)),
+            std::nullopt);
+        EXPECT_EQ(error_of(tested.rename_character(LEGOLAS, "Greenleaf", NOW)), std::nullopt);
+        EXPECT_EQ(error_of(tested.delete_character(SAM, CharacterStore::Removal::ERASE, NOW)),
+            std::nullopt);
+
+        const StoreStatus erased
+            = tested.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW);
+        if (reason == StoreError::CORRUPT_DATA) {
+            EXPECT_EQ(error_of(erased), std::nullopt);
+            EXPECT_EQ(error_of(tested.create_character(FIRST_EMAIL, make_bundle("Aragorn", 10), NOW)),
+                std::nullopt);
+        } else {
+            EXPECT_EQ(error_of(erased), reason);
+        }
+        EXPECT_TRUE(tested.index_current());
+    }
+}
+
+// Each check of a login is made to fail together with later ones.
+class LoginOrderTest : public SetAsideTest {
+protected:
+    // A second repository over the same stores.
+    CharacterRepository other { { world.stores, world.stores, world.stores, world.stores, world.stores },
+        world.prototypes, world.messages };
+};
+
+TEST_F(LoginOrderTest, NobodySignsInBeforeTheFirstIndex)
+{
+    EXPECT_EQ(error_of(other.load_for_login(ARAGORN)), StoreError::INDEX_STALE);
+    EXPECT_EQ(error_of(other.load_for_login({ "nobody@example.com", "aragorn" })), StoreError::INDEX_STALE);
+    world.stores.calls = 0;
+    world.stores.failing_call = 1;
+    EXPECT_FALSE(other.rebuild_index());
+    EXPECT_EQ(error_of(other.load_for_login(ARAGORN)), StoreError::INDEX_STALE)
+        << "a failed rebuild is not a first one";
+    world.stores.calls = 0;
+    EXPECT_EQ(error_of(other.load_for_login(ARAGORN)), StoreError::INDEX_STALE)
+        << "the index comes before the account, which cannot be read";
+    world.stores.failing_call = 0;
+    ASSERT_TRUE(other.rebuild_index());
+    EXPECT_EQ(error_of(other.load_for_login(ARAGORN)), std::nullopt);
+}
+
+TEST_F(LoginOrderTest, TheAccountsOwnFailureComesBeforeASharedName)
+{
+    add_character(SECOND_EMAIL, "aragorn", 8);
+    rebuild();
+    world.stores.calls = 0;
+    world.stores.failing_call = 1;
+    EXPECT_EQ(login_error(ARAGORN), StoreError::IO_FAILURE);
+    world.stores.failing_call = 0;
+    EXPECT_EQ(login_error({ "nobody@example.com", "aragorn" }), StoreError::NOT_FOUND);
+    records().accounts[FIRST_EMAIL].characters = { "legolas" };
+    EXPECT_EQ(login_error(ARAGORN), StoreError::NOT_FOUND) << "no longer listed";
+    EXPECT_EQ(login_error({ SECOND_EMAIL, "aragorn" }), StoreError::CONFLICT);
+}
+
+TEST_F(LoginOrderTest, ASharedNameComesBeforeAnUnfinishedWriteAndDamage)
+{
+    add_character(SECOND_EMAIL, "aragorn", 8);
+    rebuild();
+    world.stores.unwritable[FIRST_EMAIL + "/aragorn"] = StoreError::RECOVERY_REQUIRED;
+    records().damaged[FIRST_EMAIL + "/aragorn"] = StoreError::CORRUPT_DATA;
+    EXPECT_EQ(login_error(ARAGORN), StoreError::CONFLICT);
+}
+
+TEST_F(LoginOrderTest, ACharacterTheIndexGivesToNobodyOrToAnotherComesBeforeDamage)
+{
+    ASSERT_TRUE(other.rebuild_index());
+    ASSERT_TRUE(other.create_character(SECOND_EMAIL, make_bundle("Boromir", 9), NOW));
+    const CharacterKey boromir { SECOND_EMAIL, "Boromir" };
+    EXPECT_EQ(login_error(boromir), StoreError::INDEX_STALE);
+    records().damaged[SECOND_EMAIL + "/boromir"] = StoreError::CORRUPT_DATA;
+    world.stores.unwritable[SECOND_EMAIL + "/boromir"] = StoreError::RECOVERY_REQUIRED;
+    EXPECT_EQ(login_error(boromir), StoreError::INDEX_STALE);
+    records().damaged.clear();
+    world.stores.unwritable.clear();
+
+    // The same name and ID on another account.
+    ASSERT_TRUE(other.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
+    ASSERT_TRUE(other.create_character(SECOND_EMAIL, make_bundle("Aragorn", 1), NOW));
+    EXPECT_EQ(login_error(ARAGORN), StoreError::NOT_FOUND);
+    EXPECT_EQ(login_error({ SECOND_EMAIL, "aragorn" }), StoreError::INDEX_STALE);
+    ASSERT_TRUE(repository.rebuild_index());
+    EXPECT_EQ(login_error({ SECOND_EMAIL, "aragorn" }), std::nullopt);
+    EXPECT_EQ(login_error(boromir), std::nullopt);
+}
+
+TEST_F(LoginOrderTest, ACharacterThatCannotBeSavedNowIsRefusedBeforeItsDamageIsSeen)
+{
+    // The index was built before anything went wrong, and is not rebuilt.
+    std::map<std::string, StoreError, std::less<>>& unwritable = world.stores.unwritable;
+    for (const StoreError reason :
+        { StoreError::RECOVERY_REQUIRED, StoreError::IO_FAILURE, StoreError::CORRUPT_DATA }) {
+        unwritable[FIRST_EMAIL + "/aragorn"] = reason;
+        EXPECT_EQ(login_error(ARAGORN), reason) << "the store's own error";
+        EXPECT_EQ(login_error({ FIRST_EMAIL, "ARAGORN" }), reason);
+    }
+    unwritable[FIRST_EMAIL + "/aragorn"] = StoreError::RECOVERY_REQUIRED;
+    records().damaged[FIRST_EMAIL + "/aragorn"] = StoreError::CORRUPT_DATA;
+    EXPECT_EQ(login_error(ARAGORN), StoreError::RECOVERY_REQUIRED);
+    records().damaged.clear();
+    records().characters[FIRST_EMAIL + "/aragorn"].persistent_id = PersistentId { 9u };
+    EXPECT_EQ(login_error(ARAGORN), StoreError::RECOVERY_REQUIRED) << "before the ID is compared";
+    records().characters[FIRST_EMAIL + "/aragorn"].persistent_id = PersistentId { 1u };
+
+    EXPECT_EQ(login_error(LEGOLAS), std::nullopt) << "only that character waits";
+    EXPECT_EQ(login_error(GIMLI), std::nullopt);
+    EXPECT_NE(repository.find_player("aragorn"), nullptr);
+    EXPECT_EQ(world.stores.batches, 0);
+
+    unwritable.clear();
+    EXPECT_EQ(login_error(ARAGORN), std::nullopt) << "once staff cleared the files";
+}
+
+TEST_F(LoginOrderTest, AReportOfTheLastRebuildDoesNotRefuseALogin)
+{
+    // The files decide. These can be repaired, or beside a file that no save writes.
+    world.stores.account_problems
+        = { first_account_problem(ScanProblem::Kind::UNFINISHED_WRITE, "") };
+    world.stores.character_problems
+        = { first_account_problem(ScanProblem::Kind::UNFINISHED_WRITE, "aragorn"),
+              first_account_problem(ScanProblem::Kind::UNLISTED_CHARACTER, "frodo") };
+    rebuild();
+    EXPECT_EQ(login_error(ARAGORN), std::nullopt);
+    EXPECT_EQ(login_error(LEGOLAS), std::nullopt);
+}
+
+TEST_F(LoginOrderTest, ACharacterWithAnotherIdThanTheIndexHoldsIsRefused)
+{
+    ASSERT_TRUE(other.rebuild_index());
+    ASSERT_TRUE(other.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
+    ASSERT_TRUE(other.create_character(FIRST_EMAIL, make_bundle("Aragorn", 9), NOW));
+    EXPECT_EQ(login_error(ARAGORN), StoreError::INDEX_STALE) << "not the character it indexed";
+    ASSERT_TRUE(repository.rebuild_index());
+    EXPECT_EQ(login_error(ARAGORN), std::nullopt);
+}
+
+TEST_F(LoginOrderTest, ACharacterIndexedWithoutAnIdMayHaveAnyUnusedOne)
+{
+    ASSERT_TRUE(other.rebuild_index());
+    ASSERT_TRUE(other.save(SAM, make_character("Sam", 4, 1), nullptr));
+    EXPECT_FALSE(repository.index_current());
+    EXPECT_EQ(login_error(SAM), std::nullopt);
+
+    records().characters[FIRST_EMAIL + "/sam"].persistent_id = PersistentId { 2u };
+    EXPECT_EQ(login_error(SAM), StoreError::INDEX_STALE) << "Legolas has that ID";
+}
+
+TEST_F(LoginOrderTest, AStaleIndexThatStillAgreesWithTheFilesRefusesNobody)
+{
+    ASSERT_TRUE(other.rebuild_index());
+    ASSERT_TRUE(other.save(ARAGORN, make_character("Aragorn", 1, 11), nullptr));
+    ASSERT_TRUE(other.rename_character(LEGOLAS, "Greenleaf", NOW));
+    EXPECT_FALSE(repository.index_current());
+    const StoreResult<PlayerAggregate> player = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(player);
+    EXPECT_EQ(player.value()->character.level, 11);
+    EXPECT_EQ(login_error(GIMLI), std::nullopt);
+    EXPECT_EQ(login_error(LEGOLAS), StoreError::NOT_FOUND);
+    EXPECT_EQ(login_error({ FIRST_EMAIL, "greenleaf" }), StoreError::INDEX_STALE);
+
+    world.stores.calls = 0;
+    world.stores.failing_call = 1;
+    EXPECT_FALSE(repository.rebuild_index());
+    world.stores.failing_call = 0;
+    EXPECT_EQ(login_error(ARAGORN), std::nullopt) << "after a failed rebuild";
+}
+
+TEST_F(LoginOrderTest, ThisRepositorysOwnChangesCanBePlayedAtOnce)
+{
+    const CharacterKey boromir { SECOND_EMAIL, "Boromir" };
+    ASSERT_TRUE(create(SECOND_EMAIL, "Boromir", 9));
+    EXPECT_EQ(login_error(boromir), std::nullopt);
+    ASSERT_TRUE(repository.save(SAM, make_character("Sam", 4, 1), nullptr));
+    EXPECT_EQ(login_error(SAM), std::nullopt);
+    ASSERT_TRUE(repository.rename_character(ARAGORN, "Strider", NOW));
+    EXPECT_EQ(login_error({ FIRST_EMAIL, "Strider" }), std::nullopt);
+    EXPECT_EQ(login_error(ARAGORN), StoreError::NOT_FOUND);
+    ASSERT_TRUE(repository.delete_character(boromir, CharacterStore::Removal::ERASE, NOW));
+    EXPECT_EQ(login_error(boromir), StoreError::NOT_FOUND);
+    ASSERT_TRUE(create(SECOND_EMAIL, "Boromir", 10));
+    EXPECT_EQ(login_error(boromir), std::nullopt) << "with a new ID";
 }
 
 } // namespace

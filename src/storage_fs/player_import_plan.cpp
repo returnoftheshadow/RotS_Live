@@ -404,7 +404,7 @@ namespace {
         bool stray_account_files()
         {
             // An empty folder may have lost its files to an incomplete copy, or be left from an
-            // account whose creation was cut short. A copy cannot tell, unlike PlayerFiles::list_all()
+            // account whose creation was cut short. A copy cannot tell, unlike PlayerFiles::scan_accounts()
             // over the store's own folders, so only the operator can.
             for (const std::pair<const std::string, Input>& empty : empty_folders) {
                 const std::string folder = account_folder_of(parts(empty.first));

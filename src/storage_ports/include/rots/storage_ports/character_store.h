@@ -4,6 +4,7 @@
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/storage_ports/character_key.h"
+#include "rots/storage_ports/scan_problem.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 #include <cstdint>
 #include <string>
@@ -18,9 +19,18 @@ public:
     // Index fields available without loading inventory.
     struct Summary {
         domain_ids::PersistentId persistent_id { 0u }; // Durable identity.
-        std::string name; // Name at last save.
+        std::string name; // Name that load_character() returns.
         std::int32_t level = 0; // Saved roster level.
         std::string owner_email; // Normalized email of the account it is filed under.
+    };
+
+    // What a scan of every character found.
+    struct CharacterScan {
+        std::vector<Summary> characters; // Every usable character.
+        // Normalized names that files show in use, but not for a usable character. No new character
+        // may take one.
+        std::vector<std::string> taken_names;
+        std::vector<ScanProblem> problems; // What was set aside or needs attention.
     };
 
     // Disposition of the former character record on deletion.
@@ -53,8 +63,14 @@ public:
     // Stages removal of the character, its inventory, and its exploit history according to removal.
     [[nodiscard]] virtual StoreStatus delete_character(
         TransactionGuard& batch, CharacterKey key, Removal removal) = 0;
-    // Returns a summary of every saved character, or a failure when any cannot be read.
-    [[nodiscard]] virtual StoreResult<std::vector<Summary>> scan_summaries() const = 0;
+    // Returns every usable character, the other names in use and every problem with a character.
+    // Problems with accounts are left to AccountStore::scan_accounts(). Fails only when the storage
+    // itself fails.
+    [[nodiscard]] virtual StoreResult<CharacterScan> scan_characters() const = 0;
+    // Succeeds unless an unfinished write lies beside a file that saving this character, with its
+    // inventory and history, writes or removes. That is RECOVERY_REQUIRED. Looks at the store as it
+    // is now and changes nothing.
+    [[nodiscard]] virtual StoreStatus check_writable(CharacterKey key) const = 0;
 };
 
 } // namespace rots::storage_ports

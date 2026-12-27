@@ -87,6 +87,12 @@ constexpr bool starts_with_ignoring_case(std::string_view text, std::string_view
     return equals_ignoring_case(text_start, prefix);
 }
 
+// Whether text ends with ending, in the same letter case. An empty ending ends every text.
+constexpr bool ends_with(std::string_view text, std::string_view ending)
+{
+    return text.size() >= ending.size() && text.substr(text.size() - ending.size()) == ending;
+}
+
 // Whether first sorts before second once both are in lower case. Bytes compare as unsigned char
 // and a prefix sorts first, as std::string's operator< orders the lower-case copies.
 constexpr bool less_ignoring_case(std::string_view first, std::string_view second)

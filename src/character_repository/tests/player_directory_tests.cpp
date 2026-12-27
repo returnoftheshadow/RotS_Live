@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,9 +63,21 @@ TEST(PlayerDirectory, RebuildingListsEveryRosterNameWithWhatIsSavedForIt)
     EXPECT_EQ(describe(directory, "boromir"), "unknown");
 }
 
-TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
+// Returns "name owner id level" for each entry, in the order given.
+std::vector<std::string> describe(const std::vector<PlayerDirectory::Entry>& entries)
 {
-    // Records that cannot all be true.
+    std::vector<std::string> lines;
+    lines.reserve(entries.size());
+    for (const PlayerDirectory::Entry& entry : entries) {
+        lines.push_back(entry.name + " " + entry.owner_email + " "
+            + std::to_string(entry.persistent_id.value()) + " " + std::to_string(entry.level));
+    }
+    return lines;
+}
+
+TEST(PlayerDirectory, RecordsNoStoreMayReturnAreRefusedAndLeaveTheDirectoryAlone)
+{
+    // Records that only a fault in the store can produce.
     struct BadRecords {
         std::string name; // Shown when the case fails.
         std::vector<AccountRecord> accounts; // The accounts given to rebuild.
@@ -73,10 +86,8 @@ TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
     };
     const AccountRecord first = make_account("one@example.com", { "bilbo", "frodo" });
     const std::vector<BadRecords> cases {
-        { "one name on two accounts", { first, make_account("two@example.com", { "Frodo" }) }, { },
-            StoreError::CONFLICT },
-        { "one ID for two characters", { first },
-            { make_summary("bilbo", 5, 1), make_summary("frodo", 5, 1) }, StoreError::CONFLICT },
+        { "one name twice on one account", { make_account("one@example.com", { "frodo", "Frodo" }) },
+            { }, StoreError::CONFLICT },
         { "one name saved twice", { first },
             { make_summary("bilbo", 5, 1), make_summary("Bilbo", 6, 1) }, StoreError::CONFLICT },
         { "a character on no roster", { first }, { make_summary("sam", 5, 1) },
@@ -91,13 +102,175 @@ TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
     };
     for (const BadRecords& bad : cases) {
         SCOPED_TRACE(bad.name);
-        PlayerDirectory directory = make_directory();
-        const rots::storage_ports::StoreStatus rebuilt = directory.rebuild(bad.accounts, bad.characters);
+        PlayerDirectory directory;
+        ASSERT_TRUE(directory.rebuild({ make_account("one@example.com", { "aragorn", "sam" }),
+                                          make_account("two@example.com", { "sam" }) },
+            { make_summary("Aragorn", 5, 20) }, { "boromir" }));
+        const rots::storage_ports::StoreStatus rebuilt
+            = directory.rebuild(bad.accounts, bad.characters, { "gollum" });
         ASSERT_FALSE(rebuilt);
         EXPECT_EQ(*rebuilt.error(), bad.error);
         EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
         EXPECT_EQ(describe(directory, "bilbo"), "unknown");
+        EXPECT_TRUE(directory.shared("sam"));
+        EXPECT_TRUE(directory.name_taken("boromir"));
+        EXPECT_FALSE(directory.name_taken("gollum"));
     }
+}
+
+// Returns a directory where one@ and two@ both list sam, three characters have ID 5, and boromir is
+// reserved although nobody lists him. bilbo is reserved too, and one@ lists him.
+PlayerDirectory make_disputed_directory()
+{
+    PlayerDirectory directory;
+    EXPECT_TRUE(directory.rebuild({ make_account("one@example.com", { "aragorn", "Sam", "bilbo" }),
+                                      make_account("two@example.com", { "gimli", "sam" }) },
+        { make_summary("Sam", 8, 3, "two@example.com"), make_summary("Aragorn", 5, 20),
+            make_summary("Sam", 5, 2), make_summary("Gimli", 5, 30, "two@example.com") },
+        { "boromir", "bilbo" }));
+    return directory;
+}
+
+TEST(PlayerDirectory, ASharedNameHasNoEntryButIsTakenAndListed)
+{
+    PlayerDirectory directory = make_disputed_directory();
+    for (const std::string_view name : { "sam", " SAM " }) {
+        EXPECT_EQ(directory.find(name), nullptr);
+        EXPECT_TRUE(directory.shared(name));
+        EXPECT_TRUE(directory.name_taken(name));
+        EXPECT_TRUE(directory.listed_by(name, "one@example.com"));
+        EXPECT_TRUE(directory.listed_by(name, "two@example.com"));
+        EXPECT_FALSE(directory.listed_by(name, "three@example.com"));
+    }
+    EXPECT_FALSE(directory.shared("aragorn"));
+    EXPECT_FALSE(directory.shared("frodo"));
+    EXPECT_TRUE(directory.listed_by("Aragorn", "one@example.com"));
+    EXPECT_FALSE(directory.listed_by("aragorn", "two@example.com"));
+
+    std::vector<std::string> sharers = describe(directory.sharing_a_name());
+    std::sort(sharers.begin(), sharers.end());
+    const std::vector<std::string> expected { "sam one@example.com 5 2", "sam two@example.com 8 3" };
+    EXPECT_EQ(sharers, expected);
+
+    EXPECT_FALSE(directory.update("sam", PersistentId { 9u }, 1));
+    EXPECT_FALSE(directory.update("sam", PersistentId { 5u }, 1));
+    EXPECT_FALSE(directory.rename("sam", "frodo"));
+    EXPECT_FALSE(directory.rename("aragorn", "sam"));
+    EXPECT_FALSE(directory.remove("sam"));
+    EXPECT_TRUE(directory.shared("sam"));
+    sharers = describe(directory.sharing_a_name());
+    std::sort(sharers.begin(), sharers.end());
+    EXPECT_EQ(sharers, expected);
+    EXPECT_FALSE(directory.name_taken("frodo"));
+}
+
+TEST(PlayerDirectory, SharedNamesAreListedInTheirOrder)
+{
+    PlayerDirectory directory;
+    ASSERT_TRUE(directory.rebuild({ make_account("one@example.com", { "sam", "gimli", "frodo" }),
+                                      make_account("two@example.com", { "frodo", "sam" }) },
+        { }));
+    std::vector<std::string> names;
+    for (const PlayerDirectory::Entry& entry : directory.sharing_a_name()) {
+        names.push_back(entry.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string> { "frodo", "frodo", "sam", "sam" }));
+    EXPECT_TRUE(directory.sharing_an_id().empty()) << "nobody has an ID";
+    EXPECT_TRUE(make_directory().sharing_a_name().empty());
+    EXPECT_TRUE(make_directory().sharing_an_id().empty());
+}
+
+TEST(PlayerDirectory, ASharedIdStaysInUseUntilItsLastCharacterIsRemoved)
+{
+    PlayerDirectory directory;
+    ASSERT_TRUE(directory.rebuild({ make_account("one@example.com", { "aragorn", "frodo" }),
+                                      make_account("two@example.com", { "gimli" }) },
+        { make_summary("Gimli", 5, 30, "two@example.com"), make_summary("Frodo", 6, 1),
+            make_summary("Aragorn", 5, 20) }));
+    EXPECT_EQ(describe(directory.sharing_an_id()),
+        (std::vector<std::string> { "aragorn one@example.com 5 20", "gimli two@example.com 5 30" }));
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
+    EXPECT_EQ(describe(directory, "gimli"), "two@example.com 5 30");
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "aragorn"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "frodo"));
+
+    // A sharer keeps its ID in a save or a rename, and nobody else gets it.
+    EXPECT_TRUE(directory.update("aragorn", PersistentId { 5u }, 21));
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 21");
+    EXPECT_EQ(describe(directory, "gimli"), "two@example.com 5 30");
+    EXPECT_FALSE(directory.update("frodo", PersistentId { 5u }, 1));
+    EXPECT_EQ(describe(directory, "frodo"), "one@example.com 6 1");
+    EXPECT_TRUE(directory.rename("aragorn", "strider"));
+    EXPECT_EQ(describe(directory.sharing_an_id()),
+        (std::vector<std::string> { "gimli two@example.com 5 30", "strider one@example.com 5 21" }));
+
+    EXPECT_TRUE(directory.remove("gimli"));
+    EXPECT_TRUE(directory.sharing_an_id().empty()) << "one character is left";
+    EXPECT_FALSE(directory.used_by_another(PersistentId { 5u }, "strider"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "frodo"));
+    EXPECT_TRUE(directory.remove("strider"));
+    EXPECT_FALSE(directory.used_by_another(PersistentId { 5u }, "frodo"));
+}
+
+TEST(PlayerDirectory, CharactersOfASharedNameCountAsSharersOfTheirIds)
+{
+    PlayerDirectory directory = make_disputed_directory();
+    EXPECT_EQ(describe(directory.sharing_an_id()),
+        (std::vector<std::string> { "aragorn one@example.com 5 20", "gimli two@example.com 5 30",
+            "sam one@example.com 5 2" }));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 8u }, "frodo"));
+    EXPECT_FALSE(directory.used_by_another(PersistentId { 8u }, "sam"));
+    ASSERT_TRUE(directory.remove("aragorn"));
+    ASSERT_TRUE(directory.remove("gimli"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "frodo")) << "one Sam still has it";
+    EXPECT_TRUE(directory.sharing_an_id().empty());
+}
+
+TEST(PlayerDirectory, ACopiedCharacterSharesBothItsNameAndItsId)
+{
+    PlayerDirectory directory;
+    ASSERT_TRUE(directory.rebuild(
+        { make_account("one@example.com", { "sam" }), make_account("two@example.com", { "sam" }) },
+        { make_summary("sam", 5, 1), make_summary("sam", 5, 1, "two@example.com") }));
+    EXPECT_EQ(directory.sharing_a_name().size(), 2u);
+    EXPECT_EQ(directory.sharing_an_id().size(), 2u);
+}
+
+TEST(PlayerDirectory, AReservedNameIsTakenByNobodyAndOutlastsItsCharacter)
+{
+    PlayerDirectory directory = make_disputed_directory();
+    EXPECT_TRUE(directory.name_taken(" BOROMIR"));
+    EXPECT_EQ(directory.find("boromir"), nullptr);
+    EXPECT_FALSE(directory.shared("boromir"));
+    EXPECT_FALSE(directory.listed_by("boromir", "one@example.com"));
+    EXPECT_FALSE(directory.remove("boromir"));
+    EXPECT_FALSE(directory.update("boromir", PersistentId { 9u }, 1));
+    EXPECT_FALSE(directory.rename("aragorn", "Boromir"));
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
+    EXPECT_FALSE(directory.name_taken("frodo"));
+
+    // The account that lists a reserved name uses it like any other.
+    EXPECT_EQ(describe(directory, "bilbo"), "one@example.com 0 0");
+    EXPECT_TRUE(directory.update("bilbo", PersistentId { 9u }, 2));
+    EXPECT_TRUE(directory.rename("bilbo", "BILBO")) << "his own name";
+    EXPECT_TRUE(directory.rename("bilbo", "frodo"));
+    EXPECT_TRUE(directory.name_taken("bilbo"));
+    EXPECT_FALSE(directory.rename("frodo", "bilbo")) << "nobody lists it now";
+    EXPECT_TRUE(directory.remove("frodo"));
+    EXPECT_FALSE(directory.name_taken("frodo"));
+    EXPECT_TRUE(directory.name_taken("bilbo"));
+
+    directory = make_disputed_directory();
+    EXPECT_TRUE(directory.remove("bilbo"));
+    EXPECT_EQ(directory.find("bilbo"), nullptr);
+    EXPECT_TRUE(directory.name_taken("bilbo")) << "deleted under the reserved name itself";
+
+    ASSERT_TRUE(directory.rebuild({ make_account("one@example.com", { "aragorn" }) }, { }));
+    EXPECT_FALSE(directory.name_taken("bilbo"));
+    EXPECT_FALSE(directory.name_taken("boromir"));
+    EXPECT_FALSE(directory.name_taken("sam"));
+    EXPECT_TRUE(directory.name_taken("ARAGORN"));
 }
 
 TEST(PlayerDirectory, RebuildingForgetsWhatIsNoLongerStored)
