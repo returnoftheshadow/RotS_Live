@@ -330,6 +330,7 @@ set(ROTS_TEST_SOURCES
     tests/weapon_master_handler_tests.cpp
     tests/world_clock_tests.cpp
     tests/load_scalp_tests.cpp
+    tests/character_creation_refusal_tests.cpp
     tests/creation_dialogue_tests.cpp
     tests/profession_points_tests.cpp
     tests/standard_classes_tests.cpp

@@ -44,7 +44,7 @@ extern char* motd;
 sh_int get_naked_perception(const struct char_data* ch);
 int register_pc_char(struct char_data* ch);
 int _parse_name(const char* argument, char* name);
-void introduce_char(struct descriptor_data* d);
+bool introduce_char(struct descriptor_data* d);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 int create_entry(const char* name);
 void save_player(struct char_data* ch, int load_room, int index_pos);
