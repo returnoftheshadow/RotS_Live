@@ -11,6 +11,7 @@
 #include "platdef.h"
 #include <stdio.h>
 #include <string.h>
+#include <string>
 
 #include "act_offe.h"
 #include "color.h"
@@ -272,8 +273,7 @@ ACMD(do_slay)
 
 ACMD(do_order)
 {
-    char name[100], message[256];
-    char buf[256];
+    char name[MAX_INPUT_LENGTH], message[MAX_INPUT_LENGTH];
     char found = FALSE;
     int org_room;
     struct char_data* victim;
@@ -304,8 +304,8 @@ ACMD(do_order)
                 return;
             }
 
-            sprintf(buf, "$N orders you to '%s'", message);
-            act(buf, FALSE, victim, 0, ch, TO_CHAR);
+            const std::string order = std::string("$N orders you to '") + message + "'";
+            act(order.c_str(), FALSE, victim, 0, ch, TO_CHAR);
 
             if (GET_SPEC(ch) != PLRSPEC_PETS)
                 act("$n gives $N an order.", FALSE, ch, 0, victim, TO_ROOM);
@@ -317,8 +317,7 @@ ACMD(do_order)
                 command_interpreter(victim, message);
             }
         } else { /* This is order "followers" */
-            sprintf(buf, "$n issues an order.");
-            act(buf, FALSE, ch, 0, victim, TO_ROOM);
+            act("$n issues an order.", FALSE, ch, 0, victim, TO_ROOM);
 
             org_room = ch->in_room;
 

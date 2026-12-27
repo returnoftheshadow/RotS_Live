@@ -2152,7 +2152,7 @@ ACMD(do_who)
 {
     struct descriptor_data* d;
     struct char_data* tch;
-    char name_search[80];
+    char name_search[MAX_INPUT_LENGTH];
     char mode;
     int low = 0, high = LEVEL_IMPL, i, localwho = 0;
     int short_list = 0, num_can_see = 0;
@@ -2347,7 +2347,7 @@ ACMD(do_users)
 {
     char line[200], idletime[10], profname[20];
     char state[100], *timeptr;
-    char name_search[80], host_search[80];
+    char name_search[MAX_INPUT_LENGTH], host_search[MAX_INPUT_LENGTH];
     char mode, *format;
     int low = 0, high = LEVEL_IMPL;
     unsigned int i;

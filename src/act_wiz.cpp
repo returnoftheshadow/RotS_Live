@@ -1669,7 +1669,7 @@ ACMD(do_purge)
 ACMD(do_advance)
 {
     struct char_data* victim;
-    char name[100], level[100];
+    char name[MAX_INPUT_LENGTH], level[MAX_INPUT_LENGTH];
     int adv, newlevel = 0;
 
     void gain_exp(struct char_data*, int);
@@ -2054,7 +2054,7 @@ ACMD(do_force)
 {
     struct descriptor_data* i;
     struct char_data* vict;
-    char name[100], to_force[MAX_INPUT_LENGTH + 2];
+    char name[MAX_INPUT_LENGTH], to_force[MAX_INPUT_LENGTH + 2];
 
     if (IS_NPC(ch)) {
         send_to_char("Umm.... no.\n\r", ch);
@@ -2316,7 +2316,7 @@ ACMD(do_rehash);
 ACMD(do_wizutil)
 {
     struct char_data* vict;
-    char name[40];
+    char name[MAX_INPUT_LENGTH];
     long result, tmp;
     char* c;
 
@@ -2527,7 +2527,7 @@ ACMD(do_show)
     struct char_data* vict;
     struct obj_data* obj;
     struct alias_list* list;
-    char field[40], value[40], birth[80];
+    char field[MAX_INPUT_LENGTH], value[MAX_INPUT_LENGTH], birth[80];
     universal_list* tmplist;
 
     extern char* prof_abbrevs[];

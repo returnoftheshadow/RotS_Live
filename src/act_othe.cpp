@@ -1587,8 +1587,8 @@ ACMD(do_wimpy);
 
 ACMD(do_set)
 {
-    char command[50];
-    char arg[250];
+    char command[MAX_INPUT_LENGTH];
+    char arg[MAX_INPUT_LENGTH];
 
     int change_index, tmp2, len;
 
