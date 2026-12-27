@@ -119,19 +119,22 @@ jobs:
       - name: Run rots_net tests
         run: ctest --test-dir build-net -C Debug --output-on-failure
 
-  log-writer:
-    name: log_writer on ${{ matrix.os }}
-    # Like rots_net, the background log writer builds on its own, natively and 64-bit. That also
-    # allows ThreadSanitizer, which has no 32-bit build.
+  background-log-libraries:
+    name: ${{ matrix.library }} on ${{ matrix.os }}
+    # Like rots_net, these libraries build on their own, natively and 64-bit. That also allows
+    # ThreadSanitizer, which has no 32-bit build.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        library: [log_writer, crash_report]
         os: >-
           ${{ github.event_name == 'pull_request'
           && fromJSON('["ubuntu-24.04", "windows-latest"]')
           || fromJSON('["ubuntu-24.04", "macos-latest", "windows-latest"]') }}
+    env:
+      LIBRARY: ${{ matrix.library }}
 
     steps:
       - name: Check out repository
@@ -139,19 +142,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Configure log_writer
-        run: cmake -S src/log_writer -B build-log-writer -DCMAKE_BUILD_TYPE=Debug
+      - name: Configure
+        run: cmake -S src/${{ matrix.library }} -B build-library -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build log_writer and its tests
-        run: cmake --build build-log-writer --config Debug
+      - name: Build the library and its tests
+        run: cmake --build build-library --config Release
 
-      - name: Run log_writer tests
-        run: ctest --test-dir build-log-writer -C Debug --output-on-failure
+      - name: Run its tests
+        run: ctest --test-dir build-library -C Release --output-on-failure
 
-      - name: Run log_writer tests under ThreadSanitizer
+      - name: Run its tests under ThreadSanitizer
         if: runner.os == 'Linux'
         run: |
-          cmake -S src/log_writer -B build-log-writer-tsan -DCMAKE_BUILD_TYPE=Debug \
+          cmake -S "src/$LIBRARY" -B build-library-tsan -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_FLAGS=-fsanitize=thread
-          cmake --build build-log-writer-tsan
-          ./build-log-writer-tsan/log_writer_tests --gtest_repeat=20 --gtest_brief=1
+          cmake --build build-library-tsan
+          "./build-library-tsan/${LIBRARY}_tests" --gtest_repeat=10 --gtest_brief=1

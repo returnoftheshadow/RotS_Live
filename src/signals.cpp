@@ -137,7 +137,7 @@ public:
         save_everything_for_stop();
         perf_finish(); // After the saves, so nothing here can cost one.
         rots_net::close_socket(mother_desc);
-        exit(0);
+        end_program(0);
     }
 
     void reread_wizlists() override
@@ -175,6 +175,7 @@ SignalRequestSteps& game_signal_steps()
 void diesig(int fake)
 {
     finish_background_log_in_signal_handler();
+    // No time limit: ending the program while it writes a player's gear would cut the file short.
     Emergency_save();
-    exit(0);
+    end_program(0);
 }

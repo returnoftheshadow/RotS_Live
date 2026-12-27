@@ -1,3 +1,4 @@
+#include "file_log.h"
 #include "log_writer.h"
 
 #include <gtest/gtest.h>
@@ -5,10 +6,16 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 using log_writer::LogDestination;
@@ -35,6 +42,7 @@ public:
         changed.wait(lock, [this]() -> bool { return !stalled; });
         contents.append(text);
         writes.emplace_back(text);
+        changed.notify_all();
     }
 
     void start_over() override
@@ -63,6 +71,13 @@ public:
     {
         std::unique_lock<std::mutex> lock(guard);
         return changed.wait_for(lock, LONG_WAIT, [&]() -> bool { return writes_started >= count; });
+    }
+
+    // Waits until count writes have finished.
+    [[nodiscard]] bool wait_for_finished_write(std::size_t count)
+    {
+        std::unique_lock<std::mutex> lock(guard);
+        return changed.wait_for(lock, LONG_WAIT, [&]() -> bool { return writes.size() >= count; });
     }
 
     [[nodiscard]] std::string text()
@@ -278,4 +293,78 @@ TEST_F(LogWriterTest, DestroyingTheWriterWritesWhatWaits)
 
     EXPECT_EQ(server_log.text(), "stalled\nlast\n");
     EXPECT_EQ(last_commands.text(), "quit\n");
+}
+
+TEST_F(LogWriterTest, FinishDoesNotWaitForLinesGivenLater)
+{
+    ASSERT_NO_FATAL_FAILURE(stall_in_a_write());
+    std::thread later_writer([this]() -> void {
+        server_log.recover();
+        ASSERT_TRUE(server_log.wait_for_finished_write(1));
+        server_log.stall();
+        writer->write(LogFile::SERVER_LOG, "later\n");
+    });
+
+    EXPECT_TRUE(writer->finish(LONG_WAIT)) << "the stalled line was written, and only that was asked for";
+    later_writer.join();
+}
+
+namespace {
+
+// A file in the temporary folder that no other run uses, removed at the end of the test.
+class FileLogTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        std::error_code error;
+        const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
+        ASSERT_FALSE(error) << error.message();
+        path = folder / ("rots_file_log_" + std::to_string(std::random_device { }()));
+    }
+
+    void TearDown() override
+    {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+
+    [[nodiscard]] std::string text_in_file() const
+    {
+        std::ifstream file(path);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+
+    std::filesystem::path path;
+};
+
+} // namespace
+
+TEST_F(FileLogTest, KeepsEveryLineAsSoonAsItIsWritten)
+{
+    log_writer::FileLog log(path);
+    log.start_over();
+    log.write("look\n");
+    EXPECT_EQ(text_in_file(), "look\n");
+    log.write("north\n");
+    EXPECT_EQ(text_in_file(), "look\nnorth\n");
+}
+
+TEST_F(FileLogTest, StartingOverEmptiesTheFileAndKeepsLaterLines)
+{
+    log_writer::FileLog log(path);
+    log.start_over();
+    log.write("look\n");
+    log.start_over();
+    EXPECT_EQ(text_in_file(), "");
+    log.write("north\n");
+    EXPECT_EQ(text_in_file(), "north\n");
+}
+
+TEST_F(FileLogTest, WritesNothingBeforeTheFirstStart)
+{
+    log_writer::FileLog log(path);
+    log.write("look\n");
+
+    std::error_code error;
+    EXPECT_FALSE(std::filesystem::exists(path, error));
 }

@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <ctype.h>
 #include <errno.h>
-#include <execinfo.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -26,6 +25,7 @@
 #include "color.h"
 #include "comm.h"
 #include "connection_entry_policy.h"
+#include "crash_report.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "game_boot_options.h"
@@ -60,8 +60,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <iomanip>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -117,7 +119,6 @@ int avail_descs; /* max descriptors available */
 int tics = 0; /* for extern checkpointing */
 int has_proxy; /* Game expects to be proxied */
 
-FILE* fpCommand; // DEBUGGING
 int iCommands = 0;
 
 struct txt_block* txt_block_pool = 0;
@@ -514,30 +515,16 @@ ACMD(do_cast);
 SPECIAL(intelligent);
 char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", "\r-\r", "\r/\r" };
 
-// The longest a crash handler may take while a second thread runs: the wait for the log's last
-// lines, and as long again for the backtrace.
-constexpr unsigned int CRASH_HANDLER_SECONDS = 10;
-
 void sigsegv_handler(int sig)
 {
-    void* array[10];
-    size_t size;
-
-    const bool has_second_thread = background_log_is_on();
+    const bool has_second_thread = background_log_thread_runs();
     if (has_second_thread) {
-        // The disk may never take the last lines, and the restart script waits for this program to
-        // end: SIGALRM ends it if this handler does not.
-        signal(SIGALRM, SIG_DFL);
-        alarm(CRASH_HANDLER_SECONDS);
+        // The restart script waits for this program to end, even if the disk never answers.
+        limit_crash_time();
         finish_background_log_in_signal_handler();
     }
 
-    // get void*'s for all entries on the stack
-    size = backtrace(array, 10);
-
-    // print out all the frames to stderr
-    fprintf(stderr, "Error: signal %d:\n", sig);
-    backtrace_symbols_fd(array, size, STDERR_FILENO);
+    crash_report::write(sig);
     if (has_second_thread) {
         // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
         // second thread, malloc() takes a lock that this thread then still holds.
@@ -597,7 +584,7 @@ void run_the_game(GameRunSettings settings)
 
     if (circle_reboot) {
         log("Rebooting.");
-        exit(52); /* what's so great about HHGTTG, anyhow? */
+        end_program(52); /* what's so great about HHGTTG, anyhow? */
     }
 
     log("Normal termination of game.");
@@ -2123,14 +2110,14 @@ void break_spell(struct char_data* ch)
 }
 
 // The line last_cmds keeps of something typed. A switched immortal's name is the mob's, of any length.
-static std::string last_command_line(int connection, const char* name, const char* typed)
+static std::string last_command_line(SocketType connection, const char* name, const char* typed)
 {
-    constexpr const char* FORMAT = "%3d %-16s: %s\n";
-    const int length = snprintf(nullptr, 0, FORMAT, connection, name, typed);
-    std::string line(static_cast<std::size_t>(length) + 1, '\0');
-    snprintf(line.data(), line.size(), FORMAT, connection, name, typed);
-    line.pop_back(); // The terminator snprintf() writes.
-    return line;
+    constexpr int CONNECTION_WIDTH = 3;
+    constexpr int NAME_WIDTH = 16;
+    std::ostringstream line;
+    line << std::setw(CONNECTION_WIDTH) << connection << ' ' << std::left << std::setw(NAME_WIDTH)
+         << (name != nullptr ? name : "(null)") << ": " << typed << '\n';
+    return line.str();
 }
 
 char process_input_tmp[MAX_INPUT_LENGTH + 2];

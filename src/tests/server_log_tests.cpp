@@ -4,26 +4,29 @@
 #include "../structs.h"
 #include "../utils.h"
 
+#include "log_writer.h"
 #include "scripted_socket.h"
+#include "standard_error_log.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <random>
 #include <regex>
 #include <string>
-#include <sys/wait.h>
+#include <string_view>
 #include <system_error>
 #include <thread>
-#include <unistd.h>
 
 int process_input(struct descriptor_data* descriptor);
 void flush_queues(struct descriptor_data* descriptor);
@@ -54,37 +57,32 @@ protected:
         std::filesystem::current_path(folder, error);
         ASSERT_FALSE(error) << error.message();
 
-        previous_command_file = fpCommand;
+        open_last_commands();
         previous_command_count = iCommands;
-        fpCommand = std::fopen("last_cmds", "w");
-        ASSERT_NE(fpCommand, nullptr);
         iCommands = 0;
     }
 
     void TearDown() override
     {
-        stop_background_log();
-        if (fpCommand != nullptr && fpCommand != previous_command_file) {
-            std::fclose(fpCommand);
-        }
-        fpCommand = previous_command_file;
+        EXPECT_TRUE(stop_background_log());
         iCommands = previous_command_count;
         std::error_code ignored;
         std::filesystem::current_path(previous_folder, ignored);
         std::filesystem::remove_all(folder, ignored);
     }
 
-    // What last_cmds holds now.
-    [[nodiscard]] static std::string last_commands()
+    // What a file in the test's folder holds now.
+    [[nodiscard]] static std::string text_of(const char* file_name)
     {
-        std::ifstream file("last_cmds", std::ios::binary);
+        std::ifstream file(file_name, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
+
+    [[nodiscard]] static std::string last_commands() { return text_of("last_cmds"); }
 
 private:
     std::filesystem::path previous_folder;
     std::filesystem::path folder;
-    FILE* previous_command_file = nullptr;
     int previous_command_count = 0;
 };
 
@@ -133,56 +131,95 @@ private:
 
 // The last line a program logs before it ends.
 constexpr const char* LAST_LINE = "the last line";
-// More than a pipe holds, so that writing it stalls until someone reads.
-constexpr std::size_t LONG_LINE_LENGTH = 512 * 1024;
-// How long nobody reads the dying program's log: well under the time a crash waits for a slow
-// disk, and well over the time it takes to die without waiting.
-constexpr std::chrono::seconds STALL(2);
+// How long a slow disk takes: well over the time a program needs to end without waiting.
+constexpr std::chrono::seconds SLOW_WRITE(2);
+// A time limit no slow write reaches.
+constexpr std::chrono::milliseconds SHORT_LIMIT(200);
+// What the restart script reads as a reboot.
+constexpr int REBOOT_STATUS = 52;
 
-// Runs a program that logs a long line and LAST_LINE in the background and then calls end_program,
-// while its log is stalled. Returns what reached the log. It uses POSIX calls: standard C++ can neither end
-// a program without ending the test nor stall a stream.
-std::string log_of_a_program_that_ends(void (*end_program)())
+// Standard error on a disk that takes delay for each write.
+class SlowErrorLog final : public log_writer::LogDestination {
+public:
+    explicit SlowErrorLog(std::chrono::seconds write_delay)
+        : delay(write_delay)
+    {
+    }
+
+    void write(std::string_view text) override
+    {
+        std::this_thread::sleep_for(delay);
+        standard_error.write(text);
+    }
+
+    void start_over() override { }
+
+private:
+    std::chrono::seconds delay;
+    log_writer::StandardErrorLog standard_error;
+};
+
+// A log nobody reads.
+class NoLog final : public log_writer::LogDestination {
+public:
+    void write(std::string_view) override { }
+    void start_over() override { }
+};
+
+// Starts the background log on a disk that takes delay for each write, and gives it LAST_LINE. For
+// a program about to end.
+void log_a_last_line(std::chrono::seconds delay)
 {
-    std::array<int, 2> log_pipe { };
-    if (pipe(log_pipe.data()) != 0) {
-        return "no pipe";
-    }
-    const pid_t child = fork();
-    if (child == 0) {
-        dup2(log_pipe[1], STDERR_FILENO);
-        close(log_pipe[0]);
-        close(log_pipe[1]);
-        start_background_log();
-        const std::string long_line(LONG_LINE_LENGTH, 'x');
-        log(long_line.c_str());
-        // Long enough for the writing to start, so that the last line waits behind it.
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        log(LAST_LINE);
-        end_program();
-        _exit(0);
-    }
-
-    close(log_pipe[1]);
-    std::this_thread::sleep_for(STALL);
-    std::string written;
-    std::array<char, 65536> piece { };
-    ssize_t length = 0;
-    while ((length = read(log_pipe[0], piece.data(), piece.size())) > 0) {
-        written.append(piece.data(), static_cast<std::size_t>(length));
-    }
-    close(log_pipe[0]);
-    waitpid(child, nullptr, 0);
-    return written;
+    // They outlive the writer, which the end of the program may leave running.
+    static SlowErrorLog slow_log(delay);
+    static NoLog no_log;
+    start_background_log(slow_log, no_log);
+    log(LAST_LINE);
 }
 
-// True if both lines were written whole.
-bool has_every_line(const std::string& written)
-{
-    const std::size_t long_line_end = written.find(std::string(LONG_LINE_LENGTH, 'x') + "\n");
-    return long_line_end != std::string::npos
-        && written.find(std::string(" :: ") + LAST_LINE + "\n", long_line_end) != std::string::npos;
-}
+// A log in memory that holds every write back until it is released.
+class HeldLog final : public log_writer::LogDestination {
+public:
+    void write(std::string_view text) override
+    {
+        std::unique_lock<std::mutex> lock(guard);
+        ++writes_started;
+        changed.notify_all();
+        changed.wait(lock, [this]() -> bool { return released; });
+        contents.append(text);
+    }
+
+    void start_over() override { }
+
+    void release()
+    {
+        {
+            const std::scoped_lock lock(guard);
+            released = true;
+        }
+        changed.notify_all();
+    }
+
+    void wait_for_a_write()
+    {
+        std::unique_lock<std::mutex> lock(guard);
+        changed.wait(lock, [this]() -> bool { return writes_started > 0; });
+    }
+
+    [[nodiscard]] std::string text()
+    {
+        const std::scoped_lock lock(guard);
+        return contents;
+    }
+
+private:
+    // Guards every member below.
+    std::mutex guard;
+    std::condition_variable changed;
+    bool released = false;
+    int writes_started = 0;
+    std::string contents;
+};
 
 } // namespace
 
@@ -305,7 +342,7 @@ TEST_F(ServerLogTest, BackgroundLogKeepsTheLinesAndTheirOrder)
     log("one");
     mudlog("two", NRM, -1, TRUE);
     log("three");
-    stop_background_log();
+    EXPECT_TRUE(stop_background_log());
     log("after");
     const std::string written = testing::internal::GetCapturedStderr();
 
@@ -324,7 +361,7 @@ TEST_F(ServerLogTest, BackgroundLogKeepsLastCommandsAsBefore)
     }
     player.type("north");
     player.type("quit");
-    stop_background_log();
+    EXPECT_TRUE(stop_background_log());
 
     EXPECT_EQ(last_commands(), player.logged("north") + player.logged("quit"));
 }
@@ -335,35 +372,125 @@ TEST_F(ServerLogTest, StartingTheBackgroundLogTwiceAndStoppingItTwiceIsHarmless)
     start_background_log();
     start_background_log();
     log("one");
-    stop_background_log();
-    stop_background_log();
+    EXPECT_TRUE(stop_background_log());
+    EXPECT_TRUE(stop_background_log());
     const std::string written = testing::internal::GetCapturedStderr();
 
     EXPECT_NE(written.find(" :: one\n"), std::string::npos) << written;
     EXPECT_EQ(written.find("in the background"), written.rfind("in the background")) << written;
 }
 
-// Exiting without stopping the log is how the game ends after a shutdown, a reboot or a stop signal.
-TEST_F(ServerLogTest, ExitingWritesTheLastLines)
+TEST_F(ServerLogTest, OpeningLastCommandsKeepsTheLastRuns)
 {
-    const std::string written = log_of_a_program_that_ends([]() -> void { std::exit(0); });
+    write_last_command("look\n");
+    open_last_commands();
 
-    EXPECT_TRUE(has_every_line(written)) << written.size() << " bytes written";
+    EXPECT_EQ(text_of("crash_cmds"), "look\n");
+    EXPECT_EQ(last_commands(), "");
 }
 
+TEST_F(ServerLogTest, StoppingGivesUpOnAStalledDiskAndKeepsTheLinesForLater)
+{
+    static HeldLog held_log;
+    static NoLog no_log;
+    start_background_log(held_log, no_log);
+    log("one");
+    EXPECT_FALSE(stop_background_log(SHORT_LIMIT));
+    EXPECT_TRUE(background_log_thread_runs());
+    log("two");
+
+    held_log.release();
+    EXPECT_TRUE(stop_background_log());
+    EXPECT_FALSE(background_log_thread_runs());
+    EXPECT_NE(held_log.text().find(" :: one\n"), std::string::npos) << held_log.text();
+    EXPECT_NE(held_log.text().find(" :: two\n"), std::string::npos) << held_log.text();
+}
+
+TEST_F(ServerLogTest, SaysHowManyLinesASlowDiskLost)
+{
+    static HeldLog held_log;
+    static NoLog no_log;
+    start_background_log(held_log, no_log);
+    write_server_log("held\n");
+    held_log.wait_for_a_write();
+    write_server_log(std::string(log_writer::MAX_WAITING_BYTES, 'x'));
+    write_server_log("lost\n");
+    write_server_log("lost\n");
+    held_log.release();
+
+    // There is room to say so only once the backlog is taken; the game asks once a pulse.
+    const std::string expected = "SYSERR: 2 log lines were lost because the disk was too slow.\n";
+    for (int pulse = 0; pulse < 1000 && held_log.text().find(expected) == std::string::npos; ++pulse) {
+        report_background_log();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_NE(held_log.text().find(expected), std::string::npos);
+}
+
+// The program ends as it does after a shutdown, a reboot or a stop signal.
+TEST_F(ServerLogTest, EndingTheProgramWritesTheLastLinesAndKeepsItsStatus)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(SLOW_WRITE);
+            end_program(REBOOT_STATUS);
+        },
+        ::testing::ExitedWithCode(REBOOT_STATUS), LAST_LINE);
+}
+
+TEST_F(ServerLogTest, EndingTheProgramGivesUpOnAStalledDiskAndKeepsItsStatus)
+{
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    EXPECT_EXIT(
+        {
+            log_a_last_line(std::chrono::seconds(60));
+            end_program(REBOOT_STATUS, SHORT_LIMIT);
+        },
+        ::testing::ExitedWithCode(REBOOT_STATUS), "");
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(30));
+}
+
+// An exit that does not go through end_program(), such as a failed boot.
+TEST_F(ServerLogTest, ExitingWritesTheLastLines)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(SLOW_WRITE);
+            std::exit(1);
+        },
+        ::testing::ExitedWithCode(1), LAST_LINE);
+}
+
+// How the program ends is left open: under 32-bit emulation the crash report crashes again.
 TEST_F(ServerLogTest, ACrashWritesTheLastLines)
 {
-    const std::string written = log_of_a_program_that_ends([]() -> void {
-        signal(SIGSEGV, sigsegv_handler);
-        std::raise(SIGSEGV);
-    });
-
-    EXPECT_TRUE(has_every_line(written)) << written.size() << " bytes written";
+    EXPECT_DEATH(
+        {
+            std::signal(SIGSEGV, sigsegv_handler);
+            log_a_last_line(SLOW_WRITE);
+            std::raise(SIGSEGV);
+        },
+        LAST_LINE);
 }
 
 TEST_F(ServerLogTest, AnAbortWritesTheLastLines)
 {
-    const std::string written = log_of_a_program_that_ends([]() -> void { std::abort(); });
+    EXPECT_DEATH(
+        {
+            log_a_last_line(SLOW_WRITE);
+            std::abort();
+        },
+        LAST_LINE);
+}
 
-    EXPECT_TRUE(has_every_line(written)) << written.size() << " bytes written";
+// diesig() takes the lines away from the writer and then saves the players, which can crash too.
+TEST_F(ServerLogTest, ACrashHandlerStillKnowsOfTheThreadAfterAnotherGaveUpOnIt)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(SLOW_WRITE);
+            finish_background_log_in_signal_handler();
+            std::_Exit(background_log_thread_runs() && !stop_background_log() ? 0 : 1);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
 }

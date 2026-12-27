@@ -68,7 +68,11 @@ void LogWriter::start_over(LogFile file)
 bool LogWriter::finish(std::chrono::milliseconds limit)
 {
     std::unique_lock<std::mutex> lock(guard);
-    return batch_written.wait_for(lock, limit, [this]() -> bool { return requests_done == requests_given; });
+    const std::uint32_t last_request = requests_given;
+    // The counts wrap round, so they are compared by their distance.
+    return batch_written.wait_for(lock, limit, [&]() -> bool {
+        return static_cast<std::int32_t>(requests_done - last_request) >= 0;
+    });
 }
 
 //============================================================================
@@ -78,10 +82,9 @@ void LogWriter::wait_in_signal_handler(std::chrono::milliseconds limit) const
         return;
     }
 
-    std::chrono::milliseconds waited(0);
-    while (requests_done != requests_given && waited < limit) {
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + limit;
+    while (requests_done != requests_given && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(SIGNAL_HANDLER_POLL_INTERVAL);
-        waited += SIGNAL_HANDLER_POLL_INTERVAL;
     }
 }
 

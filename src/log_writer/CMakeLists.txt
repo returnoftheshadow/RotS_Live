@@ -26,7 +26,10 @@ endif()
 
 find_package(Threads REQUIRED)
 
-add_library(rots_log_writer STATIC log_writer.cpp)
+add_library(rots_log_writer STATIC
+    file_log.cpp
+    log_writer.cpp
+)
 add_library(RotS::log_writer ALIAS rots_log_writer)
 target_include_directories(rots_log_writer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(rots_log_writer PUBLIC cxx_std_17)

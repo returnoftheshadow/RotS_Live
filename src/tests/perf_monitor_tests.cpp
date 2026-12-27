@@ -8,6 +8,7 @@
 #include "../handler.h"
 #include "../interpre.h"
 #include "../perf_stats.h"
+#include "../server_log.h"
 #include "../structs.h"
 
 #include <algorithm>
@@ -24,8 +25,10 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -2105,6 +2108,29 @@ TEST_F(PerfMonitor, BackgroundLogWritesCountInTheHourButNotInThePulse)
     perf_finish();
     EXPECT_EQ(column("log_write_ms", 1), "3000.000");
     EXPECT_EQ(column("log_write_worst_ms", 1), "2900.000");
+}
+
+// A log whose every write takes a while, on a real clock.
+class SlowLog final : public log_writer::LogDestination {
+public:
+    void write(std::string_view) override { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+    void start_over() override { }
+};
+
+TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
+{
+    static SlowLog server_log;
+    static SlowLog last_commands;
+    run_pulse(PerfStep::Combat, 2 * MS);
+    start_background_log(server_log, last_commands);
+    write_server_log("one\n");
+    // The report of a stopped log would be lost, so it is asked for once the write is done.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    report_background_log();
+    EXPECT_TRUE(stop_background_log());
+    perf_finish();
+
+    EXPECT_GE(std::stod(column("log_write_worst_ms", 1)), 20.0);
 }
 
 TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)

@@ -298,6 +298,7 @@ set(ROTS_TEST_SOURCES
     tests/real_time_tick_schedule_tests.cpp
     net/tests/rots_net_tests.cpp
     log_writer/tests/log_writer_tests.cpp
+    crash_report/tests/crash_report_tests.cpp
     tests/scripted_socket.cpp
     tests/comm_socket_io_tests.cpp
     tests/harness_affect_hours_schedule_tests.cpp
@@ -349,9 +350,18 @@ set(ROTS_TEST_SOURCES
 add_subdirectory(net)
 target_link_libraries(rots_net PUBLIC rots_codegen)
 
-# The background log writer, built the same way.
+# The background log writer and the crash report, built the same way. Both are optimized; the older
+# server code is not, because it may still write past a buffer unnoticed, and Ubuntu's g++ turns
+# such a write into an abort when it optimizes. src/Makefile's ROTS_LIBRARY_CXXFLAGS repeats this;
+# change both together. To step through a library in a debugger, configure with
+# -DROTS_LIBRARY_OPTIMIZATION=-O0.
+set(ROTS_LIBRARY_OPTIMIZATION -O2 CACHE STRING "Optimization option for the libraries")
 add_subdirectory(log_writer)
-target_link_libraries(rots_log_writer PUBLIC rots_codegen)
+add_subdirectory(crash_report)
+foreach(optimized_library IN ITEMS rots_log_writer rots_crash_report)
+    target_link_libraries(${optimized_library} PUBLIC rots_codegen)
+    target_compile_options(${optimized_library} PRIVATE ${ROTS_LIBRARY_OPTIMIZATION})
+endforeach()
 
 # The server's code, compiled once for every program built from it.
 add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
@@ -359,7 +369,7 @@ target_compile_options(rots_server_objects PRIVATE
     -w
     -g
 )
-target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net RotS::log_writer)
+target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net RotS::log_writer RotS::crash_report)
 
 # The live server is built from these objects and must not contain the integration harness's
 # code, which lives under harness/.
@@ -496,6 +506,7 @@ if(BUILD_TESTING)
         RotS::net
         RotS::net_test_support
         RotS::log_writer
+        RotS::crash_report
         rots_codegen
         GTest::gtest
         crypt
