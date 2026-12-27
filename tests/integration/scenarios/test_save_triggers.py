@@ -72,14 +72,14 @@ def test_a_quitting_immortals_gear_is_saved_before_it_is_taken_off(server: Harne
     worn = implementor.command("wear cap")
     assert worn.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), worn.text
 
-    returned = server.relog(implementor)
+    implementor.quit()
 
     expected_positions = {world.OBJECT_LEATHER_CAP: HEAD_WEAR_POSITION, world.OBJECT_LEATHER_BAG: CARRIED_WEAR_POSITION}
-    equipment = returned.command("equipment")
-    assert equipment.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), equipment.text
-    returned.quit()
     assert saved_rent_code(server.lib_dir, keyword) == RENT_QUIT
     assert saved_wear_positions(server.lib_dir, keyword) == expected_positions
+    assert saved_load_room(server.lib_dir, keyword) == world.ROOM_ARENA_WEST
+    equipment = server.login(IMPLEMENTOR.name).command("equipment")
+    assert equipment.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), equipment.text
 
 
 @pytest.mark.schedule("affect-hours")

@@ -829,4 +829,49 @@ TEST_F(LegacyBoard, ADamagedFileIsDeletedAndTheBoardStartsEmptyWithItsCounter)
     }
 }
 
+TEST_F(LegacyBoard, ADamagedFileFreesTextsOfAnotherBoardAndForgetsEverySlot)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    ASSERT_STREQ(msg_storage[0], FIRST_BODY);
+    // Its first post loads into slot 2. The second names slot 1 and has a heading of length zero.
+    // The entries never read name slot 0. All three slots are freed, whoever holds them.
+    const std::string damaged = word(2) + word(8) + first_post() + record(1, 5, 31, 987654321, nullptr, "Body");
+    ASSERT_NO_FATAL_FAILURE(write_file("boards/damaged.boa", damaged));
+
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    board_info_type other(0, 0, 0, 0, 100, "damaged", "Damaged Board");
+    const std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "Trying to remove message #0.\n");
+
+    EXPECT_NE(logged.find("SYSERR: Board file corrupt!(load)  Resetting.\n"), std::string::npos) << logged;
+    for (int slot = 0; slot <= 2; ++slot) {
+        EXPECT_EQ(msg_storage[slot], nullptr) << slot;
+        EXPECT_EQ(msg_storage_taken[slot], 0) << slot;
+    }
+    EXPECT_EQ(board->num_of_msgs, 2);
+    for (int index = 0; index < other.max_of_msgs; ++index) {
+        ASSERT_EQ(other.msg_index[index].slot_num, -1) << index;
+    }
+    expect_files({ BINARY });
+    RELEASE(other.msg_index);
+}
+
+TEST_F(LegacyBoard, ACountOutOfRangeIsLoggedAsACorruptFile)
+{
+    ASSERT_TRUE(sandbox.enter());
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, word(101) + word(8)));
+
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    load();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "");
+    EXPECT_NE(logged.find("SYSERR: Board file corrupt (load).  Resetting.\n"), std::string::npos) << logged;
+}
+
 } // namespace

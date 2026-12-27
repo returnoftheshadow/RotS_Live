@@ -324,6 +324,22 @@ protected:
         ASSERT_TRUE(IS_SET(PLR_FLAGS(&player), PLR_CRASH));
     }
 
+    // The bytes the game would load <name>'s gear from; empty, after reporting why, on a failure.
+    static std::string saved_object_bytes(const char* name)
+    {
+        std::string bytes;
+        std::string error_message;
+        EXPECT_TRUE(load_object_save_bytes_for_character(SAVE_ROOT, name, &bytes, &error_message)) << error_message;
+        return bytes;
+    }
+
+    // Lets a death test's child write into this test's folder: it is a copy of this process, not a
+    // new run of the test, which would make a folder of its own.
+    static void share_the_folder_with_death_tests()
+    {
+        GTEST_FLAG_SET(death_test_style, "fast");
+    }
+
     // Puts a folder where <name>'s account object file belongs, so the server cannot write it.
     static void block_account_object_file(const char* name)
     {
@@ -609,12 +625,16 @@ TEST_F(StopSavingTest, TheAutosaveSavesTheGearBeforeTheCharacter)
 // The autosave passes a link-dead player by; losing the link saved the character.
 TEST_F(StopSavingTest, TheAutosaveSkipsALinkDeadPlayer)
 {
+    ASSERT_NO_FATAL_FAILURE(give_stone(m_second_player));
+    const std::string objects_before = saved_object_bytes(m_second_player_name);
     m_second_descriptor.connected = CON_LINKLS;
 
     Crash_save_all();
 
     EXPECT_TRUE(has_character_file(m_player.player.name));
     EXPECT_FALSE(has_character_file(m_second_player_name));
+    EXPECT_EQ(objects_before, saved_object_bytes(m_second_player_name));
+    EXPECT_TRUE(IS_SET(PLR_FLAGS(&m_second_player), PLR_CRASH)) << "Expected their gear to stay unsaved.";
 }
 
 // The save command writes the character first and the gear second.
@@ -642,11 +662,16 @@ TEST_F(StopSavingTest, AFatalSignalSavesEachPlayingPlayerAndTheirGear)
 {
     const rots_tests::ScopedGlobal<int> start_room(r_mortal_start_room[RACE_HUMAN], scripted_room::SECOND_ROOM);
     ASSERT_NO_FATAL_FAILURE(give_stone(m_player));
+    share_the_folder_with_death_tests();
+    const std::string account_objects = account::account_character_object_path(SAVE_ROOT, PLAYERS_ACCOUNT, m_player.player.name);
     for (int fatal_signal : { SIGFPE, SIGILL }) {
         SCOPED_TRACE(fatal_signal);
         std::error_code error;
-        std::filesystem::remove(game_object_file(m_player.player.name), error);
-        ASSERT_FALSE(error) << error.message();
+        // Neither signal may pass on what the other saved.
+        for (const std::filesystem::path& gear_file : { game_object_file(m_player.player.name), std::filesystem::path(account_objects) }) {
+            std::filesystem::remove(gear_file, error);
+            ASSERT_FALSE(error) << error.message();
+        }
         for (const char* name : { m_player.player.name, m_second_player_name }) {
             std::filesystem::remove(account::account_character_player_path(SAVE_ROOT, PLAYERS_ACCOUNT, name), error);
             ASSERT_FALSE(error) << error.message();
@@ -663,7 +688,12 @@ TEST_F(StopSavingTest, AFatalSignalSavesEachPlayingPlayerAndTheirGear)
         EXPECT_EQ(scripted_room::SECOND_ROOM, saved_load_room(m_second_player_name));
         EXPECT_FALSE(was_saved_before_the_gear(m_player.player.name));
         EXPECT_FALSE(has_character_file(m_menu_player_name));
-        const objects_json::ObjectSaveData objects = game_saved_objects(m_player.player.name);
+        // Both copies are written: the game's own, which wins on entry, and the account's.
+        const objects_json::ObjectSaveData game_objects = game_saved_objects(m_player.player.name);
+        EXPECT_EQ(MAX_WEAR, saved_wear_position(game_objects, scripted_room::STONE_VNUM));
+        std::error_code missing;
+        EXPECT_TRUE(std::filesystem::exists(account_objects, missing)) << "Expected the account's copy too.";
+        const objects_json::ObjectSaveData objects = saved_objects(m_player.player.name);
         EXPECT_EQ(MAX_WEAR, saved_wear_position(objects, scripted_room::STONE_VNUM));
     }
 }
@@ -672,12 +702,16 @@ TEST_F(StopSavingTest, AFatalSignalSavesEachPlayingPlayerAndTheirGear)
 TEST_F(StopSavingTest, AMemoryCrashSavesNobody)
 {
     ASSERT_NO_FATAL_FAILURE(give_stone(m_player));
+    share_the_folder_with_death_tests();
+    const std::string objects_before = saved_object_bytes(m_player.player.name);
 
     EXPECT_EXIT(sigsegv_handler(SIGSEGV), testing::ExitedWithCode(1), "Error: signal");
 
     EXPECT_FALSE(has_character_file(m_player.player.name));
     std::error_code error;
     EXPECT_FALSE(std::filesystem::exists(game_object_file(m_player.player.name), error));
+    EXPECT_FALSE(error) << error.message();
+    EXPECT_EQ(objects_before, saved_object_bytes(m_player.player.name));
 }
 
 // When the account's copy cannot be written, the game's own file still holds the new gear, the

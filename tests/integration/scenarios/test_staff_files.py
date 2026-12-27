@@ -35,7 +35,7 @@ KILL_POINTS = 700
 # What `fame war` shows for a side's fame (do_fame, act_info.cpp).
 FREE_PEOPLES_FAME_FORMAT = "Total fame for the free peoples of Middle-earth: {}"
 
-# A pair on opposite sides. Equal levels keep a record for 30 days (pkill.cpp).
+# The killer, from the free peoples. Equal levels keep a record for 30 days (pkill.cpp).
 SLAYER = Character(
     name="Testslayer",
     race="human",
@@ -44,6 +44,7 @@ SLAYER = Character(
     load_room=world.ROOM_ARENA_CENTRE,
     class_name="warrior",
 )
+# The one the slayer killed, from the other side.
 SLAIN = Character(
     name="Testslain",
     race="uruk-hai",
@@ -71,7 +72,8 @@ def test_a_ban_and_its_removal_each_outlast_a_restart(server: HarnessServer) -> 
 
     returned = server.login(IMPLEMENTOR.name)
     listed = returned.command("ban").text
-    assert BANNED_SITE in listed and IMPLEMENTOR.name in listed, listed
+    row = next((line.split() for line in stripped_lines(listed) if line.startswith(BANNED_SITE)), [])
+    assert row[:2] == [BANNED_SITE, "all"] and row[-1] == IMPLEMENTOR.name, listed
     lifted = returned.command(f"unban {BANNED_SITE}").text
     assert "Site unbanned." in stripped_lines(lifted), lifted
     assert (server.lib_dir / BAN_FILE).read_text(encoding="latin-1") == ""
