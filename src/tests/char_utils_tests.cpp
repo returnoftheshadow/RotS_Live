@@ -514,6 +514,46 @@ TEST(DamageReports, ASpellIsListedByItsName)
     EXPECT_NE(report.find(damage_row_for_one_hit("magic missile")), std::string::npos) << report;
 }
 
+TEST(DamageReports, AWeaponHitIsListedByItsVerb)
+{
+    player_damage_details player_report;
+    CharUtilsTestContext context;
+    player_report.add_damage(TYPE_HIT, 7);
+    player_report.add_damage(TYPE_CRUSH, 9);
+
+    const std::string report = player_report.get_damage_report(&context.character);
+
+    EXPECT_NE(report.find(damage_row_for_one_hit("hit")), std::string::npos) << report;
+    EXPECT_NE(report.find(damage_row_for_one_hit("crush")), std::string::npos) << report;
+}
+
+// A trap's number is among the weapon hits' but past the end of their names, which were read anyway.
+TEST(DamageReports, ATrapIsListedByItsName)
+{
+    player_damage_details player_report;
+    CharUtilsTestContext context;
+    player_report.add_damage(SKILL_TRAP, 118);
+
+    const std::string report = player_report.get_damage_report(&context.character);
+
+    EXPECT_NE(report.find(damage_row_for_one_hit("trap") + ", Total: 118, Max: 118"), std::string::npos)
+        << report;
+}
+
+TEST(DamageReports, ANumberPastTheWeaponHitsGetsANumberedLabel)
+{
+    for (int attack_type = TYPE_CRUSH + 1; attack_type < SKILL_TRAP; ++attack_type) {
+        player_damage_details player_report;
+        CharUtilsTestContext context;
+        player_report.add_damage(attack_type, 3);
+
+        const std::string report = player_report.get_damage_report(&context.character);
+
+        const std::string label = "attack type " + std::to_string(attack_type);
+        EXPECT_NE(report.find(damage_row_for_one_hit(label)), std::string::npos) << report;
+    }
+}
+
 namespace {
 // An arbitrary fixed instant for the mob-age tests, so each sets the time explicitly.
 const WorldClock::time_point MOB_AGE_TEST_NOW = WorldClock::time_point {} + std::chrono::hours(10);

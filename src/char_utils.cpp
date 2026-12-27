@@ -1330,16 +1330,15 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         char ability_name[25];
 
         int ability_index = iter->first;
-        if (ability_index > 128 && ability_index >= TYPE_HIT && ability_index < 152) {
+        if (ability_index >= TYPE_HIT && ability_index <= TYPE_CRUSH) {
             const attack_hit_type& hit_text = get_hit_text(ability_index);
-            // Bug: range check admits 145..151, past attack_hit_text[] (TYPE_HIT..TYPE_HIT+14);
-            // SKILL_TRAP (151) reads out of bounds here, and the garbage string is then sprintf'd
-            // without a bound into 25-byte ability_name.
-            sprintf(ability_name, "%-24s", hit_text.singular);
+            snprintf(ability_name, sizeof(ability_name), "%-24s", hit_text.singular);
         } else {
             // Only skills have names here; other attack types (TYPE_SUFFERING) get a numbered label.
             const char* skill_name = nullptr;
-            if (ability_index >= 0 && ability_index < MAX_SKILLS) {
+            if (ability_index == SKILL_TRAP) {
+                skill_name = "trap"; // Its number is past the skills table.
+            } else if (ability_index >= 0 && ability_index < MAX_SKILLS) {
                 skill_name = skills[ability_index].name;
             }
             char unnamed_label[sizeof(ability_name)];
