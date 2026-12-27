@@ -70,7 +70,8 @@ void send_to_sector(const char* messg, int sector_type);
 // remaining character->desc pointer when d is freed under a link-dead character.
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
 // Ends the snoop connection's player does, and the one done to them, telling the snooper. Needed
-// whenever a connection closes or leaves the body it plays: a snoop is found through that body.
+// whenever a connection closes or leaves the body it plays, before it leaves: a snoop is found
+// through that body.
 void end_snoops(descriptor_data& connection);
 // Closes connections whose fixed state deadline has reached now.
 void check_state_deadlines(time_t now);

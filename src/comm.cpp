@@ -2433,13 +2433,13 @@ void close_sockets(SocketType s)
 void end_snoops(descriptor_data& connection)
 {
     const char_data* snooped = connection.snoop.snooping;
-    if (snooped != nullptr && snooped->desc != nullptr) {
+    if (snooped != nullptr && snooped->desc != nullptr && snooped->desc->snoop.snoop_by == connection.character) {
         snooped->desc->snoop.snoop_by = nullptr;
     }
     connection.snoop.snooping = nullptr;
 
     char_data* snooper = connection.snoop.snoop_by;
-    if (snooper != nullptr && snooper->desc != nullptr) {
+    if (snooper != nullptr && snooper->desc != nullptr && snooper->desc->snoop.snooping == connection.character) {
         send_to_char("Your victim is no longer among us.\n\r", snooper);
         snooper->desc->snoop.snooping = nullptr;
     }

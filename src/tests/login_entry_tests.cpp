@@ -7,7 +7,6 @@
 #include "test_connection.h"
 
 #include "account_management.h"
-#include "big_brother.h"
 #include "comm.h"
 #include "interpre.h"
 #include "objects_json.h"
@@ -31,7 +30,6 @@ ACMD(do_whois);
 void check_pre_login_idle();
 int process_input(struct descriptor_data* descriptor);
 extern PKILL* pkill_tab;
-extern struct weather_data weather_info;
 extern int pkill_tab_len;
 extern long top_idnum;
 
@@ -450,6 +448,32 @@ TEST_F(LoginEntryTest, SelectingACharacterPlayedElsewhereTakesOverThatBody)
     EXPECT_EQ(std::string(other_connection.descriptor().output), "This body has been usurped!\n\r");
 }
 
+// The replaced connection closes only later in the pulse, when its snooper may have turned to someone
+// else: ending the old snoop then left a half of the new one, which outlived the snooper.
+TEST_F(LoginEntryTest, TakingOverABodyEndsASnoopOfItAtOnce)
+{
+    ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
+    TestConnection other_connection(CON_PLYNG);
+    other_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
+    char_data* playing_body = create_character_in_game("legolas", 45, 5252);
+    playing_body->desc = &other_connection.descriptor();
+    other_connection.descriptor().character = playing_body;
+    place_in_room(*playing_body, LOAD_ROOM_RNUM);
+    TestConnection snooper_connection(CON_PLYNG);
+    char_data* snooper = create_character_in_game("elrond", 97, 9797);
+    snooper->desc = &snooper_connection.descriptor();
+    snooper_connection.descriptor().character = snooper;
+    snooper_connection.descriptor().snoop.snooping = playing_body;
+    other_connection.descriptor().snoop.snoop_by = snooper;
+
+    connection.send("legolas");
+
+    ASSERT_EQ(connection.character(), playing_body);
+    EXPECT_EQ(other_connection.descriptor().snoop.snoop_by, nullptr);
+    EXPECT_EQ(snooper_connection.descriptor().snoop.snooping, nullptr);
+    EXPECT_EQ(snooper_connection.output(), "Your victim is no longer among us.\n\r");
+}
+
 TEST_F(LoginEntryTest, AnImmortalRenamedWhileSwitchedReconnectsToTheOriginalBody)
 {
     // The rename moved gandalf's files, but a switched immortal's body has no connection and is not
@@ -753,6 +777,144 @@ TEST_F(SecondConnectionTest, LeavingTheGameClearsOnlyAStackTooLongForTheMenu)
     }
 }
 
+// Legolas in the game, on a connection of the kind the game makes and frees itself, and Elrond, who
+// is on another.
+class PlayingConnectionTest : public SecondConnectionTest {
+protected:
+    void SetUp() override
+    {
+        SecondConnectionTest::SetUp();
+        select_from_roster(connection, "legolas");
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        connection.clear_output();
+        CREATE1(m_playing, descriptor_data);
+        *m_playing = connection.descriptor();
+        connection.descriptor().character = nullptr;
+        connection.descriptor().pProtocol = nullptr;
+        m_playing->output = m_playing->small_outbuf;
+        m_playing->descriptor = m_socket.handle();
+        m_playing->desc_num = PLAYING_NUMBER;
+        m_legolas = m_playing->character;
+        m_legolas->desc = m_playing;
+        descriptor_list = m_playing;
+
+        m_elrond = create_character_in_game("elrond", 97, 9797);
+        m_elrond->desc = &m_other_connection.descriptor();
+        m_other_connection.descriptor().character = m_elrond;
+        m_other_connection.descriptor().desc_num = PLAYING_NUMBER + 1;
+    }
+
+    void TearDown() override
+    {
+        // The game has freed the connection when it is not in the list.
+        if (descriptor_list == m_playing) {
+            if (m_playing->pProtocol != nullptr) {
+                ProtocolDestroy(m_playing->pProtocol);
+            }
+            RELEASE(m_playing);
+        }
+        descriptor_list = nullptr;
+        m_legolas->desc = nullptr;
+        free_char(m_legolas);
+        SecondConnectionTest::TearDown();
+    }
+
+    // Has snooper snoop snooped, as the snoop command does.
+    static void start_snoop(char_data* snooper, char_data* snooped)
+    {
+        snooper->desc->snoop.snooping = snooped;
+        snooped->desc->snoop.snoop_by = snooper;
+    }
+
+    // Checks that neither connection has any part of a snoop left.
+    void expect_no_snoops()
+    {
+        for (const snoop_data& snoop : { m_playing->snoop, m_other_connection.descriptor().snoop }) {
+            EXPECT_EQ(snoop.snooping, nullptr);
+            EXPECT_EQ(snoop.snoop_by, nullptr);
+        }
+    }
+
+    // The number the users command shows for Legolas's connection.
+    static constexpr int PLAYING_NUMBER = 5;
+    static constexpr const char* SNOOP_ENDED = "Your victim is no longer among us.\n\r";
+
+    socket_test_support::ScriptedSocket m_socket;
+    descriptor_data* m_playing = nullptr;
+    char_data* m_legolas = nullptr;
+    TestConnection m_other_connection { CON_PLYNG };
+    char_data* m_elrond = nullptr;
+};
+
+TEST_F(PlayingConnectionTest, LosingTheLinkEndsASnoopOfThePlayer)
+{
+    start_snoop(m_elrond, m_legolas);
+
+    close_socket(m_playing, FALSE);
+
+    ASSERT_EQ(m_playing->connected, CON_LINKLS);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), SNOOP_ENDED);
+}
+
+TEST_F(PlayingConnectionTest, LosingTheLinkEndsASnoopByThePlayer)
+{
+    start_snoop(m_legolas, m_elrond);
+
+    close_socket(m_playing, FALSE);
+
+    ASSERT_EQ(m_playing->connected, CON_LINKLS);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), "") << "the snooped player must not be told of the snoop";
+}
+
+TEST_F(PlayingConnectionTest, LeavingTheGameEndsASnoopOfThePlayer)
+{
+    start_snoop(m_elrond, m_legolas);
+
+    extract_char(m_legolas);
+
+    ASSERT_EQ(m_playing->connected, CON_SLCT);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), SNOOP_ENDED);
+}
+
+TEST_F(PlayingConnectionTest, LeavingTheGameEndsASnoopByThePlayer)
+{
+    start_snoop(m_legolas, m_elrond);
+
+    extract_char(m_legolas);
+
+    ASSERT_EQ(m_playing->connected, CON_SLCT);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), "") << "the snooped player must not be told of the snoop";
+}
+
+// An end of the old snoop that is still there must not take the new one with it.
+TEST_F(PlayingConnectionTest, EndingAnOldSnoopLeavesANewOneAlone)
+{
+    TestConnection third_connection(CON_PLYNG);
+    char_data* arwen = create_character_in_game("arwen", 30, 3030);
+    arwen->desc = &third_connection.descriptor();
+    third_connection.descriptor().character = arwen;
+    start_snoop(m_elrond, arwen);
+
+    // Legolas's connection still says Elrond snoops it.
+    m_playing->snoop.snoop_by = m_elrond;
+    end_snoops(*m_playing);
+    EXPECT_EQ(m_playing->snoop.snoop_by, nullptr);
+
+    // It still says that it snoops Arwen.
+    m_playing->snoop.snooping = arwen;
+    end_snoops(*m_playing);
+    EXPECT_EQ(m_playing->snoop.snooping, nullptr);
+
+    EXPECT_EQ(m_other_connection.descriptor().snoop.snooping, arwen);
+    EXPECT_EQ(third_connection.descriptor().snoop.snoop_by, m_elrond);
+    EXPECT_EQ(m_other_connection.output(), "");
+}
+
 // Lines are read before the lost connection behind them is noticed, and must not run after it.
 TEST_F(SecondConnectionTest, LinesThatArriveWithALostConnectionNeverRun)
 {
@@ -760,10 +922,6 @@ TEST_F(SecondConnectionTest, LinesThatArriveWithALostConnectionNeverRun)
     connection.send("1");
     ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
     const rots_tests::ScopedCommandLog command_log("last_cmds");
-    // Losing the link is reported to big brother.
-    if (!game_rules::big_brother::is_created()) {
-        game_rules::big_brother::create(weather_info, &world);
-    }
     socket_test_support::ScriptedSocket socket;
     descriptor_data& playing = connection.descriptor();
     playing.descriptor = socket.handle();
