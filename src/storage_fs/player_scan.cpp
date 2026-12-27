@@ -46,16 +46,10 @@ namespace {
         return email;
     }
 
-    bool ends_with(std::string_view text, std::string_view ending)
-    {
-        return text.size() >= ending.size()
-            && text.compare(text.size() - ending.size(), ending.size(), ending) == 0;
-    }
-
     // Return the normalized character name before suffix, or nothing for any other file name.
     std::optional<std::string> character_name(std::string_view file_name, std::string_view suffix)
     {
-        if (!ends_with(file_name, suffix)) {
+        if (!ascii::ends_with(file_name, suffix)) {
             return std::nullopt;
         }
 
@@ -286,7 +280,7 @@ void PlayerScan::read_characters(const AccountRecord& account, const Entries& en
         }
 
         const std::string folded_name = ascii::to_lower_copy(file_name);
-        if (hidden(entry) || !ends_with(folded_name, CHARACTER_SUFFIX)) {
+        if (hidden(entry) || !ascii::ends_with(folded_name, CHARACTER_SUFFIX)) {
             continue;
         }
 
@@ -389,7 +383,7 @@ void PlayerScan::read_entry(
         return;
     }
 
-    const bool named_as_record = ends_with(name_of(entry), OLD_RECORD_SUFFIX);
+    const bool named_as_record = ascii::ends_with(name_of(entry), OLD_RECORD_SUFFIX);
     switch (entry.kind) {
     case EntryKind::LINK: {
         if (named_as_record || !address_of(entry).empty()) {
