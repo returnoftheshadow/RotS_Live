@@ -59,7 +59,7 @@ dependencies.
 | `old_enchantments` | Decides which weapons saved before enchantments were recorded carry the enchant weapon spell. | `find_old_enchantment` | Yes |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
 | `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
-| `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id`, `scan_player_roster` (names and IDs a lib already uses) | Offline |
+| `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `PlayerIdCounter`, `find_used_player_ids`, `scan_player_roster` (names and IDs a lib already uses) | Offline |
 | `character_repository` | Decides how a player's roster, character, belongings, vault and history stay in agreement. | Loading and committing a whole player, lookup by name, unique IDs | Offline |
 | `world_catalog` | Decides how authored world records become one compiled world under the server's boot rules. | `WorldCompiler`, `WorldCatalog`, `PrototypeCatalog` | Offline |
 | `catalog_exporters` | Decides how objects are chosen, grouped into catalogue tables and written as web pages. | Object tables, their selection and progress | Yes |
@@ -87,8 +87,10 @@ dependencies.
   `ban.cpp`, which sets shorter limits and refuses banned names. `storage_keys/identity.h`
   makes and checks stored keys, and gives no reasons.
 - **Player IDs:** the game gives out one above the highest in the player index or in
-  `misc/highest_player_id` (`player_id_record.h`). `allocate_player_id` numbers players in the
-  offline store, above the 32-bit range, and keeps its own counter.
+  `misc/highest_player_id` (`player_id_record.h`). `PlayerIdCounter` in
+  `storage_fs` hands them out for the offline store from the same file, by that record alone. It
+  gives out none while the record is missing or damaged, so the host first raises it to what
+  `find_used_player_ids` finds. Change the file's format or range in both places together.
 - **Flag tests:** `utils::is_set` is true only when every bit of the mask is set. The game's
   `IS_SET` is true when any bit is, so they are not interchangeable.
 - **Letter case and digits:** use `text_formatting/ascii.h`. `json` does not depend on

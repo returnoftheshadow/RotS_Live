@@ -17,6 +17,10 @@ namespace rots::storage_fs {
 // stage and commit sequence, appends included. Stage roster changes and character ownership
 // in the same batch. Cancel delayed writes when a character is deleted, or check the
 // expected ID before staging by name.
+// Saving a record that holds a player ID above 2147483647, the highest the server can hold, is a
+// CONFLICT that aborts the batch. That covers a character, its owner, whoever loaded an object and an
+// exploit's victim. Renaming checks only the character's own record, and archiving checks nothing:
+// both copy the other files byte for byte. Nothing here checks that PlayerIdCounter gave an ID out.
 class PlayerFiles final : public storage_ports::AccountStore,
                           public storage_ports::CharacterStore,
                           public storage_ports::VaultStore,
@@ -49,8 +53,7 @@ public:
     // Load committed equipment and follower inventory for a character.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::InventoryBundleRecord>
     load_inventory(storage_ports::CharacterKey key) const override;
-    // Stage a character. Its ID must be nonzero and unchanged for an existing name. That ID
-    // and the player ID in character.owner must fit the legacy range or be issued already.
+    // Stage a character. Its ID must be nonzero and unchanged for an existing name.
     // A new name must have no leftover files. Any failure aborts the batch.
     [[nodiscard]] storage_ports::StoreStatus save_character(storage_ports::TransactionGuard& batch,
         std::string_view owner_email, const persistence_dto::CharacterRecord& character) override;
@@ -88,6 +91,7 @@ public:
         storage_ports::CharacterKey key) const override;
     // Prepend to a committed character or one saved earlier in this batch.
     // An absent history starts empty. An empty list of events is rejected.
+    // Victims already in the history are checked too.
     [[nodiscard]] storage_ports::StoreStatus append(storage_ports::TransactionGuard& batch,
         storage_ports::CharacterKey key,
         const std::vector<persistence_dto::ExploitEntry>& events) override;

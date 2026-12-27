@@ -6,7 +6,6 @@
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_ports/character_key.h"
-#include "rots/storage_ports/store_result.h"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -16,15 +15,10 @@
 #include <vector>
 
 namespace rots::storage_fs::detail {
-// Largest player ID the legacy 32-bit signed field can hold.
+// Largest player ID the server can hold, in 32 signed bits.
 inline constexpr std::uint64_t LEGACY_LIMIT = std::numeric_limits<std::int32_t>::max();
 // Owner-only file that creates missing parents and fails the commit if the target exists.
 inline constexpr WriteOptions PRIVATE_CREATE { FileAccess::PRIVATE, true, true };
-
-// Return the highest player ID issued or reserved, never below LEGACY_LIMIT. NOT_FOUND before
-// an import, CORRUPT_DATA if the counter is damaged, RECOVERY_REQUIRED while the root directory
-// holds a reservation.
-[[nodiscard]] storage_ports::StoreResult<std::uint64_t> high_water(const AtomicFileStore& files);
 
 // Return the highest player ID recorded as having loaded one of these objects, or 0.
 // The overloads cover an inventory with its followers' gear, and a vault's deposits.

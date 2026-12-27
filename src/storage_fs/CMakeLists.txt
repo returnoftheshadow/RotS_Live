@@ -13,6 +13,7 @@ rots_leaf(storage_fs
     SOURCES
         world_files.cpp
         player_files.cpp
+        player_id_counter.cpp
         game_player_paths.cpp
         player_import_plan.cpp
         player_roster.cpp
@@ -23,6 +24,7 @@ rots_leaf(storage_fs
         mail_files.cpp
         pkill_files.cpp
         storage_paths.cpp
+        used_player_ids.cpp
     TESTS
         tests/ban_files_tests.cpp
         tests/board_files_tests.cpp
@@ -31,8 +33,10 @@ rots_leaf(storage_fs
         tests/world_files_tests.cpp
         tests/storage_fs_tests.cpp
         tests/player_files_tests.cpp
+        tests/player_id_counter_tests.cpp
         tests/player_import_plan_tests.cpp
         tests/player_roster_tests.cpp
+        tests/used_player_ids_tests.cpp
 )
 
 if(TARGET rots_storage_fs_test_objects)

@@ -2,6 +2,7 @@ ROTS_CPPFLAGS += -Istorage_fs/include
 SOURCES += \
     storage_fs/world_files.cpp \
     storage_fs/player_files.cpp \
+    storage_fs/player_id_counter.cpp \
     storage_fs/game_player_paths.cpp \
     storage_fs/player_import_plan.cpp \
     storage_fs/player_roster.cpp \
@@ -11,4 +12,5 @@ SOURCES += \
     storage_fs/board_files.cpp \
     storage_fs/mail_files.cpp \
     storage_fs/pkill_files.cpp \
-    storage_fs/storage_paths.cpp
+    storage_fs/storage_paths.cpp \
+    storage_fs/used_player_ids.cpp

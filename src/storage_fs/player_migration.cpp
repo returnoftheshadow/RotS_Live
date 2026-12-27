@@ -1,18 +1,18 @@
 #include "rots/storage_fs/player_migration.h"
+#include "player_id_text.h"
 #include "player_paths.h"
 #include "rots/legacy_player_codec/legacy_migration_adapter.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_fs/player_id_counter.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <map>
-#include <mutex>
+#include <optional>
 #include <set>
 #include <type_traits>
 
@@ -33,15 +33,26 @@ namespace {
         std::size_t position = 0; // One-based snapshot position, kept when a version is resolved.
     };
     using Source = std::map<std::string, Input, std::less<>>;
-    using Identity = domain_ids::PersistentId;
-    // File under the root that holds the highest player ID issued or reserved.
-    constexpr std::string_view COUNTER = "player-id";
 
-    // Counter file text: the number and its complement, so truncation or a damaged digit is
-    // detected.
-    std::string checkpoint(std::uint64_t number)
+    // Return the highest player ID in one record: a character's own and its owner's, the victims in
+    // an exploit history, or whoever loaded the objects in an inventory.
+    std::uint64_t largest_player_id(const CharacterRecord& record)
     {
-        return std::to_string(number) + " " + std::to_string(~number) + "\n";
+        return std::max(record.persistent_id.value(), referenced_id(record.owner));
+    }
+
+    std::uint64_t largest_player_id(const ExploitHistory& history)
+    {
+        std::uint64_t largest = 0;
+        for (const ExploitEntry& entry : history.entries) {
+            largest = std::max(largest, referenced_id(entry.victim));
+        }
+        return largest;
+    }
+
+    std::uint64_t largest_player_id(const InventoryBundleRecord& inventory)
+    {
+        return largest_loader(inventory);
     }
 
     // True when key is either of the two places the server stores this account.
@@ -82,7 +93,7 @@ namespace {
         std::set<std::string> accounts; // Each account name may appear once.
         std::set<std::string> roster; // A character may have only one owner.
         std::set<std::uint64_t> ids; // Identity collisions block publication.
-        std::uint64_t highest = LEGACY_LIMIT; // Reserve even retired legacy IDs.
+        std::uint64_t highest = LOWEST_RECORDED_ID; // Highest player ID met so far, for the record.
 
         // Record a rejection and return false.
         bool fail(std::size_t position, Reason reason)
@@ -122,11 +133,15 @@ namespace {
                 return fail(input.position, Reason::INVALID_RECORD);
             }
             const Record& record = *parsed.value();
-            if (!observe(key, record)) {
-                return fail(input.position, Reason::IDENTITY_CONFLICT);
+            if (!cover(input.position, largest_player_id(record))) {
+                return false;
             }
 
             if constexpr (std::is_same_v<Record, CharacterRecord>) {
+                if (!claim_identity(key, record)) {
+                    return fail(input.position, Reason::IDENTITY_CONFLICT);
+                }
+
                 if (indexed_id && record.persistent_id.value() != indexed_id) {
                     return fail(input.position, Reason::IDENTITY_CONFLICT);
                 }
@@ -143,40 +158,41 @@ namespace {
             return true;
         }
 
-        // Raise highest to cover the record's player IDs. A character must also match key
-        // and have an unused, nonzero ID.
-        bool observe(CharacterKey key, const CharacterRecord& record)
+        // Raise highest to player_id. One that no other ID could follow is rejected.
+        bool cover(std::size_t position, std::uint64_t player_id)
+        {
+            if (player_id > HIGHEST_PLAYER_ID) {
+                return fail(position, Reason::INVALID_RECORD);
+            }
+            highest = std::max(highest, player_id);
+            return true;
+        }
+
+        // Raise highest to the snapshot's own record, when it has one.
+        bool recorded_id()
+        {
+            const auto record = sources.find(PlayerIdCounter::RECORD_PATH);
+            if (record == sources.end()) {
+                return true;
+            }
+            const Input input = record->second;
+            const std::optional<domain_ids::PersistentId> player_id = player_id_from_text(input.bytes);
+            if (!player_id) {
+                return fail(input.position, Reason::INVALID_RECORD);
+            }
+            highest = std::max(highest, player_id->value());
+            sources.erase(record);
+            return true;
+        }
+
+        // Return true for a character that matches key and has an unused, nonzero ID.
+        bool claim_identity(CharacterKey key, const CharacterRecord& record)
         {
             const std::uint64_t number = record.persistent_id.value();
-            const std::uint64_t owner = referenced_id(record.owner);
-            highest = std::max({ highest, number, owner });
-            if (number == 0) {
+            if (number == 0 || normalize(record.name) != key.name) {
                 return false;
             }
-            const std::string normalized_name = normalize(record.name);
-            if (normalized_name != key.name) {
-                return false;
-            }
-            const bool inserted = ids.insert(number).second;
-            return inserted;
-        }
-
-        // Raise highest to cover any victim IDs referenced in the exploit history.
-        bool observe(CharacterKey, const ExploitHistory& history)
-        {
-            for (const ExploitEntry& entry : history.entries) {
-                const std::uint64_t victim = referenced_id(entry.victim);
-                highest = std::max(highest, victim);
-            }
-            return true;
-        }
-
-        // Raise highest to cover any loader IDs referenced in the inventory or its followers.
-        bool observe(CharacterKey, const InventoryBundleRecord& inventory)
-        {
-            const std::uint64_t loader = largest_loader(inventory);
-            highest = std::max(highest, loader);
-            return true;
+            return ids.insert(number).second;
         }
 
         // Replace flat's entry with its one versioned player file, named
@@ -347,8 +363,10 @@ namespace {
                     if (!loaded) {
                         return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
-                    const std::uint64_t loader = largest_loader(*loaded.value());
-                    highest = std::max(highest, loader);
+
+                    if (!cover(vault->second.position, largest_loader(*loaded.value()))) {
+                        return false;
+                    }
                     const Result<std::string> saved = encode_vault(*loaded.value());
                     if (!saved || *saved.value() != vault->second.bytes) {
                         return fail(vault->second.position, Reason::INVALID_RECORD);
@@ -448,6 +466,10 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
         }
     }
 
+    if (!importer.recorded_id()) {
+        return refuse(StoreError::CORRUPT_DATA, importer.issue);
+    }
+
     if (!importer.sources.empty()) {
         const std::size_t position = importer.sources.begin()->second.position;
         return refuse(StoreError::CONFLICT, { position, Reason::UNCLAIMED });
@@ -457,8 +479,8 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
         return refuse(StoreError::CONFLICT, { 0, Reason::MISSING_ACCOUNT });
     }
     Plan& plan = importer.outputs;
-    const std::string counter = checkpoint(importer.highest);
-    plan.emplace(COUNTER, counter);
+    const domain_ids::PersistentId highest_id { importer.highest };
+    plan.emplace(PlayerIdCounter::RECORD_PATH, player_id_to_text(highest_id));
     std::size_t matched = 0;
     const StoreStatus checked = verify(scratch, { }, plan, matched);
     if (!checked || matched == plan.size()) {
@@ -481,50 +503,5 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
         }
     }
     return scratch.commit_character_change(batch);
-}
-
-StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
-{
-    using Response = StoreResult<std::uint64_t>;
-    const StoreResult<std::vector<Reservation>> state = files.inspect_recovery();
-    if (!state) {
-        return Response::failure(*state.error());
-    }
-
-    if (!state.value()->empty()) {
-        return Response::failure(StoreError::RECOVERY_REQUIRED);
-    }
-    const StoreResult<std::string> bytes = files.read(COUNTER);
-    if (!bytes) {
-        return Response::failure(*bytes.error());
-    }
-    const std::string& saved = *bytes.value();
-    std::uint64_t highest = 0;
-    const std::from_chars_result parsed = std::from_chars(saved.data(), saved.data() + saved.size(), highest);
-    if (parsed.ec != std::errc() || highest < LEGACY_LIMIT || saved != checkpoint(highest)) {
-        return Response::failure(StoreError::CORRUPT_DATA);
-    }
-    return Response::success(highest);
-}
-
-StoreResult<domain_ids::PersistentId> allocate_player_id(AtomicFileStore& scratch)
-{
-    using Response = StoreResult<Identity>;
-    static std::mutex allocation;
-    const std::scoped_lock lock(allocation);
-    const StoreResult<std::uint64_t> saved = detail::high_water(scratch);
-    if (!saved) {
-        return Response::failure(*saved.error());
-    }
-    const std::uint64_t highest = *saved.value();
-    if (highest == std::numeric_limits<std::uint64_t>::max()) {
-        return Response::failure(StoreError::CONFLICT);
-    }
-    const std::string counter = checkpoint(highest + 1);
-    const StoreStatus advanced = scratch.replace(COUNTER, counter);
-    if (!advanced) {
-        return Response::failure(*advanced.error());
-    }
-    return Response::success(Identity { highest + 1 });
 }
 } // namespace rots::storage_fs

@@ -415,8 +415,8 @@ updated together. Keep its public headers under `include/rots/<component>/`.
 For an offline conversion, use `storage_fs::plan_player_import` through
 `rotstool players import` (see the [operator guide](../../docs/rotstool.md)). It writes the
 game's own folders and holds damaged characters out one by one. `migrate_players`
-below takes all or nothing. It also writes the player ID counter that
-`allocate_player_id` needs, so it stays until something else creates that.
+below takes all or nothing. It also writes the record of the highest player ID. After
+`rotstool players import`, carry that file over by hand, as the guide says.
 
 The server still owns all live writes. `persistence_codec` reads account,
 character, equipment, vault and exploit JSON. `LegacyMigrationAdapter`, in
@@ -477,25 +477,69 @@ The importer holds the export and staged outputs in memory.
   the 16-bit inventory slots. Reject section markers, empty alias commands and
   out-of-range balances, times, experience and signed masks before publication.
   Plain signed fields use the original 32-bit server range on every host.
-  Player IDs and typed player references use the wider contract below.
+  Player IDs and typed player references follow the contract below.
   Absent legacy equipment and history receive the old empty defaults.
 
 #### Identity and editing contracts
 
-Migration rejects duplicate and zero player IDs. It seeds `player-id` above
-the signed 32-bit namespace by reserving through the largest imported player,
-owner, loader or positive exploit reference. Negative historical codes remain
-signed. There is no way to recover missing high bits in a 16-bit exploit.
-`allocate_player_id` advances the checkpoint before returning an ID, including
-across restarts. It checks the number and its decimal complement and refuses
-missing or inconsistent state, pending root recovery or exhaustion. Do not
-restore an older checkpoint or allocate from multiple copies of a tree.
-Gaps are safe. The Phase 3A power-loss limits still apply.
+The game and the libraries record the highest player ID ever used in the same
+file, `misc/highest_player_id`: one decimal number from 1 to 2147483646, and a
+newline. The server uses `player_id_record`, and the libraries `PlayerIdCounter`.
+
+Migration rejects duplicate and zero player IDs. It fills the record with the
+highest of every imported player, owner, loader and positive exploit reference,
+and of the export's own record when it has one. A damaged record in the export
+refuses the import, and so does any ID above 2147483646. Negative historical codes
+remain signed. There is no way to recover missing high bits in a 16-bit exploit.
+Include the server's `misc/highest_player_id` in the export. Without it, the IDs of
+deleted characters are unknown and can be given out again.
+
+`PlayerIdCounter::allocate` records an ID before returning it, so it continues
+from there after a restart. It refuses a missing or damaged record, an unfinished
+write beside the record, and exhaustion. Gaps are safe. The Phase 3A power-loss
+limits still apply. To keep every ID unique:
+
+* **Raise the record at boot.** After a restore it can be behind the files.
+  1. Call `highest()` first, because `raise_to` replaces a missing or damaged record.
+  2. Call `find_used_player_ids`. Report `too_high`, and a search that is not `complete`.
+  3. If there was no good record and the search is not `complete`, leave the record
+     alone and create no characters until an operator has looked.
+  4. Otherwise pass the search's `highest` to `raise_to`. Create no characters if that
+     fails.
+* **Know what the search misses.** It does not read `legacy_archive/`, the players that
+  other files refer to, folders in `players/` and `unclaimed/` that the game does not
+  use, or a character file in a subfolder of an account's folder that the account's
+  record does not name. None of these makes it incomplete. A missing `accounts/`,
+  `players/` or `unclaimed/` counts as an empty one, so a host that expects players must
+  check for them first. Call it again, and `raise_to`, after putting back a character
+  file while the host runs.
+* **Never restore an older record, and never delete it.** Only the record knows
+  the ID of an erased character. `raise_to` creates a missing record and replaces
+  a damaged one with a warning, but the IDs of erased characters are then lost and
+  can be given out again. So when the record is missing or damaged, first look for its
+  newest good copy.
+* **Do not allocate from multiple copies of a tree.**
+* **Run the game and the libraries as the same system user.** The libraries create
+  the record for its owner only, and keep the permissions of one that exists.
+
+A crash during a write leaves `misc/.rots-txn-highest_player_id`, and `allocate`
+returns `RECOVERY_REQUIRED` until it is gone. To recover:
+
+1. Stop every program that uses the tree.
+2. Compare the record with the files `old` and `new` in that folder. Any of them can
+   be missing or cut short.
+3. Put the highest of those numbers in the record. Never keep a lower one: a higher
+   number only leaves a gap, and a lower one can give an ID out twice.
+4. Delete the folder. `release_empty_reservation` does that only when it is empty.
 
 Use `PlayerFiles` under the coordinator's exclusive access contract from read
 through commit. The host owns the unique account and character indexes, roster
-changes and assignment of issued IDs. The adapter checks that wide references
-are already reserved. Never feed wide IDs to a narrow production caller.
+changes and assignment of issued IDs. The adapter refuses to save a player ID
+above 2147483647, the highest the server can hold, in any record. A rename checks
+the character's own record but moves its gear, history and backup unchecked, and an
+archive copies every file as it is. The adapter does not check that an ID was given
+out. ID 2147483647 itself can be saved, but not recorded or imported, because no ID
+can follow it. `find_used_player_ids` reports it as `too_high`.
 Save a new character before its inventory or history in the same batch.
 An ordinary read sees only committed data. A character cannot be created over
 leftover equipment, history or migration files. Appends check every victim
@@ -695,8 +739,10 @@ these first:
   save.
 * **Two services write one account record.** Serialize every user of a store in
   one place, and stop both services after `RECOVERY_REQUIRED`.
-* **Player IDs are never reused.** Use `allocate_player_id`. A counter recomputed
-  at boot can hand out a deleted character's ID, and its archive then clashes.
+* **Player IDs are never reused.** Use `PlayerIdCounter`, raised at boot as
+  described above. A counter recomputed
+  only from the player files at boot can hand out a deleted character's ID, and
+  its archive then clashes.
 * **A character file can be missing while its belongings remain.** The repository
   refuses to change or delete such a character, so repair it by hand.
 * **Logins are recorded by the caller.** `authenticate` counts nothing. Report
