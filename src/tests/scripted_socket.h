@@ -52,6 +52,9 @@ public:
     // Every byte successful writes have taken so far.
     const std::string& written() const { return m_written; }
 
+    // How many queued input bytes no read has taken yet.
+    size_t unread_bytes() const;
+
     // How many reads and writes the server has made on this socket.
     int read_calls() const { return m_read_calls; }
     int write_calls() const { return m_write_calls; }

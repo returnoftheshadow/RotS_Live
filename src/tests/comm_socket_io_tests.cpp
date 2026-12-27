@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1114,6 +1115,207 @@ TEST_F(ProcessInputLineLimit, ABlankLineStopsASpellAtOnce)
         EXPECT_EQ(caster.delay.wait_value, typed == "\n" ? 0 : 5) << typed;
         connection.descriptor.character = nullptr;
     }
+}
+
+// Something a client can send, or a pulse of the game going by.
+struct InputEvent {
+    const char* name;
+    // What the client sends; # stands for the number of the event. Empty for a pulse.
+    std::string bytes;
+    int times = 1;
+};
+
+// One order of input events played on a connection, with what a plain reading of the bytes says the
+// lines are, and the lines the game ran.
+class InputOrder {
+public:
+    explicit InputOrder(int connection_state)
+        : m_connection(m_socket)
+    {
+        m_connection.use_protocol();
+        m_connection.descriptor.connected = connection_state;
+        m_connection.descriptor.character = &m_player;
+        m_player.player.name = m_player_name;
+    }
+
+    void play(const InputEvent& event)
+    {
+        if (event.bytes.empty()) {
+            pass_pulse();
+            return;
+        }
+        std::string sent;
+        for (int time = 0; time < event.times; ++time) {
+            std::string bytes = event.bytes;
+            const std::size_t number_position = bytes.find('#');
+            if (number_position != std::string::npos) {
+                bytes.replace(number_position, 1, std::to_string(++m_last_number));
+            }
+            sent += bytes;
+        }
+        m_sent += sent;
+        m_socket.queue_input(sent);
+    }
+
+    // Lets the game catch up, then types one more line. Returns the first rule that does not hold,
+    // or an empty string.
+    std::string finish()
+    {
+        send("\n");
+        run_until_quiet();
+        const std::string probe = "say probe";
+        send(probe + "\n");
+        run_until_quiet();
+        const std::string told = m_connection.descriptor.output + m_socket.written();
+        if (m_is_closed) {
+            return contains(told, "Too many lines waiting. Closing the connection.") ? "" : "closed without a reason";
+        }
+        if (m_ran.empty() || m_ran.back() != probe) {
+            return "the player is not heard any more";
+        }
+
+        // Each line that ran must be the next one sent, or one after it when some were cleared.
+        const Lines sent_lines = lines_sent();
+        std::size_t next_sent = 0;
+        bool was_line_cut = false;
+        for (const std::string& ran : m_ran) {
+            std::size_t match = next_sent;
+            while (match < sent_lines.size() && sent_lines[match].substr(0, LONGEST_KEPT_LINE) != ran) {
+                ++match;
+            }
+            if (match == sent_lines.size()) {
+                return "a line ran that was not sent, or ran again: " + ran.substr(0, 40);
+            }
+            if (match > next_sent && !contains(told, "commands waiting: most cleared")) {
+                return "a line was lost without a word: " + sent_lines[next_sent].substr(0, 40);
+            }
+            was_line_cut = was_line_cut || sent_lines[match].size() > LONGEST_KEPT_LINE;
+            next_sent = match + 1;
+        }
+        if (was_line_cut && !contains(told, "Line too long.")) {
+            return "a line was cut without a word";
+        }
+        return "";
+    }
+
+private:
+    static bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+    void send(const std::string& bytes)
+    {
+        m_sent += bytes;
+        m_socket.queue_input(bytes);
+    }
+
+    // One pulse as game_loop() has it: what has arrived is read, then one line runs.
+    void pass_pulse()
+    {
+        if (m_is_closed) {
+            return;
+        }
+        if (process_input(&m_connection.descriptor) < 0) {
+            m_is_closed = true;
+            return;
+        }
+        stop_ignoring_input_after_burst(m_connection.descriptor);
+        const std::string line = m_connection.next_queued_line();
+        if (!line.empty()) {
+            m_ran.push_back(line);
+        }
+    }
+
+    // Until a second has passed with nothing to read or run.
+    void run_until_quiet()
+    {
+        constexpr int PULSES_IN_A_SECOND = 4;
+        for (int quiet_pulses = 0; quiet_pulses < PULSES_IN_A_SECOND && !m_is_closed;) {
+            const std::size_t bytes_waiting = m_socket.unread_bytes();
+            const int lines_waiting = m_connection.descriptor.input.line_count;
+            pass_pulse();
+            quiet_pulses = bytes_waiting == 0 && lines_waiting == 0 ? quiet_pulses + 1 : 0;
+        }
+    }
+
+    // The lines of everything sent, blank ones left out.
+    Lines lines_sent() const
+    {
+        Lines lines;
+        std::string line;
+        for (std::size_t position = 0; position < m_sent.size(); ++position) {
+            const char character = m_sent[position];
+            if (m_sent.compare(position, TELNET_NO_OPERATION.size(), TELNET_NO_OPERATION) == 0) {
+                position += TELNET_NO_OPERATION.size() - 1;
+            } else if (character != '\n' && character != '\r') {
+                line += character;
+            } else if (!line.empty()) {
+                lines.push_back(line);
+                line.clear();
+            }
+        }
+        return lines;
+    }
+
+    char m_player_name[8] = "typist";
+    char_data m_player {};
+    ScriptedSocket m_socket;
+    ScriptedConnection m_connection;
+    // Every byte the client has sent.
+    std::string m_sent;
+    // The lines the game took from the queue, blank ones left out.
+    Lines m_ran;
+    int m_last_number = 0;
+    bool m_is_closed = false;
+};
+
+// Whatever arrives in whatever pieces, each line runs once, whole and in order, or the player is told;
+// and the player is always heard again.
+TEST_F(ProcessInputLineLimit, EveryOrderOfInputRunsEachLineOnceOrSaysWhyNot)
+{
+    const std::vector<InputEvent> events = {
+        { "a pulse", "" },
+        { "a line", "say #\n" },
+        { "a line ended by CR LF", "say #\r\n" },
+        { "a line ended by CR", "say #\r" },
+        { "part of a line", "say #" },
+        { "Enter", "\n" },
+        { "a long line", "say # " + std::string(300, 'x') + "\n" },
+        { "part of a long line", "say # " + std::string(300, 'y') },
+        { "an endless line", "say # " + std::string(9000, 'z') },
+        { "more than one call reads", "say # " + std::string(20000, 'w') },
+        { "a telnet command", std::string(TELNET_NO_OPERATION) },
+        { "six lines", "say #\n", 6 },
+        { "a big paste", "say # " + std::string(110, 'v') + "\n", 130 },
+        { "a burst", "say #\n", 320 },
+    };
+    const char* depth_setting = std::getenv("ROTS_EVENT_DEPTH");
+    const int depth = depth_setting != nullptr ? std::atoi(depth_setting) : 3;
+
+    int broken_orders = 0;
+    for (const int connection_state : { CON_PLYNG, CON_ACCTMENU }) {
+        for (int length = 1; length <= depth; ++length) {
+            std::vector<std::size_t> order(length, 0);
+            bool has_more = true;
+            while (has_more) {
+                InputOrder input_order(connection_state);
+                std::string description = connection_state == CON_PLYNG ? "in the game" : "at the menu";
+                for (const std::size_t event : order) {
+                    input_order.play(events[event]);
+                    description += std::string(", ") + events[event].name;
+                }
+                const std::string problem = input_order.finish();
+                if (!problem.empty() && ++broken_orders <= 20) {
+                    ADD_FAILURE() << problem << ": " << description;
+                }
+                // Counts up through the orders of this length.
+                int position = length - 1;
+                while (position >= 0 && ++order[position] == events.size()) {
+                    order[position--] = 0;
+                }
+                has_more = position >= 0;
+            }
+        }
+    }
+    EXPECT_EQ(broken_orders, 0);
 }
 
 TEST(ProcessInput, ReturnsZeroWhenNothingHasArrived)
