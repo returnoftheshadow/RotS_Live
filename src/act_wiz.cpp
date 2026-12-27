@@ -1915,7 +1915,8 @@ ACMD(do_dc)
         return;
     }
 
-    close_socket(d);
+    // A player in the game is left link-dead: their character still uses the connection.
+    close_socket(d, FALSE);
     sprintf(buf, "Connection #%d closed.\n\r", num_to_dc);
     send_to_char(buf, ch);
     sprintf(buf, "(GC) Connection closed by %s.", GET_NAME(ch));

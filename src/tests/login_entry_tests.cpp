@@ -26,6 +26,7 @@
 #include <system_error>
 #include <utility>
 
+ACMD(do_dc);
 ACMD(do_whois);
 void check_pre_login_idle();
 int process_input(struct descriptor_data* descriptor);
@@ -630,6 +631,23 @@ TEST_F(IdleConnectionTest, SilentConnectionsOutsideTheGameAreClosedAfterFifteenM
     }
 }
 
+TEST_F(IdleConnectionTest, DisconnectingSomeoneOutsideTheGameRemovesTheConnection)
+{
+    TestConnection immortal_connection(CON_PLYNG);
+    char_data* immortal = create_character_in_game("elrond", 97, 9797);
+    immortal->desc = &immortal_connection.descriptor();
+    immortal_connection.descriptor().character = immortal;
+    for (const int connection_state : { CON_ACCTMENU, CON_SLCT }) {
+        add_connection(connection_state, 0);
+        descriptor_list->desc_num = 5;
+        char number[] = "5";
+
+        do_dc(immortal, number, nullptr, 0, 0);
+
+        ASSERT_EQ(descriptor_list, nullptr) << "connection state " << connection_state;
+    }
+}
+
 TEST_F(IdleConnectionTest, ASilentConnectionIsToldWhyItIsClosed)
 {
     socket_test_support::ScriptedSocket socket;
@@ -913,6 +931,32 @@ TEST_F(PlayingConnectionTest, EndingAnOldSnoopLeavesANewOneAlone)
     EXPECT_EQ(m_other_connection.descriptor().snoop.snooping, arwen);
     EXPECT_EQ(third_connection.descriptor().snoop.snoop_by, m_elrond);
     EXPECT_EQ(m_other_connection.output(), "");
+}
+
+// The connection used to be freed while the character in the game still used it.
+TEST_F(PlayingConnectionTest, ADisconnectedPlayerIsLeftLinkDead)
+{
+    char number[] = "5";
+    ASSERT_EQ(std::stoi(number), PLAYING_NUMBER);
+
+    do_dc(m_elrond, number, nullptr, 0, 0);
+
+    ASSERT_EQ(descriptor_list, m_playing) << "the character's connection was freed";
+    EXPECT_EQ(m_playing->connected, CON_LINKLS);
+    EXPECT_EQ(m_playing->descriptor, 0) << "the socket must be closed";
+    EXPECT_EQ(m_playing->character, m_legolas);
+    EXPECT_EQ(m_legolas->desc, m_playing);
+    EXPECT_EQ(m_other_connection.output(), "Connection #5 closed.\n\r");
+
+    // The player comes back as after any lost link.
+    connection.descriptor().connected = CON_ACCTSLCT;
+    connection.send("legolas");
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), m_legolas);
+    EXPECT_EQ(m_legolas->desc, &connection.descriptor());
+    EXPECT_EQ(connection.output(), "Reconnecting.\n\r");
+    EXPECT_EQ(descriptor_list, nullptr) << "the lost connection is freed as the player returns";
+    connection.descriptor().character = nullptr; // TearDown frees him.
 }
 
 // Lines are read before the lost connection behind them is noticed, and must not run after it.
