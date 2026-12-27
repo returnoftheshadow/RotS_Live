@@ -43,6 +43,7 @@ SOURCES := \
     battle_mage_handler.cpp \
     big_brother.cpp \
     boards.cpp \
+    current_board_files.cpp \
     char_utils.cpp \
     char_utils_combat.cpp \
     class_menu.cpp \
@@ -80,6 +81,7 @@ SOURCES := \
     objects_json.cpp \
     limits.cpp \
     log_once.cpp \
+    storage_services.cpp \
     main.cpp \
     mail.cpp \
     mystic.cpp \

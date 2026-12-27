@@ -1,4 +1,6 @@
 #include "rots/net/rots_net.h"
+#include "../current_file_storage.h"
+#include "../storage_services.h"
 #include "../structs.h"
 #include <gtest/gtest.h>
 #include <cstdio>
@@ -32,6 +34,9 @@ int main(int argc, char* argv[])
     // numbers (highest claimed: 991), so no TU's capacity depends on which
     // suite happens to run first.
     world.create_bulk(1024);
+    // The server installs its storage in run_the_game(), which no test calls.
+    CurrentFileStorage current_storage;
+    install_storage(current_storage.services());
     // Tests open real sockets, which Windows allows only after the socket library has started.
     const int socket_startup_error = rots_net::startup();
     if (socket_startup_error != 0) {

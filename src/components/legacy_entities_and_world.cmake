@@ -20,11 +20,13 @@ rots_component(
         player_id_record.cpp
         room_exits.cpp
         skill_timer.cpp
+        storage_services.cpp
         utility.cpp
         weather.cpp
         zone.cpp
     HEADERS
         big_brother.h
+        board_persistence.h
         char_utils.h
         char_utils_combat.h
         db.h
@@ -45,6 +47,7 @@ rots_component(
         singleton.h
         skill_timer.h
         stopwatch.h
+        storage_services.h
         structs.h
         utils.h
         weather.h

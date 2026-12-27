@@ -524,6 +524,7 @@ void run_the_game(GameRunSettings settings)
     log("Opening mother connection.");
     mother_desc = s = init_socket(settings.port);
 
+    install_storage(settings.storage);
     boot_db();
 
     // Bug: formats sizeof(char_data) (size_t) with %d.

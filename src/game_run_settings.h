@@ -5,6 +5,7 @@
 
 #include "platdef.h"
 #include "rots/clocks/system_clock.h"
+#include "storage_services.h"
 
 #include <memory>
 
@@ -23,6 +24,7 @@ struct GameRunSettings {
     // run_the_game.
     ConnectionEntryPolicy& entry_policy;
     const rots::clocks::Clock& clock; // Borrowed until the game loop returns.
+    StorageServices storage; // What the game loads and saves with; its roles outlive run_the_game.
 };
 
 #endif /* GAME_RUN_SETTINGS_H */

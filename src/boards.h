@@ -153,6 +153,13 @@ struct mail_info_type : board_info_type {
 #define MSG_LEVEL(j) (msg_index[j].level)
 #define MSG_CURMSG(ch) (ch->specials.board_point[lnum])
 
+// The texts of every board's posts, shared by all boards. A post's slot_num is its place here.
+extern char* msg_storage[INDEX_SIZE];
+// Whether each place is reserved, even while its text is still missing.
+extern int msg_storage_taken[INDEX_SIZE];
+// Reserves a free place and returns its index, or -1 when none is left.
+int find_slot(void);
+
 /* One message body for the web export: '\n' becomes "<br>", '\r' is dropped. */
 void write_board_message_html(FILE* ht_fl, const char* text, int len);
 

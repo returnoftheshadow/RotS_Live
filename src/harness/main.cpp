@@ -1,5 +1,6 @@
 #include "affect_hours_registration.h"
 #include "comm.h"
+#include "current_file_storage.h"
 #include "game_run_settings.h"
 #include "harness_control_channel.h"
 #include "harness_controlled_schedule.h"
@@ -86,7 +87,9 @@ int main(int argc, char** argv)
         = std::make_shared<harness::HarnessControlledSchedule>(
             definition->name, std::move(setup), std::move(channel));
     rots::clocks::SystemClock clock;
-    GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy, clock };
+    CurrentFileStorage current_storage;
+    GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy, clock,
+        current_storage.services() };
     run_the_game(std::move(settings));
     return EXIT_SUCCESS;
 }
