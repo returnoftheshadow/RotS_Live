@@ -280,6 +280,7 @@ set(ROTS_TEST_SOURCES
     tests/shape_section_tests.cpp
     tests/shop_tests.cpp
     tests/shape_copy_tests.cpp
+    tests/server_log_tests.cpp
     tests/signal_requests_tests.cpp
     tests/idle_follower_tests.cpp
     tests/room_contents_tests.cpp
