@@ -532,10 +532,16 @@ public:
         return m_inner.delete_character(wrapped.underlying(), key, removal);
     }
 
-    // Delegates summary scanning directly to m_inner.
-    StoreResult<std::vector<Summary>> scan_summaries() const override
+    // Delegates character scanning directly to m_inner.
+    StoreResult<CharacterScan> scan_characters() const override
     {
-        return m_inner.scan_summaries();
+        return m_inner.scan_characters();
+    }
+
+    // Delegates the check for unfinished writes directly to m_inner.
+    StoreStatus check_writable(CharacterKey key) const override
+    {
+        return m_inner.check_writable(key);
     }
 
     // Resets all per-operation timing samples.

@@ -2,8 +2,10 @@
 // rots::character_repository::CharacterRepository, each on its own files, and compares what is
 // stored.
 
+#include "../account_index.h"
 #include "../account_management.h"
 #include "../character_json.h"
+#include "../db.h"
 #include "../exploits_json.h"
 #include "../mob_progs/banker.h"
 #include "../objects_json.h"
@@ -17,9 +19,11 @@
 #include "rots/storage_fs/player_migration.h"
 #include "scoped_global.h"
 #include "temporary_working_directory.h"
+#include "test_cleanup.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +39,9 @@
 extern index_data* obj_index;
 extern obj_data* obj_proto;
 extern int top_of_objt;
+extern int top_of_p_table;
+extern long top_idnum;
+void build_player_index(void);
 
 namespace {
 
@@ -50,6 +57,7 @@ using rots::domain_ids::RoomRnum;
 using rots::domain_ids::RoomVnum;
 using rots::storage_ports::CharacterKey;
 using rots::storage_ports::CharacterStore;
+using rots::storage_ports::ScanProblem;
 using rots::storage_ports::StoreError;
 using rots::storage_ports::StoreResult;
 using rots::storage_ports::VaultStore;
@@ -1036,6 +1044,446 @@ TEST_F(CharacterRepositoryParity, GearFromASubfolderSurvivesTheServersNextAccoun
     EXPECT_EQ(server_gold("one", "strider"), 27);
     EXPECT_TRUE(std::filesystem::exists(folder + "/strider.objects.json", error));
     EXPECT_FALSE(std::filesystem::exists(folder + "/legacy/aragorn.objects.json", error));
+}
+
+// Boots the server's own index over the files and opens the repository over the same ones, to compare
+// whom each side keeps in use beside a record that is damaged, misplaced or duplicated.
+class SetAsideParity : public CharacterRepositoryParity {
+protected:
+    void SetUp() override
+    {
+        CharacterRepositoryParity::SetUp();
+        ASSERT_FALSE(HasFatalFailure());
+        // The server deletes idle characters below level 20 when it boots.
+        write_server_character("one", make_stored_character("Aragorn", 1, 30));
+        account_index::clear();
+    }
+
+    void TearDown() override
+    {
+        account_index::clear();
+        CharacterRepositoryParity::TearDown();
+    }
+
+    // Boots the server's index and returns "name id level" for every character in it.
+    std::vector<std::string> boot_server()
+    {
+        const ScopedPlayerTableReset player_table_reset;
+        const ScopedGlobal<long> highest_id(top_idnum, top_idnum);
+        account_index::clear();
+        std::error_code error;
+        const std::filesystem::path previous = std::filesystem::current_path(error);
+        std::filesystem::current_path(SERVER_ROOT, error);
+        EXPECT_FALSE(error) << error.message();
+        build_player_index();
+        std::filesystem::current_path(previous, error);
+        EXPECT_FALSE(error) << error.message();
+
+        std::vector<std::string> characters;
+        for (int index = 0; index <= top_of_p_table; ++index) {
+            const player_index_element& entry = player_table[index];
+            characters.push_back(std::string(entry.name) + " "
+                + std::to_string(entry.idnum) + " " + std::to_string(entry.level));
+        }
+        std::sort(characters.begin(), characters.end());
+        return characters;
+    }
+
+    // Rebuilds the repository's index and returns the same for every saved character in it.
+    std::vector<std::string> open_repository()
+    {
+        const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+        EXPECT_EQ(error_of(opened.rebuild_index()), std::nullopt) << log.text;
+        EXPECT_EQ(read_tree(SERVER_ROOT), before) << "A rebuild writes nothing";
+        std::vector<std::string> characters;
+        for (const std::string name : { "aragorn", "boromir", "gimli", "legolas" }) {
+            const repo::PlayerDirectory::Entry* const entry = opened.find_player(name);
+            if (entry != nullptr && entry->persistent_id.value() != 0) {
+                characters.push_back(name + " " + std::to_string(entry->persistent_id.value()) + " "
+                    + std::to_string(entry->level));
+            }
+        }
+        return characters;
+    }
+
+    // Returns the kinds of the problems of the last rebuild, in order.
+    std::vector<ScanProblem::Kind> problem_kinds() const
+    {
+        std::vector<ScanProblem::Kind> kinds;
+        for (const ScanProblem& problem : opened.problems()) {
+            kinds.push_back(problem.kind);
+        }
+        std::sort(kinds.begin(), kinds.end());
+        return kinds;
+    }
+
+    // Leaves what a save of one of the first account's files leaves when it is cut short.
+    static void leave_unfinished(const std::string& file)
+    {
+        const std::string leftover = FIRST_FOLDER + "/.rots-txn-" + file;
+        make_directory(leftover);
+        write_file(leftover + "/old", "earlier bytes");
+    }
+
+    // Signs in and saves the character with its gear and an event. Returns why the login or a save
+    // failed.
+    std::optional<StoreError> play_and_save(CharacterKey key)
+    {
+        const StoreResult<repo::PlayerAggregate> player = opened.load_for_login(key);
+        if (!player) {
+            return error_of(player);
+        }
+        dto::CharacterRecord character = player.value()->character;
+        ++character.level;
+        const dto::InventoryBundleRecord inventory = player.value()->inventory.value_or(dto::InventoryBundleRecord { });
+        const rots::storage_ports::StoreStatus saved = opened.save(key, character, &inventory);
+        if (!saved) {
+            return error_of(saved);
+        }
+        dto::ExploitEntry event;
+        event.victim_name = "newest";
+        return error_of(opened.append_exploits(key, { event }));
+    }
+
+    // Expects a healthy character to sign in, save and be saved where the server finds it.
+    void expect_playable(CharacterKey key, const std::string& account_name)
+    {
+        SCOPED_TRACE(key.name);
+        const int before = opened.find_player(key.name) == nullptr ? 0 : opened.find_player(key.name)->level;
+        EXPECT_EQ(play_and_save(key), std::nullopt);
+        account_index::clear();
+        char_file_u stored { };
+        ASSERT_TRUE(account::read_account_character_file(
+            SERVER_ROOT, account_name, std::string(key.name), &stored, &server_error))
+            << server_error;
+        EXPECT_EQ(stored.level, before + 1);
+    }
+
+    static const std::string FIRST_FOLDER; // The first account's files.
+    static const std::string SECOND_FOLDER; // The second account's files.
+    storage::AtomicFileStore server_store { make_directory(SERVER_ROOT), log, nullptr,
+        storage::KeyRules::GAME_FOLDERS }; // The server's own files.
+    storage::PlayerFiles server_files { server_store }; // Reads and writes them.
+    repo::CharacterRepository opened { { server_files, server_files, server_files, server_files,
+                                           server_store },
+        prototypes, log }; // Under test, over the server's files.
+};
+
+const std::string SetAsideParity::FIRST_FOLDER = SERVER_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
+const std::string SetAsideParity::SECOND_FOLDER = SERVER_ROOT + "/accounts/P-T/" + SECOND_EMAIL;
+
+TEST_F(SetAsideParity, HealthyFilesGiveBothSidesTheSameCharacters)
+{
+    const std::vector<std::string> expected { "aragorn 1 30", "gimli 3 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_EQ(open_repository(), expected);
+    EXPECT_TRUE(opened.problems().empty());
+}
+
+TEST_F(SetAsideParity, ADamagedCharacterIsLeftOutAloneOnBothSides)
+{
+    const dto::CharacterRecord aragorn = server_character(FIRST_EMAIL, "aragorn");
+    write_file(FIRST_FOLDER + "/aragorn.character.json", "{");
+    const std::vector<std::string> expected { "gimli 3 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_EQ(account_index::quarantined_count(), 0u);
+    std::string record_path;
+    EXPECT_TRUE(account_index::find_path_by_email(FIRST_EMAIL, &record_path, &server_error))
+        << server_error;
+
+    EXPECT_EQ(open_repository(), expected);
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::DAMAGED_CHARACTER }));
+    EXPECT_EQ(play_and_save(ARAGORN), StoreError::CORRUPT_DATA);
+    EXPECT_EQ(error_of(opened.save(ARAGORN, aragorn, nullptr)), StoreError::CORRUPT_DATA);
+    EXPECT_EQ(read_file(FIRST_FOLDER + "/aragorn.character.json"), "{");
+    expect_playable(LEGOLAS, "one");
+    expect_playable(GIMLI, "two");
+}
+
+TEST_F(SetAsideParity, ADamagedAccountIsSetAsideOnBothSidesAndKeepsItsAddress)
+{
+    write_file(SECOND_FOLDER + "/account.json", "{");
+    const std::vector<std::string> expected { "aragorn 1 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_TRUE(account_index::is_quarantined(SECOND_EMAIL));
+
+    EXPECT_EQ(open_repository(), expected);
+    ASSERT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::DAMAGED_ACCOUNT }));
+    EXPECT_EQ(opened.problems().front().folder_email, SECOND_EMAIL);
+    EXPECT_EQ(play_and_save(GIMLI), StoreError::CORRUPT_DATA);
+    expect_playable(ARAGORN, "one");
+
+    // The server gives the account's character names away. The repository keeps them.
+    EXPECT_TRUE(opened.name_taken("gimli"));
+    EXPECT_EQ(error_of(opened.rename_character(ARAGORN, "Gimli", NOW)), StoreError::ALREADY_EXISTS);
+    EXPECT_EQ(read_file(SECOND_FOLDER + "/account.json"), "{");
+}
+
+TEST_F(SetAsideParity, AMisplacedAccountIsSetAsideOnBothSidesAndKeepsItsAddresses)
+{
+    make_directory(SERVER_ROOT + "/accounts/A-E");
+    std::error_code error;
+    std::filesystem::rename(SECOND_FOLDER, SERVER_ROOT + "/accounts/A-E/backup@example.com", error);
+    ASSERT_FALSE(error) << error.message();
+    const std::vector<std::string> expected { "aragorn 1 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_TRUE(account_index::is_quarantined(SECOND_EMAIL));
+    EXPECT_TRUE(account_index::is_quarantined("backup@example.com"));
+
+    EXPECT_EQ(open_repository(), expected);
+    ASSERT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::MISPLACED_ACCOUNT }));
+    EXPECT_EQ(opened.problems().front().record_email, SECOND_EMAIL);
+    EXPECT_EQ(opened.problems().front().folder_email, "backup@example.com");
+    EXPECT_TRUE(opened.name_taken("gimli"));
+    expect_playable(LEGOLAS, "one");
+}
+
+TEST_F(SetAsideParity, AMisplacedCopyLeavesTheHealthyAccountInUseOnBothSides)
+{
+    make_directory(SERVER_ROOT + "/accounts/A-E");
+    std::error_code error;
+    std::filesystem::copy(FIRST_FOLDER, SERVER_ROOT + "/accounts/A-E/backup@example.com",
+        std::filesystem::copy_options::recursive, error);
+    ASSERT_FALSE(error) << error.message();
+    const std::vector<std::string> expected { "aragorn 1 30", "gimli 3 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_FALSE(account_index::is_quarantined(FIRST_EMAIL));
+    EXPECT_TRUE(account_index::is_quarantined("backup@example.com"));
+
+    EXPECT_EQ(open_repository(), expected);
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::MISPLACED_ACCOUNT }));
+    expect_playable(ARAGORN, "one");
+    expect_playable(LEGOLAS, "one");
+    expect_playable(GIMLI, "two");
+}
+
+TEST_F(SetAsideParity, AFileThatHoldsAnotherNameIsUsedUnderTheListedNameOnBothSides)
+{
+    // What the server's own rename leaves until the character's next save.
+    ASSERT_TRUE(account::admin_rename_linked_character(
+        SERVER_ROOT, "one", "aragorn", "boromir", NOW, nullptr, &server_error))
+        << server_error;
+    const std::vector<std::string> expected { "boromir 1 30", "gimli 3 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_EQ(open_repository(), expected);
+    EXPECT_TRUE(opened.problems().empty());
+
+    const CharacterKey boromir { FIRST_EMAIL, "boromir" };
+    const StoreResult<repo::PlayerAggregate> player = opened.load_for_login(boromir);
+    ASSERT_TRUE(player);
+    EXPECT_EQ(player.value()->character.name, "Boromir");
+    expect_playable(boromir, "one");
+    char_file_u stored { };
+    ASSERT_TRUE(account::read_account_character_file(
+        SERVER_ROOT, "one", "boromir", &stored, &server_error))
+        << server_error;
+    EXPECT_STREQ(stored.name, "Boromir") << "The next save corrects the file";
+}
+
+TEST_F(SetAsideParity, TwoCharactersWithOnePlayerIdBothWorkOnBothSides)
+{
+    write_server_character("two", make_stored_character("Gimli", 1, 30));
+    const std::vector<std::string> expected { "aragorn 1 30", "gimli 1 30", "legolas 2 20" };
+    EXPECT_EQ(boot_server(), expected);
+    EXPECT_EQ(open_repository(), expected);
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> {
+            ScanProblem::Kind::SHARED_PLAYER_ID, ScanProblem::Kind::SHARED_PLAYER_ID }));
+    expect_playable(ARAGORN, "one");
+    expect_playable(GIMLI, "two");
+    EXPECT_TRUE(opened.index_current());
+    // Both archives are filed under the one ID.
+    EXPECT_EQ(error_of(opened.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
+        std::nullopt);
+    EXPECT_EQ(error_of(opened.rename_character(GIMLI, "Boromir", NOW)), std::nullopt);
+    EXPECT_EQ(error_of(opened.delete_character(
+                  { SECOND_EMAIL, "Boromir" }, CharacterStore::Removal::ARCHIVE, NOW)),
+        std::nullopt);
+}
+
+// The server refuses to boot over these files. The repository refuses only the name.
+TEST_F(SetAsideParity, ANameTwoAccountsListIsRefusedOnBothOfThem)
+{
+    ASSERT_TRUE(account::admin_rename_linked_character(
+        SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error))
+        << server_error;
+    EXPECT_EQ(open_repository(), (std::vector<std::string> { "legolas 2 20" }));
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::SHARED_CHARACTER_NAME,
+            ScanProblem::Kind::SHARED_CHARACTER_NAME }));
+    const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+    for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
+        const CharacterKey key { email, "Gimli" };
+        EXPECT_EQ(play_and_save(key), StoreError::CONFLICT);
+        EXPECT_EQ(error_of(opened.rename_character(key, "Boromir", NOW)), StoreError::CONFLICT);
+        EXPECT_EQ(error_of(opened.delete_character(key, CharacterStore::Removal::ERASE, NOW)),
+            StoreError::CONFLICT);
+    }
+    EXPECT_EQ(read_tree(SERVER_ROOT), before);
+    expect_playable(LEGOLAS, "one");
+}
+
+// Whatever a crash left behind, before or after the index was built, a character that may sign in can
+// also be saved.
+TEST_F(SetAsideParity, NobodySignsInOverALeftoverThatWouldBlockTheirSaves)
+{
+    const std::vector<std::pair<std::string, std::optional<StoreError>>> leftovers {
+        { "aragorn.character.json", StoreError::RECOVERY_REQUIRED },
+        { "aragorn.objects.json", StoreError::RECOVERY_REQUIRED },
+        { "aragorn.exploits.json", StoreError::RECOVERY_REQUIRED },
+        { "aragorn.migration.json", std::nullopt },
+        { "account.json", std::nullopt },
+        { "vault_light.json", std::nullopt },
+    };
+    for (const auto& [file, expected] : leftovers) {
+        for (const bool rebuilt : { false, true }) {
+            SCOPED_TRACE(file + (rebuilt ? " before the rebuild" : " after the rebuild"));
+            open_repository();
+            EXPECT_TRUE(opened.problems().empty());
+            leave_unfinished(file);
+            if (rebuilt) {
+                open_repository();
+                EXPECT_EQ(problem_kinds(),
+                    (std::vector<ScanProblem::Kind> { ScanProblem::Kind::UNFINISHED_WRITE }));
+            }
+            const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+            EXPECT_EQ(play_and_save(ARAGORN), expected);
+            if (expected) {
+                EXPECT_EQ(read_tree(SERVER_ROOT), before);
+            }
+            expect_playable(LEGOLAS, "one");
+
+            const std::string leftover = FIRST_FOLDER + "/.rots-txn-" + file;
+            EXPECT_EQ(read_file(leftover + "/old"), "earlier bytes");
+            std::error_code error;
+            std::filesystem::remove_all(leftover, error);
+            ASSERT_FALSE(error) << error.message();
+            EXPECT_EQ(play_and_save(ARAGORN), std::nullopt) << "Once staff cleared it";
+        }
+    }
+}
+
+// Saving gear out of a subfolder also writes the account and removes the old file.
+TEST_F(SetAsideParity, NobodySignsInOverALeftoverThatWouldBlockTheirLinkedGear)
+{
+    std::string account = read_file(FIRST_FOLDER + "/account.json");
+    constexpr std::string_view USUAL_PATH = "\"aragorn.objects.json\"";
+    const std::size_t path_start = account.find(USUAL_PATH);
+    ASSERT_NE(path_start, account.npos);
+    account.replace(path_start, USUAL_PATH.size(), "\"legacy/aragorn.objects.json\"");
+    write_file(FIRST_FOLDER + "/account.json", account);
+    make_directory(FIRST_FOLDER + "/legacy");
+    std::error_code error;
+    std::filesystem::rename(FIRST_FOLDER + "/aragorn.objects.json",
+        FIRST_FOLDER + "/legacy/aragorn.objects.json", error);
+    ASSERT_FALSE(error) << error.message();
+    open_repository();
+
+    for (const std::string leftover :
+        { "/.rots-txn-account.json", "/legacy/.rots-txn-aragorn.objects.json" }) {
+        SCOPED_TRACE(leftover);
+        make_directory(FIRST_FOLDER + leftover);
+        const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+        EXPECT_EQ(play_and_save(ARAGORN), StoreError::RECOVERY_REQUIRED);
+        EXPECT_EQ(read_tree(SERVER_ROOT), before);
+        EXPECT_EQ(play_and_save(LEGOLAS), std::nullopt) << "His gear is at the usual path";
+        std::filesystem::remove_all(FIRST_FOLDER + leftover, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    EXPECT_EQ(play_and_save(ARAGORN), std::nullopt);
+    EXPECT_TRUE(std::filesystem::exists(FIRST_FOLDER + "/aragorn.objects.json", error));
+}
+
+TEST_F(SetAsideParity, ALeftoverKeepsACharacterFromBeingRenamedOrDeleted)
+{
+    open_repository();
+    for (const std::string file : { "aragorn.character.json", "aragorn.objects.json",
+             "aragorn.exploits.json", "aragorn.migration.json" }) {
+        SCOPED_TRACE(file);
+        leave_unfinished(file);
+        const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+        EXPECT_EQ(error_of(opened.rename_character(ARAGORN, "Boromir", NOW)), StoreError::CONFLICT);
+        for (const CharacterStore::Removal removal :
+            { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+            EXPECT_EQ(
+                error_of(opened.delete_character(ARAGORN, removal, NOW)), StoreError::CONFLICT);
+        }
+        EXPECT_EQ(read_tree(SERVER_ROOT), before);
+        EXPECT_NE(opened.find_player("aragorn"), nullptr);
+        std::error_code error;
+        std::filesystem::remove_all(FIRST_FOLDER + "/.rots-txn-" + file, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+
+    // A new character is not stored over what the index has not seen.
+    leave_unfinished("boromir.migration.json");
+    dto::CharacterRecord boromir = server_character(FIRST_EMAIL, "aragorn");
+    boromir.name = "Boromir";
+    boromir.persistent_id = PersistentId { 9u };
+    const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+    EXPECT_EQ(error_of(opened.create_character(FIRST_EMAIL, { boromir, { }, { } }, NOW)),
+        StoreError::CONFLICT);
+    EXPECT_EQ(error_of(opened.rename_character(ARAGORN, "Boromir", NOW)), StoreError::CONFLICT);
+    EXPECT_EQ(read_tree(SERVER_ROOT), before);
+}
+
+TEST_F(SetAsideParity, ACharacterOfWhichOnlyALeftoverRemainsIsLeftToStaff)
+{
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(FIRST_FOLDER + "/legolas.character.json", error))
+        << error.message();
+    leave_unfinished("legolas.character.json");
+    open_repository();
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::MISSING_CHARACTER }));
+    const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+    EXPECT_EQ(play_and_save(LEGOLAS), StoreError::RECOVERY_REQUIRED);
+    EXPECT_EQ(error_of(server_files.load_character(LEGOLAS)), StoreError::NOT_FOUND);
+    for (const CharacterStore::Removal removal :
+        { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+        EXPECT_EQ(error_of(opened.delete_character(LEGOLAS, removal, NOW)), StoreError::CONFLICT);
+    }
+    EXPECT_EQ(read_tree(SERVER_ROOT), before);
+    EXPECT_TRUE(opened.name_taken("legolas"));
+    expect_playable(ARAGORN, "one");
+}
+
+TEST_F(SetAsideParity, AFolderInACharactersPlaceIsLeftToStaff)
+{
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(FIRST_FOLDER + "/legolas.character.json", error))
+        << error.message();
+    make_directory(FIRST_FOLDER + "/legolas.character.json");
+    open_repository();
+    EXPECT_EQ(problem_kinds(),
+        (std::vector<ScanProblem::Kind> { ScanProblem::Kind::DAMAGED_CHARACTER }));
+    const std::map<std::string, std::string> before = read_tree(SERVER_ROOT);
+    EXPECT_EQ(play_and_save(LEGOLAS), StoreError::CORRUPT_DATA);
+    for (const CharacterStore::Removal removal :
+        { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+        EXPECT_NE(error_of(opened.delete_character(LEGOLAS, removal, NOW)), std::nullopt);
+    }
+    EXPECT_EQ(read_tree(SERVER_ROOT), before);
+    EXPECT_TRUE(std::filesystem::is_directory(FIRST_FOLDER + "/legolas.character.json", error));
+    expect_playable(ARAGORN, "one");
+}
+
+TEST_F(SetAsideParity, TheLogOfARebuildNamesNobody)
+{
+    write_file(SECOND_FOLDER + "/account.json", "{");
+    write_file(FIRST_FOLDER + "/aragorn.character.json", "{");
+    write_file(FIRST_FOLDER + "/boromir.character.json", "{");
+    leave_unfinished("legolas.exploits.json");
+    open_repository();
+    EXPECT_EQ(opened.problems().size(), 4u);
+    EXPECT_NE(log.text.find('4'), std::string::npos) << log.text;
+    for (const std::string secret : { "aragorn", "boromir", "legolas", "gimli", "example", "accounts/", ".json" }) {
+        EXPECT_EQ(log.text.find(secret), std::string::npos) << log.text;
+    }
 }
 
 } // namespace

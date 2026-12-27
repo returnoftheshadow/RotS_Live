@@ -5,6 +5,7 @@
 #include "rots/storage_keys/identity.h"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 namespace rots::character_repository {
@@ -23,8 +24,10 @@ using roster_order::RosterFilter;
 using roster_order::RosterRow;
 using roster_order::RosterSort;
 using storage_keys::normalize;
+using storage_ports::AccountStore;
 using storage_ports::CharacterKey;
 using storage_ports::CharacterStore;
+using storage_ports::ScanProblem;
 using storage_ports::StoreError;
 using storage_ports::StoreResult;
 using storage_ports::StoreStatus;
@@ -172,6 +175,30 @@ namespace {
         return true;
     }
 
+    // Adds one problem of this kind for each sharer. accounts must hold their owners.
+    void add_shared(ScanProblem::Kind kind, const std::vector<PlayerDirectory::Entry>& sharers,
+        const std::vector<AccountRecord>& accounts, std::vector<ScanProblem>& in_out_problems)
+    {
+        if (sharers.empty()) {
+            return;
+        }
+
+        std::map<std::string_view, std::string_view> account_names; // By normalized email.
+        for (const AccountRecord& account : accounts) {
+            account_names.emplace(account.normalized_email, account.account_name);
+        }
+
+        for (const PlayerDirectory::Entry& sharer : sharers) {
+            ScanProblem problem;
+            problem.kind = kind;
+            problem.folder_email = sharer.owner_email;
+            problem.record_email = sharer.owner_email;
+            problem.account_name = account_names[sharer.owner_email];
+            problem.character = sharer.name;
+            in_out_problems.push_back(std::move(problem));
+        }
+    }
+
     // Returns the roster row of a saved character, without its name.
     RosterRow make_row(const CharacterRecord& character)
     {
@@ -198,21 +225,23 @@ namespace {
 
 StoreStatus CharacterRepository::rebuild_index()
 {
-    const StoreResult<std::vector<AccountRecord>> accounts = stores.accounts.list_all();
+    const StoreResult<AccountStore::AccountScan> accounts = stores.accounts.scan_accounts();
     if (!accounts) {
         stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, accounts unreadable");
         return StoreStatus::failure(*accounts.error());
     }
 
-    const StoreResult<std::vector<CharacterStore::Summary>> saved_characters = stores.characters.scan_summaries();
+    const StoreResult<CharacterStore::CharacterScan> saved_characters
+        = stores.characters.scan_characters();
     if (!saved_characters) {
         stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, characters unreadable");
         return StoreStatus::failure(*saved_characters.error());
     }
 
-    const StoreStatus rebuilt = directory.rebuild(*accounts.value(), *saved_characters.value());
+    const StoreStatus rebuilt = directory.rebuild(accounts.value()->accounts,
+        saved_characters.value()->characters, saved_characters.value()->taken_names);
     if (!rebuilt) {
         stores.transactions.invalidate_character_indexes();
         diagnostics.log(
@@ -220,6 +249,22 @@ StoreStatus CharacterRepository::rebuild_index()
         return rebuilt;
     }
 
+    std::vector<ScanProblem> problems_found = accounts.value()->problems;
+    const std::vector<ScanProblem>& character_problems = saved_characters.value()->problems;
+    problems_found.insert(
+        problems_found.end(), character_problems.begin(), character_problems.end());
+    add_shared(ScanProblem::Kind::SHARED_CHARACTER_NAME, directory.sharing_a_name(),
+        accounts.value()->accounts, problems_found);
+    add_shared(ScanProblem::Kind::SHARED_PLAYER_ID, directory.sharing_an_id(),
+        accounts.value()->accounts, problems_found);
+    found_problems = std::move(problems_found);
+    if (!found_problems.empty()) {
+        diagnostics.log(Severity::WARNING,
+            "character index rebuilt, saved records with problems: "
+                + std::to_string(found_problems.size()));
+    }
+
+    index_built = true;
     indexed_revision = stores.transactions.character_revision();
     return done();
 }
@@ -228,6 +273,16 @@ bool CharacterRepository::index_current() const
 {
     const StoreStatus current = stores.transactions.check_character_index(indexed_revision);
     return static_cast<bool>(current);
+}
+
+const std::vector<storage_ports::ScanProblem>& CharacterRepository::problems() const
+{
+    return found_problems;
+}
+
+bool CharacterRepository::name_taken(std::string_view name) const
+{
+    return directory.name_taken(name);
 }
 
 const PlayerDirectory::Entry* CharacterRepository::find_player(std::string_view name) const
@@ -270,9 +325,27 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
 StoreResult<PlayerAggregate> CharacterRepository::load_for_login(CharacterKey key) const
 {
     using Login = StoreResult<PlayerAggregate>;
+    if (!index_built) {
+        return Login::failure(StoreError::INDEX_STALE);
+    }
+
     const StoreResult<AccountRecord> account = load_owner(key);
     if (!account) {
         return Login::failure(*account.error());
+    }
+
+    // A save would refuse each of these, so the player must not enter the game.
+    if (directory.shared(key.name)) {
+        return Login::failure(StoreError::CONFLICT);
+    }
+
+    if (!directory.listed_by(key.name, key.owner_email)) {
+        return Login::failure(StoreError::INDEX_STALE);
+    }
+
+    const StoreStatus writable = stores.characters.check_writable(key);
+    if (!writable) {
+        return Login::failure(*writable.error());
     }
 
     const StoreResult<CharacterRecord> character = stores.characters.load_character(key);
@@ -283,6 +356,11 @@ StoreResult<PlayerAggregate> CharacterRepository::load_for_login(CharacterKey ke
     const StoreResult<InventoryBundleRecord> inventory = stores.characters.load_inventory(key);
     if (!inventory && !absent(inventory)) {
         return Login::failure(*inventory.error());
+    }
+
+    const StoreStatus same_character = check_loaded_id(key, character.value()->persistent_id);
+    if (!same_character) {
+        return Login::failure(*same_character.error());
     }
 
     PlayerAggregate player { *account.value(), *character.value(), std::nullopt, false };
@@ -307,7 +385,7 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 
-    if (directory.find(character.name) != nullptr) {
+    if (directory.name_taken(character.name)) {
         return StoreStatus::failure(StoreError::ALREADY_EXISTS);
     }
 
@@ -441,7 +519,7 @@ StoreStatus CharacterRepository::rename_character(
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 
-    if (directory.find(new_name) != nullptr) {
+    if (directory.name_taken(new_name)) {
         return StoreStatus::failure(StoreError::ALREADY_EXISTS);
     }
 
@@ -627,9 +705,30 @@ StoreStatus CharacterRepository::check_listed(CharacterKey key) const
         return current;
     }
 
-    const PlayerDirectory::Entry* const listed = directory.find(key.name);
-    if (listed == nullptr || listed->owner_email != key.owner_email) {
+    if (!directory.listed_by(key.name, key.owner_email)) {
         return StoreStatus::failure(StoreError::NOT_FOUND);
+    }
+
+    if (directory.shared(key.name)) {
+        return StoreStatus::failure(StoreError::CONFLICT);
+    }
+    return done();
+}
+
+StoreStatus CharacterRepository::check_loaded_id(
+    CharacterKey key, domain_ids::PersistentId persistent_id) const
+{
+    const PlayerDirectory::Entry* const listed = directory.find(key.name);
+    bool agrees = false;
+    if (listed != nullptr && listed->persistent_id.value() != 0) {
+        agrees = listed->persistent_id == persistent_id;
+    } else if (listed != nullptr) {
+        // Nothing usable was saved when the index was built, so this save must be a new character.
+        agrees = !directory.used_by_another(persistent_id, key.name);
+    }
+
+    if (!agrees) {
+        return StoreStatus::failure(StoreError::INDEX_STALE);
     }
     return done();
 }
@@ -649,11 +748,15 @@ StoreStatus CharacterRepository::check_save(
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 
-    // A listed character that was never saved takes the ID of its first save.
+    // A character keeps its ID, even one that another character has too. One that was never saved
+    // takes the ID of its first save.
     const domain_ids::PersistentId listed_id = directory.find(key.name)->persistent_id;
-    const bool replaced = listed_id.value() != 0 && listed_id != persistent_id;
-    const bool used_elsewhere = directory.used_by_another(persistent_id, key.name);
-    if (replaced || used_elsewhere) {
+    bool allowed = listed_id == persistent_id;
+    if (listed_id.value() == 0) {
+        allowed = !directory.used_by_another(persistent_id, key.name);
+    }
+
+    if (!allowed) {
         return StoreStatus::failure(StoreError::CONFLICT);
     }
     return done();

@@ -65,11 +65,11 @@ TEST_F(PlayerStorage, AcceptsAnIdenticalSecondImportAndLoadsWhatItImported)
     ASSERT_TRUE(character);
     EXPECT_EQ(character.value()->persistent_id.value(), 65432u);
     EXPECT_EQ(character.value()->name, "Ada");
-    const StoreResult<std::vector<CharacterStore::Summary>> index = players.scan_summaries();
+    const StoreResult<CharacterStore::CharacterScan> index = players.scan_characters();
     ASSERT_TRUE(index);
-    ASSERT_EQ(index.value()->size(), 1u);
-    EXPECT_EQ(index.value()->front().level, 47);
-    EXPECT_EQ(index.value()->front().owner_email, HERO.owner_email);
+    ASSERT_EQ(index.value()->characters.size(), 1u);
+    EXPECT_EQ(index.value()->characters.front().level, 47);
+    EXPECT_EQ(index.value()->characters.front().owner_email, HERO.owner_email);
     const StoreResult<ExploitHistory> history = players.load_history(HERO);
     ASSERT_TRUE(history);
     EXPECT_EQ(history.value()->entries.size(), 1u);
@@ -115,9 +115,9 @@ TEST_F(PlayerStorage, KeepsNamesWindowsReservesOnlyWhereTheHostCan)
     const PlayerFiles players(scratch);
     EXPECT_TRUE(present("accounts/A-E/con.smith@example.com/aux.character.json"));
     EXPECT_TRUE(players.load_inventory(DEVICE));
-    const StoreResult<std::vector<CharacterStore::Summary>> index = players.scan_summaries();
+    const StoreResult<CharacterStore::CharacterScan> index = players.scan_characters();
     ASSERT_TRUE(index);
-    EXPECT_EQ(index.value()->size(), 1u);
+    EXPECT_EQ(index.value()->characters.size(), 1u);
 }
 
 TEST_F(PlayerStorage, ImportsNamesWindowsReservesTwiceWithTheSameResult)
@@ -336,7 +336,7 @@ TEST_F(PlayerStorage, DistinguishesMissingRootsFromRecoveryAndKeepsFirstSavesQui
     diagnostic.clear();
     AtomicFileStore scratch(root, *this);
     PlayerFiles players(scratch);
-    ASSERT_TRUE(players.scan_summaries());
+    ASSERT_TRUE(players.scan_characters());
     AccountRecord account;
     account.normalized_email = HERO.owner_email;
     account.account_name = "login";
@@ -550,9 +550,9 @@ TEST_F(PlayerStorage, KeepsPercentEscapesLiteralAndEnforcesTheMaximumEmailLength
     account.normalized_email = "a.b@example.com";
     ASSERT_TRUE(players.save(**guard.value(), account));
     ASSERT_TRUE((*guard.value())->commit());
-    const StoreResult<std::vector<AccountRecord>> list = players.list_all();
+    const StoreResult<AccountStore::AccountScan> list = players.scan_accounts();
     ASSERT_TRUE(list);
-    EXPECT_EQ(list.value()->size(), 3u);
+    EXPECT_EQ(list.value()->accounts.size(), 3u);
     EXPECT_TRUE(players.load_by_email("a%2eb@example.com"));
     EXPECT_FALSE(players.load_by_email(std::string(89, 'a') + "@example.org"));
 }
@@ -748,7 +748,7 @@ TEST_F(PlayerStorage, RefusesOrphanedOrConcurrentlyStagedArchiveAssets)
     EXPECT_FALSE(present(disk::path("archive/65") / PLAYER_PATH));
 }
 
-TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndRejectsCorruptScans)
+TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndScansPastCorruptRecords)
 {
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
@@ -767,10 +767,36 @@ TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndRejectsCorruptScans)
     ASSERT_TRUE(inventory);
     EXPECT_EQ(inventory.value()->rent_code, 1);
     ASSERT_TRUE(scratch.replace(PLAYER_PATH, "bad"));
-    EXPECT_FALSE(players.scan_summaries());
-    EXPECT_TRUE(players.list_all());
+    const StoreResult<CharacterStore::CharacterScan> characters = players.scan_characters();
+    ASSERT_TRUE(characters);
+    EXPECT_TRUE(characters.value()->characters.empty());
+    ASSERT_EQ(characters.value()->problems.size(), 1u);
+    EXPECT_EQ(characters.value()->problems.front().kind, ScanProblem::Kind::DAMAGED_CHARACTER);
+    const StoreResult<AccountStore::AccountScan> healthy = players.scan_accounts();
+    ASSERT_TRUE(healthy);
+    EXPECT_EQ(healthy.value()->accounts.size(), 1u);
+    EXPECT_TRUE(healthy.value()->problems.empty());
+
     ASSERT_TRUE(scratch.replace(ACCOUNT_PATH, "bad"));
-    EXPECT_FALSE(players.list_all());
+    const StoreResult<AccountStore::AccountScan> damaged = players.scan_accounts();
+    ASSERT_TRUE(damaged);
+    EXPECT_TRUE(damaged.value()->accounts.empty());
+    ASSERT_EQ(damaged.value()->problems.size(), 1u);
+    EXPECT_EQ(damaged.value()->problems.front().kind, ScanProblem::Kind::DAMAGED_ACCOUNT);
+}
+
+// Expects both scans to carry on with one healthy account, and one other folder to be reported as an
+// account without a record.
+void expect_no_account_record(const PlayerFiles& players)
+{
+    const StoreResult<AccountStore::AccountScan> accounts = players.scan_accounts();
+    ASSERT_TRUE(accounts);
+    EXPECT_EQ(accounts.value()->accounts.size(), 1u);
+    ASSERT_EQ(accounts.value()->problems.size(), 1u);
+    EXPECT_EQ(accounts.value()->problems.front().kind, ScanProblem::Kind::ACCOUNT_WITHOUT_RECORD);
+    const StoreResult<CharacterStore::CharacterScan> characters = players.scan_characters();
+    ASSERT_TRUE(characters);
+    EXPECT_EQ(characters.value()->characters.size(), 1u);
 }
 
 TEST_F(PlayerStorage, SkipsOnlyAnAccountFolderThatIsCompletelyEmpty)
@@ -781,27 +807,23 @@ TEST_F(PlayerStorage, SkipsOnlyAnAccountFolderThatIsCompletelyEmpty)
     const disk::path folder = root / "accounts/A-E/bea@example.com";
     std::error_code error;
     ASSERT_TRUE(disk::create_directory(folder, error)) << error.message();
-    const StoreResult<std::vector<AccountRecord>> accounts = players.list_all();
+    const StoreResult<AccountStore::AccountScan> accounts = players.scan_accounts();
     ASSERT_TRUE(accounts);
-    EXPECT_EQ(accounts.value()->size(), 1u);
+    EXPECT_EQ(accounts.value()->accounts.size(), 1u);
+    EXPECT_TRUE(accounts.value()->problems.empty());
     EXPECT_NE(diagnostic.find("empty account folder"), std::string::npos) << diagnostic;
     EXPECT_EQ(diagnostic.find("example.com"), std::string::npos) << diagnostic;
-    EXPECT_TRUE(players.scan_summaries());
+    EXPECT_TRUE(players.scan_characters());
 
     // An unfinished write, a file and a folder each show that something was kept here.
     for (const std::string name : { ".rots-txn-account.json", "ada.character.json", "other" }) {
         SCOPED_TRACE(name);
         ASSERT_TRUE(disk::create_directory(folder / name, error)) << error.message();
-        const StoreResult<std::vector<AccountRecord>> occupied = players.list_all();
-        ASSERT_FALSE(occupied);
-        EXPECT_EQ(*occupied.error(), StoreError::CORRUPT_DATA);
-        const StoreResult<std::vector<CharacterStore::Summary>> summaries = players.scan_summaries();
-        ASSERT_FALSE(summaries);
-        EXPECT_EQ(*summaries.error(), StoreError::CORRUPT_DATA);
+        expect_no_account_record(players);
         ASSERT_TRUE(disk::remove(folder / name, error)) << error.message();
     }
     std::ofstream(folder / "ada.character.json") << "{}";
-    EXPECT_FALSE(players.list_all());
+    expect_no_account_record(players);
 }
 
 TEST_F(PlayerStorage, ListsAccountsInEveryLetterFolderAndPassesOverUnrelatedFiles)
@@ -825,30 +847,36 @@ TEST_F(PlayerStorage, ListsAccountsInEveryLetterFolderAndPassesOverUnrelatedFile
              "accounts/A-E/.ann.json", "accounts/.old/ann.json" }) {
         ASSERT_TRUE(scratch.replace(passed_over, "unrelated", NEW_WITH_PARENTS)) << passed_over;
     }
-    const StoreResult<std::vector<AccountRecord>> accounts = players.list_all();
+    const StoreResult<AccountStore::AccountScan> accounts = players.scan_accounts();
     ASSERT_TRUE(accounts);
-    EXPECT_EQ(accounts.value()->size(), 6u);
+    EXPECT_EQ(accounts.value()->accounts.size(), 6u);
 }
 
-TEST_F(PlayerStorage, RefusesToListPastAnAccountInTheWrongPlace)
+TEST_F(PlayerStorage, ListsPastAnAccountInTheWrongPlaceAndReportsIt)
 {
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     const PlayerFiles players(scratch);
     const std::string account = bytes(ACCOUNT_PATH);
     // An old record without a folder, one in another letter's folder, and one under another email.
-    for (const char* const misplaced : { "accounts/K-O/login.json",
-             "accounts/K-O/ann.smith@example.com/account.json",
-             "accounts/K-O/kim@example.com/account.json" }) {
+    const std::vector<std::pair<std::string, ScanProblem::Kind>> cases {
+        { "accounts/K-O/login.json", ScanProblem::Kind::OLD_ACCOUNT_RECORD },
+        { "accounts/K-O/ann.smith@example.com/account.json", ScanProblem::Kind::MISPLACED_ACCOUNT },
+        { "accounts/K-O/kim@example.com/account.json", ScanProblem::Kind::MISPLACED_ACCOUNT }
+    };
+    for (const auto& [misplaced, kind] : cases) {
         SCOPED_TRACE(misplaced);
         ASSERT_TRUE(scratch.replace(misplaced, account, NEW_WITH_PARENTS));
-        const StoreResult<std::vector<AccountRecord>> refused = players.list_all();
-        ASSERT_FALSE(refused);
-        EXPECT_EQ(*refused.error(), StoreError::CORRUPT_DATA);
+        const StoreResult<AccountStore::AccountScan> accounts = players.scan_accounts();
+        ASSERT_TRUE(accounts);
+        EXPECT_EQ(accounts.value()->accounts.size(), 1u);
+        ASSERT_EQ(accounts.value()->problems.size(), 1u);
+        EXPECT_EQ(accounts.value()->problems.front().kind, kind);
+        EXPECT_EQ(accounts.value()->problems.front().record_email, HERO.owner_email);
         std::error_code error;
         disk::remove_all(root / "accounts/K-O", error);
         ASSERT_FALSE(error) << error.message();
-        EXPECT_TRUE(players.list_all());
+        EXPECT_TRUE(players.scan_accounts());
     }
 }
 
@@ -1191,9 +1219,13 @@ TEST_F(PlayerStorage, RejectsUnownedLinksImportsBinaryInventoryAsSchemaOneAndSca
     EXPECT_EQ(inventory.value()->schema_version, 1u);
     ASSERT_TRUE(scratch.replace(
         "accounts/A-E/ann.smith@example.com/                    a", "extension"));
-    EXPECT_TRUE(players.scan_summaries());
+    EXPECT_TRUE(players.scan_characters());
     ASSERT_TRUE(scratch.replace("accounts/A-E/ann.smith@example.com/other.character.json", "bad"));
-    EXPECT_FALSE(players.scan_summaries());
+    const StoreResult<CharacterStore::CharacterScan> scan = players.scan_characters();
+    ASSERT_TRUE(scan);
+    EXPECT_EQ(scan.value()->characters.size(), 1u);
+    ASSERT_EQ(scan.value()->problems.size(), 1u);
+    EXPECT_EQ(scan.value()->problems.front().kind, ScanProblem::Kind::UNLISTED_CHARACTER);
 }
 
 TEST_F(PlayerStorage, ResolvesOnlyValidatedObjectSubdirectoriesFromSnapshotKeys)
@@ -1356,10 +1388,10 @@ TEST_F(PlayerStorage, RefusesToReplaceAnotherOwnersCredentialsOrUnreadableRecord
 {
     AtomicFileStore missing(root / "not-created", *this);
     const PlayerFiles rootless(missing);
-    EXPECT_FALSE(rootless.list_all());
+    EXPECT_FALSE(rootless.scan_accounts());
     AtomicFileStore scratch(root, *this);
     PlayerFiles players(scratch);
-    EXPECT_TRUE(players.list_all());
+    EXPECT_TRUE(players.scan_accounts());
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     const std::string original = bytes(ACCOUNT_PATH);
     AccountRecord replacement;
@@ -2158,11 +2190,14 @@ TEST_F(PlayerStorage, ARenameOrArchiveKeepsEveryByteOfFilesWithIdsTheServerCanno
     EXPECT_FALSE(present(INVENTORY_PATH));
     EXPECT_FALSE(present(EXPLOITS_PATH));
 
-    // The character's own file is copied as it is too.
+    // The character's own file is copied as it is too, although it can no longer be loaded.
     character.owner = rots::domain_ids::PersistentId { too_high };
     const rots::persistence_codec::Result<std::string> renamed = rots::persistence_codec::encode_character(character);
     ASSERT_TRUE(renamed);
     ASSERT_TRUE(scratch.replace(folder + "rob.character.json", *renamed.value()));
+    const StoreResult<CharacterRecord> unloadable = players.load_character({ HERO.owner_email, "Rob" });
+    ASSERT_FALSE(unloadable);
+    EXPECT_EQ(*unloadable.error(), StoreError::CORRUPT_DATA);
     const GuardResult archive = scratch.begin_write();
     ASSERT_TRUE(archive);
     ASSERT_TRUE(players.delete_character(

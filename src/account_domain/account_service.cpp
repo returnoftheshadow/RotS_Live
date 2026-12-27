@@ -5,12 +5,15 @@
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/mailed_code.h"
 
+#include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
-#include <vector>
 
 namespace rots::account_domain {
 using persistence_dto::AccountRecord;
+using storage_ports::AccountStore;
+using storage_ports::ScanProblem;
 using storage_ports::StoreError;
 
 namespace {
@@ -52,6 +55,39 @@ namespace {
             return AccountError::CODE_EXHAUSTED;
         }
         return AccountError::CODE_INVALID;
+    }
+
+    // True when an account that was set aside may be the one at this address.
+    bool set_aside(const AccountStore::AccountScan& scan, std::string_view normalized_email)
+    {
+        return std::any_of(scan.problems.begin(), scan.problems.end(),
+            [normalized_email](const ScanProblem& problem) -> bool {
+                return problem.folder_email == normalized_email
+                    || problem.record_email == normalized_email;
+            });
+    }
+
+    // Returns a name for the address that no account in scan has, usable or not, or nothing when
+    // every candidate is taken.
+    std::optional<std::string> free_account_name(
+        const AccountStore::AccountScan& scan, std::string_view normalized_email)
+    {
+        std::set<std::string_view> taken_names;
+        for (const AccountRecord& account : scan.accounts) {
+            taken_names.insert(account.account_name);
+        }
+
+        for (const ScanProblem& problem : scan.problems) {
+            taken_names.insert(problem.account_name);
+        }
+
+        for (int sequence = 0; sequence < ACCOUNT_NAME_CANDIDATES; ++sequence) {
+            std::string candidate = account_name_candidate(normalized_email, sequence);
+            if (taken_names.count(candidate) == 0) {
+                return candidate;
+            }
+        }
+        return std::nullopt;
     }
 
     // Returns the code test that code_answers.h asks for. hasher must outlive it.
@@ -114,31 +150,6 @@ AccountResult<AccountRecord> AccountService::save(const AccountRecord& account)
     return AccountOutcome::success(account);
 }
 
-AccountResult<std::string> AccountService::free_account_name(
-    std::string_view normalized_email) const
-{
-    using NameResult = AccountResult<std::string>;
-    const storage_ports::StoreResult<std::vector<AccountRecord>> listed = services.accounts.list_all();
-    if (!listed) {
-        const AccountError error = storage_failure(*listed.error());
-        return NameResult::failure(error);
-    }
-
-    const std::vector<AccountRecord>& accounts = *listed.value();
-    std::set<std::string_view> taken_names;
-    for (const AccountRecord& account : accounts) {
-        taken_names.insert(account.account_name);
-    }
-
-    for (int sequence = 0; sequence < ACCOUNT_NAME_CANDIDATES; ++sequence) {
-        std::string candidate = account_name_candidate(normalized_email, sequence);
-        if (taken_names.count(candidate) == 0) {
-            return NameResult::success(std::move(candidate));
-        }
-    }
-    return NameResult::failure(AccountError::NO_NAME_AVAILABLE);
-}
-
 std::optional<AccountService::NewCode> AccountService::make_code()
 {
     const std::optional<std::string> digits = services.secrets.six_digit_code();
@@ -170,10 +181,20 @@ AccountResult<AccountRecord> AccountService::register_account(
         return AccountOutcome::failure(AccountError::INVALID_INPUT);
     }
 
+    const storage_ports::StoreResult<AccountStore::AccountScan> scan = services.accounts.scan_accounts();
+    if (!scan) {
+        const AccountError error = storage_failure(*scan.error());
+        return AccountOutcome::failure(error);
+    }
+
     const std::string key = normalize_identity(email);
-    const AccountResult<std::string> account_name = free_account_name(key);
+    if (set_aside(*scan.value(), key)) {
+        return AccountOutcome::failure(AccountError::STORAGE_FAILED);
+    }
+
+    const std::optional<std::string> account_name = free_account_name(*scan.value(), key);
     if (!account_name) {
-        return AccountOutcome::failure(*account_name.error());
+        return AccountOutcome::failure(AccountError::NO_NAME_AVAILABLE);
     }
 
     const std::optional<HashedSecret> secret = services.hasher.hash(password);
@@ -182,7 +203,7 @@ AccountResult<AccountRecord> AccountService::register_account(
     }
 
     AccountRecord account;
-    fill_new_account(account, *account_name.value(), key, secret->hash, secret->salt, now);
+    fill_new_account(account, *account_name, key, secret->hash, secret->salt, now);
     return save(account);
 }
 

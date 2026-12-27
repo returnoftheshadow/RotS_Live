@@ -80,9 +80,12 @@ public:
     // Creates an unverified account with a free name derived from the address. Reports
     // ALREADY_EXISTS before checking the password.
     //
-    // Reads every account to find a free name, so an unreadable account returns STORAGE_FAILED or
-    // RECOVERY_REQUIRED. Do not offer this to unauthenticated callers without limiting how often
-    // they may ask.
+    // An address is STORAGE_FAILED while the store has set aside an account that is filed under it
+    // or whose record gives it, because a new account could take that one's place. Other accounts
+    // that were set aside do not matter, but the names in their records stay taken.
+    //
+    // Reads every account to find a free name, so do not offer this to unauthenticated callers
+    // without limiting how often they may ask.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> register_account(
         std::string_view email, std::string_view password, std::int64_t now);
 
@@ -161,9 +164,6 @@ private:
     // Stores the account in a batch of its own and returns it.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> save(
         const persistence_dto::AccountRecord& account);
-    // Returns a name no stored account has.
-    [[nodiscard]] AccountResult<std::string> free_account_name(
-        std::string_view normalized_email) const;
     struct NewCode;
     // Makes a code and its hash, or returns nothing when either fails.
     [[nodiscard]] std::optional<NewCode> make_code();

@@ -58,9 +58,9 @@ dependencies.
 | `staff_codecs` | Decides how bans, boards, mail and kill records become file bytes and back, in the old formats and the new one. | The four codecs, their size limits, why a file was refused and where, the board list and its web pages | Offline |
 | `old_enchantments` | Decides which weapons saved before enchantments were recorded carry the enchant weapon spell. | `find_old_enchantment` | Yes |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
-| `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
+| `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError`, `ScanProblem` (a saved record that was set aside) | Offline |
 | `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `PlayerIdCounter`, `find_used_player_ids`, `scan_player_roster` (names and IDs a lib already uses) | Offline |
-| `character_repository` | Decides how a player's roster, character, belongings, vault and history stay in agreement. | Loading and committing a whole player, lookup by name, unique IDs | Offline |
+| `character_repository` | Decides how a player's roster, character, belongings, vault and history stay in agreement. | Loading and committing a whole player, lookup by name, taken names and IDs, the damaged records that staff must see | Offline |
 | `world_catalog` | Decides how authored world records become one compiled world under the server's boot rules. | `WorldCompiler`, `WorldCatalog`, `PrototypeCatalog` | Offline |
 | `catalog_exporters` | Decides how objects are chosen, grouped into catalogue tables and written as web pages. | Object tables, their selection and progress | Yes |
 | `legacy_archive` | Decides how a character's retired or replaced files are kept and brought back. | Archive bundles, restoring them | Yes |

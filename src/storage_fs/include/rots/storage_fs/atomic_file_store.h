@@ -37,6 +37,22 @@ struct DirectoryEntry {
     bool directory = false; // False for a regular file.
 };
 
+// What one entry of a surveyed folder is.
+enum class EntryKind {
+    FILE, // A regular file.
+    FOLDER, // A real folder.
+    LINK, // A symbolic link, wherever it points.
+    OTHER, // Something else, such as a device or a pipe.
+    RESERVATION, // Left by an unfinished commit. Its key, the target's, cannot be written.
+    UNKNOWN // The system would not say.
+};
+
+// One entry of a surveyed folder. Its name can be one the store refuses.
+struct SurveyedEntry {
+    std::filesystem::path key; // Relative to the store root.
+    EntryKind kind = EntryKind::UNKNOWN; // Found without following a link.
+};
+
 // How to treat scratch directories while listing a bounded inventory.
 enum class ReservationPolicy {
     REJECT, // Refuse an unfinished transaction during preflight or normal verification.
@@ -102,6 +118,11 @@ public:
     // A missing directory is NOT_FOUND. One entry with an invalid name or type fails the whole
     // listing.
     [[nodiscard]] storage_ports::StoreResult<std::vector<DirectoryEntry>> list(
+        const std::filesystem::path& directory = { }) const;
+    // Return every immediate child sorted by key, for a caller that reports what list would refuse.
+    // Nothing is left out: hidden entries, links, reservations and names the store refuses are all
+    // there. Follows no link. Fails as list does when the directory itself cannot be listed.
+    [[nodiscard]] storage_ports::StoreResult<std::vector<SurveyedEntry>> survey(
         const std::filesystem::path& directory = { }) const;
     // Strict inventory for offline snapshots. Reject more than max_children immediate entries
     // with CORRUPT_DATA. Reservations always count toward the limit and normally fail with
