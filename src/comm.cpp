@@ -198,8 +198,7 @@ bool parse_random_seed_value(
 
 namespace {
 
-// Whether the first `stored_length` bytes of `buffer` end in '\n' or '\r'; false when nothing is
-// stored.
+// Whether text ends in '\n' or '\r'; false when it is empty.
 bool ends_with_newline(std::string_view text)
 {
     return !text.empty() && ISNEWL(text.back());
@@ -1669,9 +1668,8 @@ void write_to_q(char* txt, struct txt_q* queue)
     ++queue->line_count;
 }
 
-int clear_queue_after(txt_q& queue, int lines_to_keep)
+void clear_queue_after(txt_q& queue, int lines_to_keep)
 {
-    int lines_removed = 0;
     txt_block** link = &queue.head;
     queue.tail = nullptr;
     for (int line = 0; line < lines_to_keep && *link != nullptr; ++line) {
@@ -1682,10 +1680,8 @@ int clear_queue_after(txt_q& queue, int lines_to_keep)
         txt_block* removed_line = *link;
         *link = removed_line->next;
         put_to_txt_block_pool(removed_line);
-        ++lines_removed;
+        --queue.line_count;
     }
-    queue.line_count -= lines_removed;
-    return lines_removed;
 }
 
 void stop_ignoring_input_after_burst(descriptor_data& connection)
@@ -2178,6 +2174,30 @@ bool copy_typed_line(std::string_view typed, char* line)
     return false;
 }
 
+// Acts on too many lines waiting in t->input. In the game all but the next few are cleared, the
+// player is told, and the rest of the burst is ignored. Before the game the connection has to
+// close: returns false after telling the player so.
+bool limit_waiting_lines(descriptor_data* t)
+{
+    if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
+        log(("Too many lines waiting before the game, closing the connection from "
+            + std::string(t->host))
+                .c_str());
+        write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
+        return false;
+    }
+    if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
+        clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
+        t->ignoring_burst = true;
+        // The pulse that clears counts as part of the burst, however it was split.
+        t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
+        const std::string notice = "More than " + std::to_string(MAX_LINES_WAITING_IN_GAME)
+            + " commands waiting: most cleared. Pause before typing more.\n\r";
+        SEND_TO_Q(notice.c_str(), t);
+    }
+    return true;
+}
+
 // Queues typed, one line without its Enter, into t->input with !/^ history in the game, command
 // logging and snooping. was_cut says the line filled the buffer before its Enter arrived. Returns
 // false when the caller must close the connection: a write error, or too many lines waiting
@@ -2235,21 +2255,8 @@ bool take_typed_line(descriptor_data* t, std::string_view typed, bool was_cut)
 
     if (!correction_refused && !ignored) {
         write_to_q(tmp, &t->input);
-        if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
-            log(("Too many lines waiting before the game, closing the connection from "
-                + std::string(t->host))
-                    .c_str());
-            write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
+        if (!limit_waiting_lines(t)) {
             return false;
-        }
-        if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
-            const int lines_cleared = clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
-            t->ignoring_burst = true;
-            // The pulse that clears counts as part of the burst, however it was split.
-            t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
-            const std::string notice = "Too many commands at once: " + std::to_string(lines_cleared)
-                + " cleared. Pause a moment before typing more.\n\r";
-            SEND_TO_Q(notice.c_str(), t);
         }
     }
 
@@ -2279,7 +2286,7 @@ bool take_typed_line(descriptor_data* t, std::string_view typed, bool was_cut)
 
 // Takes text that has just been read: queues each line it finishes, in order, and keeps the
 // unfinished one at its end in t->buf. A line too long for t->buf is cut, and dropped up to its
-// Enter however much later that arrives. Sets took_line when it queued a line. Returns false when
+// Enter however much later that arrives. Sets took_line when a line arrived. Returns false when
 // the caller must close the connection.
 bool take_typed_text(descriptor_data* t, std::string_view text, bool& took_line)
 {
@@ -2322,8 +2329,9 @@ bool take_typed_text(descriptor_data* t, std::string_view text, bool& took_line)
 
 // Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues each
 // complete line into t->input as it arrives (take_typed_line()).
-// Returns 1 if a line was queued, 0 if no newline arrived yet, -1 on EOF, read error or too many
-// lines waiting before the game, when the caller closes the connection.
+// Returns 1 if a line arrived, even one that was refused or ignored, 0 if none was finished yet, and
+// -1 on EOF, read error or too many lines waiting before the game, when the caller closes the
+// connection.
 int process_input(struct descriptor_data* t)
 {
     if (!t->descriptor)

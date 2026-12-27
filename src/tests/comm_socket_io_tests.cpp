@@ -4,6 +4,7 @@
 #include "../structs.h"
 #include "../utils.h"
 
+#include "scoped_command_log.h"
 #include "scripted_socket.h"
 #include "temporary_working_directory.h"
 
@@ -18,7 +19,6 @@
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
 void flush_queues(struct descriptor_data* descriptor);
-extern int iCommands;
 
 namespace {
 
@@ -543,29 +543,9 @@ TEST(ProcessInput, ShowsWhatIsKeptOfALineThatIsTooLongInTheGame)
 // Tests that send many lines: process_input() reopens its command log every 200 lines, so these
 // tests give it one in a temporary folder.
 class ProcessInputLineLimit : public ::testing::Test {
-protected:
-    void SetUp() override
-    {
-        m_previous_command_log = fpCommand;
-        m_previous_command_count = iCommands;
-        fpCommand = std::fopen("last_cmds", "w");
-        ASSERT_NE(fpCommand, nullptr);
-        iCommands = 0;
-    }
-
-    void TearDown() override
-    {
-        if (fpCommand != nullptr) {
-            std::fclose(fpCommand);
-        }
-        fpCommand = m_previous_command_log;
-        iCommands = m_previous_command_count;
-    }
-
 private:
     rots_tests::TemporaryWorkingDirectory m_folder;
-    FILE* m_previous_command_log = nullptr;
-    int m_previous_command_count = 0;
+    rots_tests::ScopedCommandLog m_command_log { "last_cmds" };
 };
 
 // <line_count> one-letter lines, as a client sends them.
@@ -661,7 +641,7 @@ TEST_F(ProcessInputLineLimit, ClearsAllButTheNextLinesAndIgnoresTheRestOfTheBurs
     EXPECT_EQ(connection.next_queued_line(), "step 2");
     EXPECT_EQ(connection.next_queued_line(), "");
     EXPECT_STREQ(connection.descriptor.output,
-        "Too many commands at once: 299 cleared. Pause a moment before typing more.\n\r");
+        "More than 300 commands waiting: most cleared. Pause before typing more.\n\r");
 }
 
 TEST_F(ProcessInputLineLimit, IgnoresABurstThatKeepsArrivingAfterAClear)
@@ -815,7 +795,7 @@ TEST(ClearQueueAfter, KeepsTheFirstLinesAndTakesNewOnes)
             write_to_q(line.data(), &queue);
         }
 
-        EXPECT_EQ(clear_queue_after(queue, clear_case.lines_to_keep), clear_case.lines_removed);
+        clear_queue_after(queue, clear_case.lines_to_keep);
 
         const int lines_kept = clear_case.lines_queued - clear_case.lines_removed;
         EXPECT_EQ(queue.line_count, lines_kept);
@@ -1013,7 +993,7 @@ TEST_F(ProcessInputLineLimit, ClearsAPasteBiggerThanTheBufferThatIsOverTheLimit)
 
     EXPECT_EQ(take_queued_lines(connection), (Lines { rows[0], rows[1] }));
     EXPECT_STREQ(connection.descriptor.output,
-        "Too many commands at once: 299 cleared. Pause a moment before typing more.\n\r");
+        "More than 300 commands waiting: most cleared. Pause before typing more.\n\r");
 }
 
 TEST_F(ProcessInputLineLimit, ReadsTheSameLinesWhereverALineThatIsTooLongIsSplit)

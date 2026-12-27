@@ -19,7 +19,7 @@ MAGE = custom_mage(level=30, load_room=world.ROOM_ARENA_CENTRE)
 BURST_COMMAND_COUNT = 350
 
 # What the player is told when the waiting commands are cleared (process_input, comm.cpp).
-COMMANDS_CLEARED_NOTICE = "Too many commands at once: 299 cleared. Pause a moment before typing more."
+COMMANDS_CLEARED_NOTICE = "More than 300 commands waiting: most cleared. Pause before typing more."
 
 # Time for the two kept commands to run, and for any command that should not run to show itself. Also
 # more than enough for the server to read a paste.

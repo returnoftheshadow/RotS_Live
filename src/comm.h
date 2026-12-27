@@ -146,8 +146,8 @@ inline constexpr int LINES_KEPT_WHEN_CLEARED = 2;
 // How many lines in two pulses, half a second, are a burst rather than someone typing. Two, because
 // the game often reads a steady stream only every other pulse (wait_for_next_pulse()).
 inline constexpr int BURST_LINES_IN_TWO_PULSES = 6;
-// Removes every line of queue after the first lines_to_keep and returns how many it removed.
-int clear_queue_after(txt_q& queue, int lines_to_keep);
+// Removes every line of queue after the first lines_to_keep.
+void clear_queue_after(txt_q& queue, int lines_to_keep);
 // Lets connection's lines count again once two pulses bring too few to be the rest of a burst.
 // Called once a pulse, after the pulse's input has been read.
 void stop_ignoring_input_after_burst(descriptor_data& connection);
