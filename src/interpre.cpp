@@ -3550,6 +3550,26 @@ static int begin_creation_appearance_prompts(struct descriptor_data* d)
     return CON_COLOR;
 }
 
+// Why name may not be a new character's name, in words for the player, or nothing if it may be.
+// The words never name the forbidden word that matched: staff keep that list.
+static std::optional<std::string> new_character_name_refusal(const std::string& name)
+{
+    // fill_word lowercases the text it is given; valid_name logs the name as typed.
+    std::string lowercased_name = name;
+    if (fill_word(lowercased_name.data())) {
+        return "That word cannot be used as a character name.";
+    }
+    std::string checked_name = name;
+    if (valid_name(checked_name.data())) {
+        return std::nullopt;
+    }
+    if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
+        return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
+            + std::to_string(MAX_NAME_LENGTH) + " letters long.";
+    }
+    return "That name contains a word that is not allowed, or is already used for something in the game.";
+}
+
 // Advances the login, account, character-creation, and menu state machine for d.
 // Bug: passes signed char to isspace in multiple states (UB on Latin-1).
 void nanny(struct descriptor_data* d, char* arg)
@@ -3628,7 +3648,8 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            if (fill_word(strcpy(buf, GET_NAME(d->character))) || !valid_name(GET_NAME(d->character))) {
+            // Checked again because the list of forbidden words may have changed since the name was typed.
+            if (new_character_name_refusal(GET_NAME(d->character))) {
                 SEND_TO_Q("Illegal name, please try another: ", d);
                 RELEASE(GET_NAME(d->character));
                 d->character->player.name = 0;
@@ -4438,6 +4459,11 @@ void nanny(struct descriptor_data* d, char* arg)
 
         if ((player_i = load_char(tmp_name, &tmp_store)) > -1 && !IS_SET(tmp_store.specials2.act, PLR_DELETED)) {
             SEND_TO_Q("That character name is already in use.\n\rNew character name: ", d);
+            return;
+        }
+
+        if (const std::optional<std::string> refusal = new_character_name_refusal(tmp_name)) {
+            SEND_TO_Q((*refusal + "\n\rNew character name: ").c_str(), d);
             return;
         }
 

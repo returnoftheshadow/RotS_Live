@@ -19,6 +19,7 @@
 #include <system_error>
 
 extern struct char_data* mob_proto;
+extern struct obj_data* obj_proto;
 extern int r_mortal_start_room[];
 extern long top_idnum;
 extern int top_of_mobt;
@@ -49,8 +50,10 @@ constexpr std::string_view ACCOUNT_MENU_PROMPT = "Choice: ";
 constexpr std::string_view CREATION_CANCELLED = "New character creation cancelled.";
 // What a creation undone after a storage failure says.
 constexpr std::string_view CREATION_ROLLED_BACK = "the new character was rolled back";
-// What a refused name is answered with at the name's confirmation.
+// What a name refused at its confirmation is answered with.
 constexpr std::string_view ILLEGAL_NAME = "Illegal name, please try another: ";
+// What asks for another name after one refused as soon as it is typed.
+constexpr std::string_view NEW_NAME_PROMPT = "\n\rNew character name: ";
 
 // Whether output holds text.
 bool contains(std::string_view output, std::string_view text)
@@ -279,31 +282,46 @@ TEST_F(CharacterCreationTest, ACustomClassThatFinishesCreationKeepsTheStateOfARe
 
 namespace {
 
-// One name the game refuses once the player has confirmed it.
-struct RefusedName {
-    // What the test is called for this name.
-    const char* reason;
-    // The name the player types.
-    const char* name;
-};
+// A name with a forbidden word in it, and that word.
+constexpr char FORBIDDEN_NAME[] = "Gloringdale";
+constexpr char FORBIDDEN_WORD[] = "dale";
+// What a filler word is refused with.
+constexpr char FILLER_WORD_REFUSAL[] = "That word cannot be used as a character name.";
+// What a name that is too short or too long is refused with.
+constexpr char LENGTH_REFUSAL[] = "Character names must be 3 to 12 letters long.";
+// What a name with a forbidden word is refused with, and one a mob or an object answers to.
+constexpr char FORBIDDEN_REFUSAL[] = "That name contains a word that is not allowed, or is already used for something in the game.";
 
-// A filler word, a name holding a forbidden word, and a mob's name.
-constexpr RefusedName REFUSED_NAMES[] = {
-    { "FillerWord", "The" },
-    { "ForbiddenWord", "Gloringdale" },
-    { "MobName", "Bystander" },
-};
-
-// Creation in a game whose forbidden words include "dale" and whose only mob is a bystander.
-class RefusedNameTest : public CharacterCreationTest, public ::testing::WithParamInterface<RefusedName> {
+// Creation in a game with one mob, a bystander, and one kind of object, a lantern.
+class DisallowedNameTest : public CharacterCreationTest {
 protected:
     void SetUp() override
     {
         ASSERT_NO_FATAL_FAILURE(CharacterCreationTest::SetUp());
-        std::ofstream forbidden_words(XNAME_FILE);
-        forbidden_words << "dale\n";
-        ASSERT_TRUE(forbidden_words.good()) << "Could not write " << XNAME_FILE;
+        ASSERT_NO_FATAL_FAILURE(forbid_word("placeholder"));
         bystander.player.name = bystander_keywords.data();
+        lantern.name = lantern_keywords.data();
+    }
+
+    // Makes word the only forbidden word. The name checks also skip every other rule without a list.
+    static void forbid_word(std::string_view word)
+    {
+        std::ofstream forbidden_words(XNAME_FILE, std::ios::trunc);
+        forbidden_words << word << '\n';
+        forbidden_words.close();
+        ASSERT_TRUE(forbidden_words.good()) << "Could not write " << XNAME_FILE;
+    }
+
+    // Checks that connection, still signed in, can go on to create a character named NEW_NAME.
+    static void expect_accepts_another_name(TestConnection& connection)
+    {
+        connection.send(NEW_NAME);
+        EXPECT_EQ(connection.state(), CON_NMECNF) << connection.output();
+        connection.send("y");
+        EXPECT_EQ(connection.state(), CON_QSEX) << connection.output();
+        EXPECT_STREQ(connection.descriptor().account_name, ACCOUNT_NAME);
+        ASSERT_NE(connection.character(), nullptr);
+        EXPECT_STREQ(GET_NAME(connection.character()), "Legolas");
     }
 
     // The keywords players know the mob by.
@@ -311,32 +329,65 @@ protected:
     // The game's only mob prototype.
     char_data bystander { };
     rots_tests::ScopedGlobal<char_data*> only_mob { mob_proto, &bystander };
-    // How many prototypes the name check reads.
+    // How many mob prototypes the name check reads.
     rots_tests::ScopedGlobal<int> mob_count { top_of_mobt, 1 };
-    // No object prototypes, whose names are refused too.
-    rots_tests::ScopedGlobal<int> no_objects { top_of_objt, 0 };
+    // The keywords players know the object by.
+    std::string lantern_keywords { "lantern brass" };
+    // The game's only object prototype.
+    obj_data lantern { };
+    rots_tests::ScopedGlobal<obj_data*> only_object { obj_proto, &lantern };
+    // How many object prototypes the name check reads.
+    rots_tests::ScopedGlobal<int> object_count { top_of_objt, 1 };
 };
+
+// One name the game does not allow, and why.
+struct DisallowedName {
+    // What the test is called for this name.
+    const char* rule;
+    // The name the player types.
+    const char* name;
+    // What the player reads.
+    const char* refusal;
+};
+
+// One name for each rule.
+constexpr DisallowedName DISALLOWED_NAMES[] = {
+    { "FillerWord", "The", FILLER_WORD_REFUSAL },
+    { "ForbiddenWord", FORBIDDEN_NAME, FORBIDDEN_REFUSAL },
+    { "ReservedWord", "All", FORBIDDEN_REFUSAL },
+    { "MobName", "Bystander", FORBIDDEN_REFUSAL },
+    { "ObjectName", "Lantern", FORBIDDEN_REFUSAL },
+    { "TooShort", "Bo", LENGTH_REFUSAL },
+    { "TooLong", "Celebrindalon", LENGTH_REFUSAL },
+};
+
+class DisallowedNameRuleTest : public DisallowedNameTest, public ::testing::WithParamInterface<DisallowedName> { };
 
 } // namespace
 
-TEST_P(RefusedNameTest, IsFollowedByAnotherNameWithoutSigningOut)
+TEST_P(DisallowedNameRuleTest, IsRefusedAsSoonAsItIsTypedAndNotOfferedForConfirmation)
 {
-    ASSERT_NO_FATAL_FAILURE(offer_name(connection, GetParam().name));
+    ASSERT_NO_FATAL_FAILURE(forbid_word(FORBIDDEN_WORD));
+    connection.send(CREATE_CHARACTER_CHOICE);
+
+    connection.send(GetParam().name);
+
+    EXPECT_EQ(connection.state(), CON_ACCTNEWCHAR);
+    EXPECT_EQ(connection.output(), std::string(GetParam().refusal).append(NEW_NAME_PROMPT));
+    expect_accepts_another_name(connection);
+}
+
+INSTANTIATE_TEST_SUITE_P(CharacterCreation, DisallowedNameRuleTest, ::testing::ValuesIn(DISALLOWED_NAMES),
+    [](const ::testing::TestParamInfo<DisallowedName>& disallowed) -> std::string { return disallowed.param.rule; });
+
+TEST_F(DisallowedNameTest, ANameForbiddenSinceItWasTypedIsRefusedAtItsConfirmationWithoutSigningOut)
+{
+    ASSERT_NO_FATAL_FAILURE(offer_name(connection, FORBIDDEN_NAME));
+    ASSERT_NO_FATAL_FAILURE(forbid_word(FORBIDDEN_WORD));
 
     connection.send("y");
 
     EXPECT_EQ(connection.output(), ILLEGAL_NAME);
     EXPECT_EQ(connection.state(), CON_ACCTNEWCHAR);
-    EXPECT_STREQ(connection.descriptor().account_name, ACCOUNT_NAME);
-
-    connection.send(NEW_NAME);
-    EXPECT_EQ(connection.state(), CON_NMECNF) << connection.output();
-    connection.send("y");
-    EXPECT_EQ(connection.state(), CON_QSEX) << connection.output();
-    EXPECT_STREQ(connection.descriptor().account_name, ACCOUNT_NAME);
-    ASSERT_NE(connection.character(), nullptr);
-    EXPECT_STREQ(GET_NAME(connection.character()), "Legolas");
+    expect_accepts_another_name(connection);
 }
-
-INSTANTIATE_TEST_SUITE_P(CharacterCreation, RefusedNameTest, ::testing::ValuesIn(REFUSED_NAMES),
-    [](const ::testing::TestParamInfo<RefusedName>& refused_name) -> std::string { return refused_name.param.reason; });
