@@ -334,6 +334,36 @@ TEST_F(LoginEntryTest, SelectingASwitchedImmortalReconnectsToTheOriginalBody)
     }
 }
 
+// The mob is left without a connection, which a snooper leaving later used to read.
+TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyEndsASnoopOfTheMob)
+{
+    ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));
+    char_data* original_body = create_character_in_game("gandalf", 95, 9595);
+    place_in_room(*original_body, LOAD_ROOM_RNUM);
+    char_data* mob = create_mob();
+    place_in_room(*mob, LOAD_ROOM_RNUM);
+    TestConnection switched_connection(CON_PLYNG);
+    switched_connection.descriptor().character = mob;
+    switched_connection.descriptor().original = original_body;
+    mob->desc = &switched_connection.descriptor();
+    TestConnection snooper_connection(CON_PLYNG);
+    char_data* snooper = create_character_in_game("elrond", 97, 9797);
+    place_in_room(*snooper, LOAD_ROOM_RNUM);
+    snooper_connection.descriptor().character = snooper;
+    snooper->desc = &snooper_connection.descriptor();
+    snooper_connection.descriptor().snoop.snooping = mob;
+    switched_connection.descriptor().snoop.snoop_by = snooper;
+
+    connection.send("gandalf");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG);
+    ASSERT_EQ(mob->desc, nullptr);
+    EXPECT_EQ(snooper_connection.descriptor().snoop.snooping, nullptr);
+    EXPECT_EQ(switched_connection.descriptor().snoop.snoop_by, nullptr);
+    EXPECT_EQ(snooper_connection.output(), "Your victim is no longer among us.\n\r");
+    free_char(mob);
+}
+
 TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyRemovesItsLinkDeadConnection)
 {
     ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));

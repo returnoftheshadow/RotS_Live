@@ -1454,6 +1454,7 @@ ACMD(do_return)
         return;
     } else {
         send_to_char("You return to your original body.\n\r", ch);
+        end_snoops(*ch->desc);
 
         ch->desc->character = ch->desc->original;
         ch->desc->original = 0;

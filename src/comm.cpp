@@ -2418,6 +2418,22 @@ void close_sockets(SocketType s)
     rots_net::close_socket(s);
 }
 
+void end_snoops(descriptor_data& connection)
+{
+    const char_data* snooped = connection.snoop.snooping;
+    if (snooped != nullptr && snooped->desc != nullptr) {
+        snooped->desc->snoop.snoop_by = nullptr;
+    }
+    connection.snoop.snooping = nullptr;
+
+    char_data* snooper = connection.snoop.snoop_by;
+    if (snooper != nullptr && snooper->desc != nullptr) {
+        send_to_char("Your victim is no longer among us.\n\r", snooper);
+        snooper->desc->snoop.snooping = nullptr;
+    }
+    connection.snoop.snoop_by = nullptr;
+}
+
 void close_socket(descriptor_data* conn_descriptor, int drop_all)
 {
     descriptor_data* tmp;
@@ -2451,18 +2467,7 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
         --maxdesc;
     }
 
-    // Clear snoop links.
-    // Bug: dereferences snooping->desc and snoop_by->desc without checking for null.
-    if (conn_descriptor->snoop.snooping) {
-        conn_descriptor->snoop.snooping->desc->snoop.snoop_by = 0;
-        // A link-dead connection is closed a second time, when its player returns.
-        conn_descriptor->snoop.snooping = nullptr;
-    }
-    if (conn_descriptor->snoop.snoop_by) {
-        send_to_char("Your victim is no longer among us.\n\r", conn_descriptor->snoop.snoop_by);
-        conn_descriptor->snoop.snoop_by->desc->snoop.snooping = 0;
-        conn_descriptor->snoop.snoop_by = nullptr;
-    }
+    end_snoops(*conn_descriptor);
 
     if (conn_descriptor->character) {
         if (conn_descriptor->connected == CON_PLYNG) {

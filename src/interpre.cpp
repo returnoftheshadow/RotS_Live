@@ -2951,6 +2951,7 @@ static bool reconnect_to_switched_body(descriptor_data& connection)
         }
 
         SEND_TO_Q("Disconnecting.", switched_connection);
+        end_snoops(*switched_connection);
         free_char(connection.character);
         connection.character = switched_connection->original;
         connection.character->desc = &connection;

@@ -2146,16 +2146,7 @@ void extract_char(struct char_data* ch, int new_room)
     abort_delay(ch);
 
     if (ch->desc) {
-        /* Forget snooping */
-        if (ch->desc->snoop.snooping)
-            ch->desc->snoop.snooping->desc->snoop.snoop_by = 0;
-
-        if (ch->desc->snoop.snoop_by) {
-            send_to_char("Your victim is no longer among us.\n\r",
-                ch->desc->snoop.snoop_by);
-            ch->desc->snoop.snoop_by->desc->snoop.snooping = 0;
-        }
-        ch->desc->snoop.snooping = ch->desc->snoop.snoop_by = 0;
+        end_snoops(*ch->desc);
     }
 
     if (ch->carrying) {
