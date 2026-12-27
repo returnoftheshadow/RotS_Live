@@ -491,6 +491,24 @@ std::string damage_row_for_one_hit(const std::string& label)
 
 } // namespace
 
+// Attacks that all missed do no damage at all; the share used to be shown as "-nan%".
+TEST(DamageReports, NoDamageAtAllIsShownAsNoShareOfIt)
+{
+    char name[] = "Aragorn";
+    char_data attacker {};
+    attacker.player.name = name;
+    player_damage_details player_report;
+    player_report.add_damage(TYPE_SLASH, 0);
+    group_damaga_data group_report;
+    group_report.add_damage(&attacker, 0);
+
+    const std::string player_text = player_report.get_damage_report(&attacker);
+    const std::string group_text = group_report.get_damage_report();
+
+    EXPECT_NE(player_text.find("> 0.00% of damage"), std::string::npos) << player_text;
+    EXPECT_NE(group_text.find("> 0.00% of group damage"), std::string::npos) << group_text;
+}
+
 TEST(DamageReports, AnUnnamedAttackTypeGetsANumberedLabel)
 {
     player_damage_details player_report;

@@ -1303,6 +1303,16 @@ std::string wild_fighting_data::to_string(char_data& character) const
 //============================================================================
 // Damage reporting stuff!
 //============================================================================
+// The share damage has of total_damage, in percent. None when nothing hit for any damage.
+static double percent_of_total(long damage, long total_damage)
+{
+    if (total_damage == 0) {
+        return 0.0;
+    }
+    return damage / static_cast<double>(total_damage) * 100;
+}
+
+//============================================================================
 std::string player_damage_details::get_damage_report(const char_data* character) const
 {
     typedef std::map<int, damage_details>::const_iterator map_iter;
@@ -1358,8 +1368,7 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         message_writer << std::fixed;
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage() << "> ";
-        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
-        message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
+        message_writer << percent_of_total(details.get_total_damage(), total_damage_dealt);
         message_writer << "% of damage";
         message_writer << std::endl;
     }
@@ -1409,8 +1418,7 @@ std::string group_damaga_data::get_damage_report() const
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage();
         message_writer << ", DPS: " << details.get_dps() << "> ";
-        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
-        message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
+        message_writer << percent_of_total(details.get_total_damage(), total_damage_dealt);
         message_writer << "% of group damage";
         message_writer << std::endl;
     }
