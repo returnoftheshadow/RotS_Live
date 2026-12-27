@@ -391,3 +391,15 @@ TEST_F(DisallowedNameTest, ANameForbiddenSinceItWasTypedIsRefusedAtItsConfirmati
     EXPECT_EQ(connection.state(), CON_ACCTNEWCHAR);
     expect_accepts_another_name(connection);
 }
+
+// The name check copies the name into a buffer sized for the longest one; an overrun shows only
+// under AddressSanitizer.
+TEST_F(DisallowedNameTest, TheShortestAndTheLongestNamesAreOfferedForConfirmation)
+{
+    for (const std::string_view name : { "Bor", "Celebrindalo" }) {
+        TestConnection creating_connection(CON_ACCTMENU);
+        ASSERT_NO_FATAL_FAILURE(offer_name(creating_connection, name));
+        creating_connection.send("y");
+        EXPECT_EQ(creating_connection.state(), CON_QSEX) << creating_connection.output();
+    }
+}

@@ -293,13 +293,11 @@ void clear_invalid_list(void);
 // Validates a proposed player character name against length limits, the reserved name
 // "all", disallowed substrings in XNAME_FILE, and mobile/object prototype keywords.
 // Returns 1 if valid (or if XNAME_FILE cannot be opened), 0 if rejected.
-// Bug: tempname has size MAX_NAME_LENGTH without room for NUL; when
-// strlen(newname) == MAX_NAME_LENGTH, tempname[i] = 0 writes 1 byte past the buffer.
 int valid_name(char* newname)
 {
     int i;
     char* cptr;
-    char tempname[MAX_NAME_LENGTH];
+    char tempname[MAX_NAME_LENGTH + 1];
 
     // Reload on every check so XNAME_FILE edits take effect without rebooting.
     read_invalid_list();
