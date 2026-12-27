@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -91,9 +92,9 @@ private:
 class TypingPlayer {
 public:
     explicit TypingPlayer(const char* name)
+        : player_name(name)
     {
         character.player.name = player_name.data();
-        std::snprintf(player_name.data(), player_name.size(), "%s", name);
         character.desc = &descriptor;
         descriptor.character = &character;
         descriptor.connected = CON_PLYNG;
@@ -116,17 +117,17 @@ public:
     // The line last_cmds gets for something this player typed.
     [[nodiscard]] std::string logged(const std::string& line) const
     {
-        char expected[MAX_INPUT_LENGTH] = {};
-        std::snprintf(expected, sizeof(expected), "%3d %-16s: %s\n", static_cast<int>(socket.handle()),
-            player_name.data(), line.c_str());
-        return expected;
+        std::array<char, 1024> expected { };
+        std::snprintf(expected.data(), expected.size(), "%3d %-16s: %s\n", static_cast<int>(socket.handle()),
+            player_name.c_str(), line.c_str());
+        return expected.data();
     }
 
     descriptor_data descriptor {};
 
 private:
     ScriptedSocket socket;
-    std::array<char, 32> player_name {};
+    std::string player_name;
     char_data character {};
 };
 
@@ -262,6 +263,31 @@ TEST_F(ServerLogTest, LastCommandsStartsOverAfterTwoHundredLines)
 
     player.type("quit");
     EXPECT_EQ(last_commands(), player.logged("quit"));
+}
+
+TEST_F(ServerLogTest, LastCommandsKeepsALongNameAndALongLineWhole)
+{
+    // A switched immortal plays under the mob's description, which can be longer than any name.
+    const std::string description = "a very old and weather-beaten statue of a forgotten king of Arnor";
+    const std::string longest_line(MAX_INPUT_LENGTH - 3, 'x');
+    TypingPlayer player(description.c_str());
+    player.type(longest_line);
+    player.type("look");
+
+    EXPECT_EQ(last_commands(), player.logged(longest_line) + player.logged("look"));
+}
+
+TEST_F(ServerLogTest, ErrorsReadAsPerrorWritesThem)
+{
+    testing::internal::CaptureStderr();
+    errno = ENOENT;
+    perror("Accept");
+    const std::string expected = testing::internal::GetCapturedStderr();
+
+    testing::internal::CaptureStderr();
+    errno = ENOENT;
+    write_error_to_server_log("Accept");
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), expected);
 }
 
 TEST_F(ServerLogTest, BackgroundLogIsOffUnlessItIsTurnedOnAndWaitsForAReboot)

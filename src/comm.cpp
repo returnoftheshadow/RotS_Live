@@ -282,7 +282,7 @@ int finish_proxy_header_if_ready(descriptor_data* descriptor)
         if (rots_net::error_is_would_block(read_error))
             return 0;
 
-        perror("reading proxy header");
+        write_error_to_server_log("reading proxy header");
         return -1;
     }
 
@@ -514,12 +514,23 @@ ACMD(do_cast);
 SPECIAL(intelligent);
 char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", "\r-\r", "\r/\r" };
 
+// The longest a crash handler may take while a second thread runs: the wait for the log's last
+// lines, and as long again for the backtrace.
+constexpr unsigned int CRASH_HANDLER_SECONDS = 10;
+
 void sigsegv_handler(int sig)
 {
     void* array[10];
     size_t size;
 
-    finish_background_log_in_signal_handler();
+    const bool has_second_thread = background_log_is_on();
+    if (has_second_thread) {
+        // The disk may never take the last lines, and the restart script waits for this program to
+        // end: SIGALRM ends it if this handler does not.
+        signal(SIGALRM, SIG_DFL);
+        alarm(CRASH_HANDLER_SECONDS);
+        finish_background_log_in_signal_handler();
+    }
 
     // get void*'s for all entries on the stack
     size = backtrace(array, 10);
@@ -527,6 +538,11 @@ void sigsegv_handler(int sig)
     // print out all the frames to stderr
     fprintf(stderr, "Error: signal %d:\n", sig);
     backtrace_symbols_fd(array, size, STDERR_FILENO);
+    if (has_second_thread) {
+        // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
+        // second thread, malloc() takes a lock that this thread then still holds.
+        std::_Exit(1);
+    }
     exit(1);
 }
 
@@ -1097,15 +1113,15 @@ static bool wait_for_next_pulse(SocketType s, int signal_mask,
     if (select(maxdesc + 1, &input_set, &output_set, &exception_set, &null_time) < 0) {
         const int select_error = rots_net::last_error();
         if (!rots_net::error_is_interrupted(select_error)) {
-            perror("Select poll");
+            write_error_to_server_log("Select poll");
             return false;
         }
     }
 
     // Cut short, within STOP_POLL_INTERVAL, only by a stop that reaches the process during
-    // the wait: SIGINT, which the mask lets through, or any stop the harness's input thread
-    // receives. The mask holds SIGTERM and SIGHUP back through the wait, so on the production
-    // server those are acted on below, within one pulse.
+    // the wait: SIGINT, which the mask lets through, or any stop that another thread receives,
+    // the harness's input thread or the background log's. With neither, the mask holds SIGTERM and
+    // SIGHUP back through the wait, and those are acted on below, within one pulse.
     sleep_unless_stop_requested(time_left);
 
     // Delivers the signals the mask held back, then acts on every signal recorded since the
@@ -1122,7 +1138,7 @@ static void accept_new_connection(SocketType s, const fd_set& input_set)
     if (FD_ISSET(s, &input_set)) {
         if (pnew_descriptor(s) == 0)
         {
-            perror("Pnew connection");
+            write_error_to_server_log("Pnew connection");
         }
     }
 }
@@ -1755,16 +1771,16 @@ SocketType pnew_connection(SocketType s)
     i = sizeof(isa);
     t = accept(s, (struct sockaddr*)(&isa), &i);
     if (!rots_net::is_valid_socket(t)) {
-        perror("Accept");
+        write_error_to_server_log("Accept");
         return (0);
     }
 
     if (!rots_net::set_tcp_nodelay(t)) {
-        perror("setsockopt TCP_NODELAY");
+        write_error_to_server_log("setsockopt TCP_NODELAY");
     }
 
     if (!rots_net::set_keepalive(t)) {
-        perror("setsockopt KEEPALIVE");
+        write_error_to_server_log("setsockopt KEEPALIVE");
     }
 
     // SocketType is a 64-bit unsigned handle on 64-bit Windows, so it is widened to print.
@@ -1823,7 +1839,7 @@ SocketType pnew_descriptor(SocketType s)
         err = getpeername(desc, (struct sockaddr*)&sock, &size);
 
         if (err < 0)
-            perror("getpeername");
+            write_error_to_server_log("getpeername");
     }
 
     if (err < 0) {
@@ -2063,7 +2079,7 @@ int write_to_descriptor(SocketType desc, const char* text, std::size_t length)
                     // retries next pulse. Mid-write EAGAIN (sofar > 0) falls through to -1.
                     return -2;
                 }
-                perror("Write to socket");
+                write_error_to_server_log("Write to socket");
                 return (-1);
             }
             sofar += static_cast<std::size_t>(thisround);
@@ -2104,6 +2120,17 @@ void break_spell(struct char_data* ch)
     // send_to_char("Minor problem in break_spell. Please notify imps. :)\n\r",
     //		 ch);
     //  }
+}
+
+// The line last_cmds keeps of something typed. A switched immortal's name is the mob's, of any length.
+static std::string last_command_line(int connection, const char* name, const char* typed)
+{
+    constexpr const char* FORMAT = "%3d %-16s: %s\n";
+    const int length = snprintf(nullptr, 0, FORMAT, connection, name, typed);
+    std::string line(static_cast<std::size_t>(length) + 1, '\0');
+    snprintf(line.data(), line.size(), FORMAT, connection, name, typed);
+    line.pop_back(); // The terminator snprintf() writes.
+    return line;
 }
 
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
@@ -2169,7 +2196,7 @@ int process_input(struct descriptor_data* t)
             if (thisround < 0) {
                 const int read_error = rots_net::last_error();
                 if (!rots_net::error_is_would_block(read_error)) {
-                    perror("Read1 - ERROR");
+                    write_error_to_server_log("Read1 - ERROR");
                     return (-1);
                 } else
                     break;
@@ -2237,10 +2264,7 @@ int process_input(struct descriptor_data* t)
             }
 
             if ((t->connected == CON_PLYNG) && (t->character)) {
-                char command_line[MAX_INPUT_LENGTH + MAX_NAME_LENGTH + 32];
-                snprintf(command_line, sizeof(command_line), "%3d %-16s: %s\n", t->descriptor,
-                    GET_NAME(t->character), tmp);
-                write_last_command(command_line);
+                write_last_command(last_command_line(t->descriptor, GET_NAME(t->character), tmp));
             }
 
             iCommands++;

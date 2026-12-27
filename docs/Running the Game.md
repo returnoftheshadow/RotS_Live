@@ -66,10 +66,12 @@ By default the game waits for the disk at every line of both, so a stalled disk 
 `gameoptions background_log 0` goes back.
 
 - Lines keep their order, and each still shows when it was logged.
-- A shutdown, a reboot or a crash writes the waiting lines first. A crash waits at most 5 seconds for a stalled
-  disk. `kill -9` loses the lines still waiting.
+- A shutdown, a reboot or a crash writes the waiting lines first. If the disk is stalled, a shutdown or reboot
+  waits up to 60 seconds for it, and a memory crash up to 10. Lines not written by then are lost.
+- `kill -9` loses the lines still waiting.
 - If 4 MB is waiting, new lines are dropped. The log then says how many.
-- Saving players still waits for the disk.
+- Saving players still waits for the disk. So do a few rare error messages that go straight to standard error,
+  such as those about account files. These can also appear before older lines.
 
 ## Restoring Characters (Live Port)
 

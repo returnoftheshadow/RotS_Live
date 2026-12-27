@@ -5,14 +5,19 @@
 #include "perf_monitor.h"
 #include "utils.h"
 
+#include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <execinfo.h>
 #include <memory>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
 namespace {
 
@@ -25,7 +30,7 @@ constexpr std::chrono::seconds STOP_LIMIT(60);
 constexpr std::chrono::seconds CRASH_LIMIT(5);
 
 // The server log. The script that starts the game sends standard error to a file.
-class StandardErrorLog : public log_writer::LogDestination {
+class StandardErrorLog final : public log_writer::LogDestination {
 public:
     // Standard error has no buffer, so the text is on its way when this returns.
     void write(std::string_view text) override { fwrite(text.data(), sizeof(char), text.size(), stderr); }
@@ -35,7 +40,7 @@ public:
 };
 
 // The file fpCommand has open.
-class LastCommandsLog : public log_writer::LogDestination {
+class LastCommandsLog final : public log_writer::LogDestination {
 public:
     void write(std::string_view text) override
     {
@@ -57,6 +62,9 @@ public:
 
 StandardErrorLog standard_error_log;
 LastCommandsLog last_commands_log;
+static_assert(std::is_trivially_destructible_v<StandardErrorLog>
+        && std::is_trivially_destructible_v<LastCommandsLog>,
+    "a writer left behind by a stalled disk may use them while the program exits");
 
 // The background log while it is on, otherwise null. It owns the writer; it is a plain pointer so
 // that a signal handler can take it away.
@@ -82,6 +90,13 @@ void write_server_log(std::string_view line)
 
     const PerfLogWriteScope timed_write;
     standard_error_log.write(line);
+}
+
+//============================================================================
+void write_error_to_server_log(const char* what)
+{
+    const std::string line = std::string(what) + ": " + std::strerror(errno) + "\n";
+    write_server_log(line);
 }
 
 //============================================================================
@@ -123,6 +138,11 @@ void start_background_log()
         log(message.c_str());
         return;
     }
+
+    // The first backtrace() loads a library, which allocates memory. With a second thread running,
+    // a crash inside malloc() leaves its lock taken, so sigsegv_handler() must not be the first.
+    std::array<void*, 1> frame { };
+    backtrace(frame.data(), static_cast<int>(frame.size()));
 
     log("Writing the logs in the background.");
     background_log = writer.release();
@@ -166,6 +186,12 @@ void report_background_log()
             + " log lines were lost because the disk was too slow.";
         log(message.c_str());
     }
+}
+
+//============================================================================
+bool background_log_is_on()
+{
+    return background_log != nullptr;
 }
 
 //============================================================================

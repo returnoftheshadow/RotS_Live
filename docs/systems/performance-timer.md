@@ -132,7 +132,9 @@ later ones.
 
 **With `gameoptions background_log 1`** the game no longer waits for its log, so a slow disk does not make a slow
 pulse there. It still shows: `log writes` on the `perf` screen and the `log_write_worst_ms` column in
-`lib/perf_history` count the log's own thread. On such a port, look there when another port paused.
+`lib/perf_history` count the log's own thread. On such a port, look there when another port paused. Its figures
+also include `lib/last_cmds`, and count a batch of lines as one write, so do not compare them with a port that has
+the option off.
 
 ### What is normal
 

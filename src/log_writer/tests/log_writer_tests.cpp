@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
@@ -24,7 +25,7 @@ constexpr std::chrono::seconds LONG_WAIT(30);
 constexpr std::chrono::milliseconds SHORT_WAIT(20);
 
 // A log in memory whose disk can be stalled: while it is, a write does not return.
-class StallableLog : public LogDestination {
+class StallableLog final : public LogDestination {
 public:
     void write(std::string_view text) override
     {
@@ -85,6 +86,24 @@ private:
     int writes_started = 0;
     std::string contents;
     std::vector<std::string> writes;
+};
+
+// A log whose write waits for the writer it belongs to, as the handler of a crash on the writing
+// thread does.
+class SelfWaitingLog final : public LogDestination {
+public:
+    void write(std::string_view) override
+    {
+        const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        writer.load()->wait_in_signal_handler(LONG_WAIT);
+        waited = std::chrono::steady_clock::now() - started;
+    }
+
+    void start_over() override { }
+
+    std::atomic<LogWriter*> writer { nullptr };
+    // How long the write waited. Read it only once the writer has finished.
+    std::chrono::steady_clock::duration waited { 0 };
 };
 
 class LogWriterTest : public ::testing::Test {
@@ -220,6 +239,17 @@ TEST_F(LogWriterTest, SignalHandlerWaitsForTheWritingAndGivesUpAtItsLimit)
     server_log.recover();
     writer->wait_in_signal_handler(LONG_WAIT);
     EXPECT_EQ(server_log.text(), "stalled\nlast\n");
+}
+
+TEST_F(LogWriterTest, SignalHandlerOnTheWritingThreadDoesNotWaitForItself)
+{
+    SelfWaitingLog self_waiting_log;
+    LogWriter self_waiting_writer(self_waiting_log, last_commands);
+    self_waiting_log.writer = &self_waiting_writer;
+    self_waiting_writer.write(LogFile::SERVER_LOG, "crash\n");
+
+    ASSERT_TRUE(self_waiting_writer.finish(2 * LONG_WAIT));
+    EXPECT_LT(self_waiting_log.waited, LONG_WAIT);
 }
 
 TEST_F(LogWriterTest, ReportsHowLongAStalledWriteTook)
