@@ -2424,6 +2424,12 @@ void close_sockets(SocketType s)
 {
     log("Closing all sockets.");
     while (descriptor_list) {
+        // close_socket() frees the character of a connection it finds link-dead, and this one is
+        // still in a room with others.
+        if (descriptor_list->connected == CON_LINKLS && descriptor_list->character != nullptr) {
+            descriptor_list->character->desc = nullptr;
+            descriptor_list->character = nullptr;
+        }
         close_socket(descriptor_list);
     }
 
@@ -2504,6 +2510,7 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(conn_descriptor->character)),
                 TRUE);
             free_char(conn_descriptor->character);
+            conn_descriptor->character = nullptr;
             drop_all = 1;
         }
     } else {
@@ -2512,6 +2519,10 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
     }
 
     if ((conn_descriptor->connected != CON_LINKLS) || drop_all) {
+        // A character who stays in the game must not go on using the freed connection.
+        if (conn_descriptor->character && conn_descriptor->character->desc == conn_descriptor) {
+            conn_descriptor->character->desc = nullptr;
+        }
         //    mudlog("Detaching descriptor.", NRM, LEVEL_IMPL, TRUE);
         if (next_to_process == conn_descriptor) /* to avoid crashing the process loop */
             next_to_process = next_to_process->next;
