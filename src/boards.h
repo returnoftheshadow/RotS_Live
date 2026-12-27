@@ -93,14 +93,15 @@ struct board_info_type {
     // Removes incomplete posts whose message body is still empty.
     void flush_board();
 
-    // Saves this board to disk and updates its HTML export.
+    // Saves this board through the installed storage.
     void save_board();
 
-    // Loads saved posts from disk, resetting the board if the file is corrupt.
+    // Loads this board's saved posts through the installed storage.
     void load_board();
 
-    // Clears all posts from this board and removes its backing file.
-    void reset_board();
+    // Empties this board and frees its posts' texts. last_message is kept, and saved posts are not
+    // touched.
+    void clear_posts();
 
     // Gets or sets msg_index[i].msg_num.
     virtual int msg_msgnum(int i) { return msg_index[i].msg_num; }
