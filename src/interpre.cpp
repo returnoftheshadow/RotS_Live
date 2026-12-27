@@ -100,7 +100,7 @@ extern char* MENU;
 struct command_info cmd_info[MAX_CMD_LIST];
 
 int new_player_select(struct descriptor_data*, char*);
-bool introduce_char(struct descriptor_data*);
+[[nodiscard]] bool introduce_char(struct descriptor_data*);
 void one_mobile_activity(struct char_data*);
 int update_memory_list(struct char_data*);
 int load_char(char*, struct char_file_u*);

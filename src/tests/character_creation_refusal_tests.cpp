@@ -201,11 +201,16 @@ TEST_F(CharacterCreationTest, AnUnreadableAccountDuringTheNameCheckReturnsToTheA
     ASSERT_TRUE(account::create_account(".", OTHER_ACCOUNT_NAME, OTHER_ACCOUNT_EMAIL, ACCOUNT_PASSWORD,
         ACCOUNT_CREATED_AT, nullptr, &error_message))
         << error_message;
-    std::ofstream(account::account_file_path(".", OTHER_ACCOUNT_EMAIL), std::ios::trunc) << "not an account";
+    const std::string other_account_path = account::account_file_path(".", OTHER_ACCOUNT_EMAIL);
+    std::ofstream unreadable_account(other_account_path, std::ios::trunc);
+    unreadable_account << "not an account";
+    unreadable_account.close();
+    ASSERT_TRUE(unreadable_account.good()) << "Could not write " << other_account_path;
 
     connection.send("y");
 
     expect_returned_to_account_menu(connection);
+    EXPECT_TRUE(contains(connection.output(), "Expected JSON object.")) << connection.output();
 }
 
 TEST_F(CharacterCreationTest, AnotherCharacterNowPlayingReturnsToTheAccountMenu)
