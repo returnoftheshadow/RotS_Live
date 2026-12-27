@@ -392,6 +392,18 @@ TEST_F(DisallowedNameTest, ANameForbiddenSinceItWasTypedIsRefusedAtItsConfirmati
     expect_accepts_another_name(connection);
 }
 
+TEST_F(DisallowedNameTest, ATooLongNameIsRefusedWhenTheForbiddenWordsCannotBeRead)
+{
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(XNAME_FILE, error)) << error.message();
+    connection.send(CREATE_CHARACTER_CHOICE);
+
+    connection.send("Celebrindalon");
+
+    EXPECT_EQ(connection.state(), CON_ACCTNEWCHAR);
+    EXPECT_EQ(connection.output(), std::string(LENGTH_REFUSAL).append(NEW_NAME_PROMPT));
+}
+
 // The name check copies the name into a buffer sized for the longest one; an overrun shows only
 // under AddressSanitizer.
 TEST_F(DisallowedNameTest, TheShortestAndTheLongestNamesAreOfferedForConfirmation)

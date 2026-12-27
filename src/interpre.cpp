@@ -3559,13 +3559,14 @@ static std::optional<std::string> new_character_name_refusal(const std::string& 
     if (fill_word(lowercased_name.data())) {
         return "That word cannot be used as a character name.";
     }
-    std::string checked_name = name;
-    if (valid_name(checked_name.data())) {
-        return std::nullopt;
-    }
+    // valid_name checks the length too, but not when it cannot read the list of forbidden words.
     if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
         return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
             + std::to_string(MAX_NAME_LENGTH) + " letters long.";
+    }
+    std::string checked_name = name;
+    if (valid_name(checked_name.data())) {
+        return std::nullopt;
     }
     return "That name contains a word that is not allowed, or is already used for something in the game.";
 }
