@@ -1902,7 +1902,8 @@ ACMD(do_dc)
         return;
     }
 
-    for (d = descriptor_list; d && d->desc_num != num_to_dc; d = d->next)
+    // A link-dead player's connection, shown as number -1, is closed already.
+    for (d = descriptor_list; d && (d->connected == CON_LINKLS || d->desc_num != num_to_dc); d = d->next)
         ;
 
     if (!d) {
