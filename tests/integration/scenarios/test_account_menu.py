@@ -151,6 +151,13 @@ ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (
 FREE_NEW_NAME = "Thorin"
 # A name _parse_name refuses for its digit.
 MALFORMED_NEW_NAME = "Bad1"
+# A word fill_word refuses as a name (fill[], interpre.cpp); it passes every check before the
+# confirmation.
+FILL_WORD_NAME = "The"
+# What CON_NMECNF prints for a fill word or an invalid name (nanny, interpre.cpp).
+ILLEGAL_NAME_REPLY = "Illegal name, please try another:"
+# What CON_NMECNF prints when it accepts the name (nanny, interpre.cpp).
+NEW_CHARACTER_ACCEPTED_REPLY = "New character."
 # The questions a new character answers once its name is accepted, each with the answer a human
 # warrior without colours gives (CON_QSEX to CON_COLOR in nanny, interpre.cpp).
 CREATION_ANSWERS = (
@@ -741,6 +748,30 @@ def test_a_free_new_character_name_is_offered_for_confirmation_and_no_returns_to
         declined = connection.expect(declined_outcomes)
         assert ACCOUNT_MENU_HEADER in declined and ACCOUNT_MENU_PROMPT in declined, declined
         assert NEW_CHARACTER_NAME_PROMPT not in declined, declined
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_name_refused_at_the_new_character_confirmation_is_followed_by_another_name(server) -> None:
+    """Fix pin (#791): a name refused at the new character confirmation is followed by another name.
+
+    The confirmation answers a filler word with `Illegal name, please try another:`, takes the next
+    name as a new character's, and goes on to the sex question. #791 made the name prompt take the
+    next name; before it, the account email prompt read it.
+    """
+    with account_connection(server.handle, server.run_dir, "fillword") as connection:
+        start_new_character(connection)
+        question = new_name_answer(connection, FILL_WORD_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FILL_WORD_NAME) in question, question
+        connection.send_line("y")
+        refused = connection.expect([ILLEGAL_NAME_REPLY, NEW_CHARACTER_ACCEPTED_REPLY])
+        assert ILLEGAL_NAME_REPLY in refused and NEW_CHARACTER_ACCEPTED_REPLY not in refused, refused
+
+        retried = new_name_answer(connection, FREE_NEW_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FREE_NEW_NAME) in retried, retried
+        connection.send_line("y")
+        accepted = connection.expect([CREATION_ANSWERS[0][0], ILLEGAL_NAME_REPLY])
+        assert NEW_CHARACTER_ACCEPTED_REPLY in accepted, accepted
 
 
 @pytest.mark.account_menu_characters

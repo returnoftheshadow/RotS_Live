@@ -18,8 +18,11 @@
 #include <string_view>
 #include <system_error>
 
+extern struct char_data* mob_proto;
 extern int r_mortal_start_room[];
 extern long top_idnum;
+extern int top_of_mobt;
+extern int top_of_objt;
 
 namespace {
 
@@ -46,6 +49,8 @@ constexpr std::string_view ACCOUNT_MENU_PROMPT = "Choice: ";
 constexpr std::string_view CREATION_CANCELLED = "New character creation cancelled.";
 // What a creation undone after a storage failure says.
 constexpr std::string_view CREATION_ROLLED_BACK = "the new character was rolled back";
+// What a refused name is answered with at the name's confirmation.
+constexpr std::string_view ILLEGAL_NAME = "Illegal name, please try another: ";
 
 // Whether output holds text.
 bool contains(std::string_view output, std::string_view text)
@@ -271,3 +276,67 @@ TEST_F(CharacterCreationTest, ACustomClassThatFinishesCreationKeepsTheStateOfARe
 
     expect_returned_to_account_menu(connection);
 }
+
+namespace {
+
+// One name the game refuses once the player has confirmed it.
+struct RefusedName {
+    // What the test is called for this name.
+    const char* reason;
+    // The name the player types.
+    const char* name;
+};
+
+// A filler word, a name holding a forbidden word, and a mob's name.
+constexpr RefusedName REFUSED_NAMES[] = {
+    { "FillerWord", "The" },
+    { "ForbiddenWord", "Gloringdale" },
+    { "MobName", "Bystander" },
+};
+
+// Creation in a game whose forbidden words include "dale" and whose only mob is a bystander.
+class RefusedNameTest : public CharacterCreationTest, public ::testing::WithParamInterface<RefusedName> {
+protected:
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(CharacterCreationTest::SetUp());
+        std::ofstream forbidden_words(XNAME_FILE);
+        forbidden_words << "dale\n";
+        ASSERT_TRUE(forbidden_words.good()) << "Could not write " << XNAME_FILE;
+        bystander.player.name = bystander_keywords.data();
+    }
+
+    // The keywords players know the mob by.
+    std::string bystander_keywords { "bystander orc" };
+    // The game's only mob prototype.
+    char_data bystander { };
+    rots_tests::ScopedGlobal<char_data*> only_mob { mob_proto, &bystander };
+    // How many prototypes the name check reads.
+    rots_tests::ScopedGlobal<int> mob_count { top_of_mobt, 1 };
+    // No object prototypes, whose names are refused too.
+    rots_tests::ScopedGlobal<int> no_objects { top_of_objt, 0 };
+};
+
+} // namespace
+
+TEST_P(RefusedNameTest, IsFollowedByAnotherNameWithoutSigningOut)
+{
+    ASSERT_NO_FATAL_FAILURE(offer_name(connection, GetParam().name));
+
+    connection.send("y");
+
+    EXPECT_EQ(connection.output(), ILLEGAL_NAME);
+    EXPECT_EQ(connection.state(), CON_ACCTNEWCHAR);
+    EXPECT_STREQ(connection.descriptor().account_name, ACCOUNT_NAME);
+
+    connection.send(NEW_NAME);
+    EXPECT_EQ(connection.state(), CON_NMECNF) << connection.output();
+    connection.send("y");
+    EXPECT_EQ(connection.state(), CON_QSEX) << connection.output();
+    EXPECT_STREQ(connection.descriptor().account_name, ACCOUNT_NAME);
+    ASSERT_NE(connection.character(), nullptr);
+    EXPECT_STREQ(GET_NAME(connection.character()), "Legolas");
+}
+
+INSTANTIATE_TEST_SUITE_P(CharacterCreation, RefusedNameTest, ::testing::ValuesIn(REFUSED_NAMES),
+    [](const ::testing::TestParamInfo<RefusedName>& refused_name) -> std::string { return refused_name.param.reason; });

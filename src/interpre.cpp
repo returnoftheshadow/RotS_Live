@@ -3628,13 +3628,12 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            // Bug: when an account-backed new character name fails validation, this sets
-            // STATE(d) = CON_NME (the account email prompt) instead of CON_ACCTNEWCHAR.
             if (fill_word(strcpy(buf, GET_NAME(d->character))) || !valid_name(GET_NAME(d->character))) {
                 SEND_TO_Q("Illegal name, please try another: ", d);
                 RELEASE(GET_NAME(d->character));
                 d->character->player.name = 0;
-                STATE(d) = CON_NME;
+                // CON_NME would read the next name as an account email address.
+                STATE(d) = *d->account_name ? CON_ACCTNEWCHAR : CON_NME;
                 break;
             }
 
