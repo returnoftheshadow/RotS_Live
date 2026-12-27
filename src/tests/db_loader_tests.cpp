@@ -1997,6 +1997,98 @@ TEST_F(DbLoader, CrashLoadConsumesStagedAccountBackedObjectBytesAndEquipsWearabl
     EXPECT_EQ(character->carrying->obj_flags.weight, 4);
 }
 
+namespace {
+// How long the characters of the rent tests were away.
+constexpr int HOURS_AWAY = 10;
+
+// Has a character with this much gold (in copper) come back from a save with this rent code and
+// hourly cost, wearing a helm, and says whether they still wear it.
+bool keeps_helm_after_rent(int rent_code, int cost_per_hour, int gold, int& gold_left)
+{
+    LoadedCharacter character;
+    char_file_u stored_character {};
+    std::snprintf(stored_character.name, sizeof(stored_character.name), "%s", "aragorn");
+    stored_character.sex = SEX_MALE;
+    stored_character.race = RACE_HUMAN;
+    stored_character.bodytype = 1;
+    stored_character.level = 10;
+    stored_character.language = LANG_HUMAN;
+    stored_character.specials2.load_room = 3001;
+    stored_character.weight = 210;
+    stored_character.height = 72;
+    store_to_char(&stored_character, character);
+    GET_GOLD(character) = gold;
+
+    objects_json::ObjectSaveData object_data;
+    object_data.rent.rentcode = rent_code;
+    object_data.rent.net_cost_per_hour = cost_per_hour;
+    object_data.rent.time = static_cast<int>(time(nullptr)) - HOURS_AWAY * SECS_PER_REAL_HOUR;
+    object_data.objects.push_back(objects_json::ObjectRecord {});
+    object_data.objects[0].item_number = 1001;
+    object_data.objects[0].wear_pos = WEAR_HEAD;
+    object_data.objects[0].weight = 7;
+    object_data.objects[0].values = { 0, 0, 2, 0, 0 };
+    std::string object_bytes;
+    std::string error_message;
+    EXPECT_TRUE(objects_json::object_save_data_to_binary(object_data, &object_bytes, &error_message))
+        << error_message;
+    stage_account_backed_object_bytes_for_character(character, object_bytes.data(), object_bytes.size());
+
+    FILE* fp = Crash_load(character);
+    EXPECT_NE(fp, nullptr);
+    if (fp != nullptr) {
+        std::fclose(fp);
+    }
+    gold_left = GET_GOLD(character);
+    return character->equipment[WEAR_HEAD] != nullptr;
+}
+} // namespace
+
+// Rent has cost nothing for years, so every save has an hourly cost of 0.
+TEST_F(DbLoader, CrashLoadKeepsTheGearOfEveryoneWhoseRentWasFree)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    ensure_test_world_room(3001);
+    for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT, RENT_CAMP, RENT_QUIT }) {
+        for (const int gold : { 0, 500 }) {
+            int gold_left = 0;
+            EXPECT_TRUE(keeps_helm_after_rent(rent_code, 0, gold, gold_left)) << rent_code << ", " << gold;
+            EXPECT_EQ(gold_left, gold) << rent_code;
+        }
+    }
+}
+
+// Below zero, 0 used to count as more than they could pay.
+TEST_F(DbLoader, CrashLoadKeepsTheGearOfACharacterBelowZeroGoldWhoseRentWasFree)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    ensure_test_world_room(3001);
+    for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT }) {
+        int gold_left = 0;
+        EXPECT_TRUE(keeps_helm_after_rent(rent_code, 0, -647483648, gold_left)) << rent_code;
+        EXPECT_EQ(gold_left, -647483648) << rent_code;
+    }
+}
+
+TEST_F(DbLoader, CrashLoadChargesRentThatWasNotFree)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    ensure_test_world_room(3001);
+    // 1,000 an hour for 10 hours by the rent formula: 1000 * 300 * 10 / (300 + 10) / 100.
+    constexpr int CHARGE = 96;
+    int gold_left = 0;
+
+    EXPECT_TRUE(keeps_helm_after_rent(RENT_RENTED, 1000, CHARGE + 4, gold_left));
+    EXPECT_EQ(gold_left, 4);
+
+    EXPECT_FALSE(keeps_helm_after_rent(RENT_RENTED, 1000, CHARGE - 1, gold_left));
+    EXPECT_EQ(gold_left, CHARGE - 1);
+
+    // A crash save is not charged, whatever its cost says.
+    EXPECT_TRUE(keeps_helm_after_rent(RENT_CRASH, 1000, 0, gold_left));
+    EXPECT_EQ(gold_left, 0);
+}
+
 int Crash_obj2store(const obj_data* obj, const char_data* ch, int pos, FILE* fl);
 
 TEST_F(DbLoader, CrashLoadRefreshesOutdatedCopiesWornCarriedAndNested)

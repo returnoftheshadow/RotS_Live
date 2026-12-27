@@ -728,9 +728,6 @@ FILE* Crash_load(char_data* character)
         return fail_closed();
     }
 
-    // Bug: computes cost using uninitialized num_of_hours before the conditional assignment below.
-    cost = (rent.net_cost_per_hour * RENT_HALFTIME * num_of_hours / (RENT_HALFTIME + num_of_hours));
-
     /* now we're finding out how long we need to charge them */
     if ((rent.rentcode == RENT_RENTED) || (rent.rentcode == RENT_TIMEDOUT) || (rent.rentcode == RENT_FORCED)) {
         num_of_hours = (time(0) - rent.time) / SECS_PER_REAL_HOUR;
@@ -744,14 +741,16 @@ FILE* Crash_load(char_data* character)
         cost /= 100; /* TEMPORARY fix for high rent. should be looked into */
 
         /* can they pay for their rent? */
-        if (cost > GET_GOLD(character)) {
+        if (cost > 0 && cost > GET_GOLD(character)) {
             equip_lost = 1;
             sprintf(buf, "%s entering game, rented equipment lost (no $).",
                 GET_NAME(character));
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(character)), TRUE);
         } else {
             equip_lost = 0;
-            GET_GOLD(character) = std::max(GET_GOLD(character) - cost, 0);
+            if (cost > 0) {
+                GET_GOLD(character) = std::max(GET_GOLD(character) - cost, 0);
+            }
         }
     }
 
@@ -2121,10 +2120,9 @@ int Crash_offer_rent(struct char_data* ch, struct char_data* receptionist,
             (factor == RENT_FACTOR ? " for the first day" : ""));
         act(buf, FALSE, receptionist, 0, ch, TO_VICT);
     }
-    // Bug: resets totalcost to 0 here; if GET_GOLD(ch) < 0, the branch below divides by
-    // totalcost (0) twice.
+    // Rent is free for now. A cost of 0 lasts anyone a lifetime, even someone below zero gold.
     totalcost = 0;
-    if (GET_GOLD(ch) < RENT_HALFTIME * totalcost)
+    if (totalcost > 0 && GET_GOLD(ch) < RENT_HALFTIME * totalcost)
         timeval = RENT_HALFTIME * GET_GOLD(ch) / totalcost / (RENT_HALFTIME - GET_GOLD(ch) / totalcost);
     else
         timeval = 99999;
