@@ -21,6 +21,8 @@ from rots_harness.saved_files import (
     folder_of_account,
     read_saved_character,
     record_of_account,
+    saved_load_room,
+    saved_player_id,
     saved_wear_positions,
     stored_account,
     unexplained_differences,
@@ -102,6 +104,13 @@ def test_each_character_file_kind_is_a_saved_file_ending(kind: str) -> None:
     endings_path = SOURCE_DIRECTORY / "storage_keys" / "include" / "rots" / "storage_keys" / "player_paths.h"
     endings_source = endings_path.read_text(encoding="utf-8")
     assert f'_SUFFIX[] = ".{kind}.json";' in endings_source, f"no .{kind}.json in {endings_path}"
+
+
+def test_the_load_room_and_player_id_come_from_the_character_file(tmp_path: Path) -> None:
+    record = {"state": {"load_room": 1130}, "identity": {"idnum": 42}}
+    write_json(tmp_path / HARNESS_ACCOUNT_FOLDER / "testwearer.character.json", record)
+    assert saved_load_room(tmp_path, WEARER.name) == 1130
+    assert saved_player_id(tmp_path, WEARER.name) == 42
 
 
 def write_saved_character(lib_dir: Path, gold: int, last_logon: int) -> None:

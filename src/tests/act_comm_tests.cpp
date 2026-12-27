@@ -15,6 +15,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +40,7 @@ void postmaster_receive_mail(
     struct char_data* character, int command_number, const char* argument, char_data* host);
 void index_mail(char* raw_name_to_index, long position);
 extern int no_mail;
+char* read_delete(const char* recipient, const char* recipient_formatted, int is_good);
 
 namespace {
 
@@ -927,6 +930,47 @@ TEST_F(MailReceivingTest, ALetterLostToAMailErrorSaysSo)
     EXPECT_STREQ(letter->short_description, "a letter");
     EXPECT_STREQ(letter->action_description, "Mail system error - please report.  Error #11.\n\r");
     EXPECT_EQ(letter->shared_text().use_count(), 1);
+}
+
+/* Everything in the mail file. */
+std::string mail_file_contents()
+{
+    std::ifstream mail_file(MAIL_FILE, std::ios::binary);
+    const std::istreambuf_iterator<char> end_of_file;
+    return std::string(std::istreambuf_iterator<char>(mail_file), end_of_file);
+}
+
+/* Ending a letter writes it to the mail file at once, not at a later save. */
+TEST_F(MailReceivingTest, EndingALetterWritesItAtOnce)
+{
+    start_letter();
+    ASSERT_NE(m_descriptor.str, nullptr) << output();
+    type("Meet me at the ford.");
+    EXPECT_EQ(mail_file_contents(), "");
+
+    type("%e");
+
+    EXPECT_NE(mail_file_contents().find("Meet me at the ford."), std::string::npos);
+    EXPECT_NE(output().find("Message sent!"), std::string::npos) << output();
+    /* Collected here, so no later test finds it waiting. */
+    char* const letter = read_delete(m_recipient_name, m_recipient_name, TRUE);
+    std::free(letter);
+    EXPECT_FALSE(has_mail(m_recipient_name));
+}
+
+/* Giving a letter up writes nothing, and the stamp stays paid for. */
+TEST_F(MailReceivingTest, GivingALetterUpWritesNothing)
+{
+    start_letter();
+    ASSERT_NE(m_descriptor.str, nullptr) << output();
+    type("Meet me at the ford.");
+
+    type("%q");
+
+    EXPECT_EQ(mail_file_contents(), "");
+    EXPECT_NE(output().find("Message aborted!"), std::string::npos) << output();
+    EXPECT_FALSE(has_mail(m_recipient_name));
+    EXPECT_EQ(GET_GOLD(&m_writer), 0);
 }
 
 /* A first line of MAX_MAIL_SIZE - 10 characters leaves the letter 8 characters short of its
