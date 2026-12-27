@@ -2092,6 +2092,32 @@ TEST_F(PerfMonitor, AStartIsLateFromExactlyTheLateMark)
     testing::internal::GetCapturedStderr();
 }
 
+// A slow disk still shows in the timer's figures when the log has a thread of its own, but the
+// pulse did not wait for it.
+TEST_F(PerfMonitor, BackgroundLogWritesCountInTheHourButNotInThePulse)
+{
+    const std::string logged = slow_pulse_with(PerfStep::Zones, [] {
+        perf_add_background_log_writes(3000 * MS, 2900 * MS);
+        fake_steady_us += 150 * MS;
+    });
+    EXPECT_NE(logged.find("log writes 0ms;"), std::string::npos) << logged;
+
+    perf_finish();
+    EXPECT_EQ(column("log_write_ms", 1), "3000.000");
+    EXPECT_EQ(column("log_write_worst_ms", 1), "2900.000");
+}
+
+TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)
+{
+    run_pulse(PerfStep::Combat, 2 * MS);
+    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    perf_add_background_log_writes(30 * MS, 30 * MS);
+    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+    perf_finish();
+
+    EXPECT_EQ(column("log_write_ms", 1), "0.000");
+}
+
 TEST_F(PerfMonitor, LogWritesAreNotTimedWhileSwitchedOff)
 {
     run_pulse(PerfStep::Combat, 2 * MS);

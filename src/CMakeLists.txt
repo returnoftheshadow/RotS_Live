@@ -160,6 +160,7 @@ set(ROTS_SERVER_SOURCES
     save_benchmark.cpp
     savebench.cpp
     script.cpp
+    server_log.cpp
     server_startup.cpp
     shapemdl.cpp
     shapemob.cpp
@@ -296,6 +297,7 @@ set(ROTS_TEST_SOURCES
     tests/protocol_allocation_tests.cpp
     tests/real_time_tick_schedule_tests.cpp
     net/tests/rots_net_tests.cpp
+    log_writer/tests/log_writer_tests.cpp
     tests/scripted_socket.cpp
     tests/comm_socket_io_tests.cpp
     tests/harness_affect_hours_schedule_tests.cpp
@@ -347,13 +349,17 @@ set(ROTS_TEST_SOURCES
 add_subdirectory(net)
 target_link_libraries(rots_net PUBLIC rots_codegen)
 
+# The background log writer, built the same way.
+add_subdirectory(log_writer)
+target_link_libraries(rots_log_writer PUBLIC rots_codegen)
+
 # The server's code, compiled once for every program built from it.
 add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
 target_compile_options(rots_server_objects PRIVATE
     -w
     -g
 )
-target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net)
+target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net RotS::log_writer)
 
 # The live server is built from these objects and must not contain the integration harness's
 # code, which lives under harness/.
@@ -489,6 +495,7 @@ if(BUILD_TESTING)
     target_link_libraries(ageland_tests PRIVATE
         RotS::net
         RotS::net_test_support
+        RotS::log_writer
         rots_codegen
         GTest::gtest
         crypt

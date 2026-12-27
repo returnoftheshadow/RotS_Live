@@ -15,6 +15,7 @@
 
 #include "perf_monitor.h"
 #include "rots_net.h"
+#include "server_log.h"
 #include "signal_requests.h"
 #include "signals.h"
 #include "structs.h"
@@ -173,6 +174,7 @@ SignalRequestSteps& game_signal_steps()
 // Bug: calls non-async-signal-safe functions (Emergency_save, exit) inside a signal handler.
 void diesig(int fake)
 {
+    finish_background_log_in_signal_handler();
     Emergency_save();
     exit(0);
 }

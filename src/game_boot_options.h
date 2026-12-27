@@ -21,12 +21,15 @@ constexpr const char* BOOT_OPTIONS_PATH = "misc/game_boot_options.json";
 // - BOOT_DAILY_REBOOT_HOUR_UTC: UTC hour of the daily reboot and bank fee-day boundary.
 // - BOOT_SHAPE_COPY: 1 lets builders use shape copy and shape reset on this port; 0 (default) refuses them.
 // - BOOT_PERF_TIMER: 1 (default) times each pulse (perf_monitor.h); 0 switches the timer off.
+// - BOOT_BACKGROUND_LOG: 1 writes the server log and last_cmds on a thread of their own
+//   (server_log.h), so that a slow disk does not stop the game; 0 (default) writes each line at once.
 // - BOOT_OPTION_COUNT: sentinel count sizing BOOT_OPTION_DEFS and boot_options_values::v.
 enum { BOOT_BANK_SLOTS,
     BOOT_BANK_COIN_LIMIT_GOLD,
     BOOT_DAILY_REBOOT_HOUR_UTC,
     BOOT_SHAPE_COPY,
     BOOT_PERF_TIMER,
+    BOOT_BACKGROUND_LOG,
     BOOT_OPTION_COUNT };
 
 // Static metadata and validation bounds for one boot option.

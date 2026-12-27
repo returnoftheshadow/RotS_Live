@@ -118,3 +118,40 @@ jobs:
 
       - name: Run rots_net tests
         run: ctest --test-dir build-net -C Debug --output-on-failure
+
+  log-writer:
+    name: log_writer on ${{ matrix.os }}
+    # Like rots_net, the background log writer builds on its own, natively and 64-bit. That also
+    # allows ThreadSanitizer, which has no 32-bit build.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ github.event_name == 'pull_request'
+          && fromJSON('["ubuntu-24.04", "windows-latest"]')
+          || fromJSON('["ubuntu-24.04", "macos-latest", "windows-latest"]') }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure log_writer
+        run: cmake -S src/log_writer -B build-log-writer -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build log_writer and its tests
+        run: cmake --build build-log-writer --config Debug
+
+      - name: Run log_writer tests
+        run: ctest --test-dir build-log-writer -C Debug --output-on-failure
+
+      - name: Run log_writer tests under ThreadSanitizer
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S src/log_writer -B build-log-writer-tsan -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS=-fsanitize=thread
+          cmake --build build-log-writer-tsan
+          ./build-log-writer-tsan/log_writer_tests --gtest_repeat=20 --gtest_brief=1

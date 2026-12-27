@@ -28,6 +28,7 @@
 #include "connection_entry_policy.h"
 #include "db.h"
 #include "freed_watch.h"
+#include "game_boot_options.h"
 #include "game_heartbeat.h"
 #include "game_run_settings.h"
 #include "game_time_text.h"
@@ -42,6 +43,7 @@
 #include "protocol.h"
 #include "rots_net.h"
 #include "script.h"
+#include "server_log.h"
 #include "signal_requests.h"
 #include "signals.h"
 #include "spells.h"
@@ -517,6 +519,8 @@ void sigsegv_handler(int sig)
     void* array[10];
     size_t size;
 
+    finish_background_log_in_signal_handler();
+
     // get void*'s for all entries on the stack
     size = backtrace(array, 10);
 
@@ -560,6 +564,9 @@ void run_the_game(GameRunSettings settings)
     // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
+    if (boot_option(BOOT_BACKGROUND_LOG) != 0) {
+        start_background_log();
+    }
     log("Entering game loop.");
 
     specialized_mages.clear();
@@ -1507,6 +1514,7 @@ void game_loop(SocketType s, const GameRunSettings& settings)
         send_prompts();
         perf_end_step(PerfStep::Prompts);
         heartbeat.run_pass();
+        report_background_log();
         perf_end_pulse();
 
         tics++; /* tics since last checkpoint signal */
@@ -2224,16 +2232,18 @@ int process_input(struct descriptor_data* t)
 
             // COMMAND LOG
             if (iCommands == 200) {
-                fclose(fpCommand);
-                fpCommand = fopen("last_cmds", "w");
+                start_last_commands_over();
                 iCommands = 0;
             }
 
-            if ((t->connected == CON_PLYNG) && (t->character))
-                fprintf(fpCommand, "%3d %-16s: %s\n", t->descriptor, GET_NAME(t->character), tmp);
+            if ((t->connected == CON_PLYNG) && (t->character)) {
+                char command_line[MAX_INPUT_LENGTH + MAX_NAME_LENGTH + 32];
+                snprintf(command_line, sizeof(command_line), "%3d %-16s: %s\n", t->descriptor,
+                    GET_NAME(t->character), tmp);
+                write_last_command(command_line);
+            }
 
             iCommands++;
-            fflush(fpCommand);
 
             if (!failed_subst)
                 write_to_q(tmp, &t->input);

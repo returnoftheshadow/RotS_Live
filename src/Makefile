@@ -1,7 +1,8 @@
 # Plain-make build of the ageland server, for hosts without CMake and for
 # scripts/rots-docker.sh. The CMake build driven by the root Makefile is the primary one.
 # SOURCES must list the same files as ROTS_SERVER_SOURCES in CMakeLists.txt, the POSIX sources of
-# the rots_net library in net/CMakeLists.txt, and main.cpp; the order is the link order.
+# the rots_net library in net/CMakeLists.txt, the log_writer library, and main.cpp; the order is
+# the link order.
 
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
@@ -16,11 +17,12 @@ PORT ?= 3791
 # These flags define the build; CXXFLAGS and LDFLAGS stay free for callers to extend.
 # -m32, -funsigned-char and -fstrict-aliasing match rots_codegen in src/CMakeLists.txt, which
 # the unit tests are built with; change both together.
-ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
-# rots_net's headers, which the rots_net library target puts on the CMake build's include path.
-ROTS_CPPFLAGS := -Inet
+ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char -pthread
+# The headers of rots_net and log_writer, which their library targets put on the CMake build's
+# include path.
+ROTS_CPPFLAGS := -Inet -Ilog_writer
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
-ROTS_LDFLAGS := -m32 -rdynamic
+ROTS_LDFLAGS := -m32 -rdynamic -pthread
 CXXFLAGS ?= -g
 LDFLAGS ?= -g
 LDLIBS += -lcrypt
@@ -116,9 +118,11 @@ SOURCES := \
     room_exits.cpp \
     net/rots_net.cpp \
     net/rots_net_posix.cpp \
+    log_writer/log_writer.cpp \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
+    server_log.cpp \
     server_startup.cpp \
     shapemdl.cpp \
     shapemob.cpp \
