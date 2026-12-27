@@ -2,6 +2,7 @@
 #include "../protocol.h"
 #include "rots_net.h"
 #include "../structs.h"
+#include "../utils.h"
 
 #include "scripted_socket.h"
 #include "temporary_working_directory.h"
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
@@ -437,42 +439,61 @@ INSTANTIATE_TEST_SUITE_P(PasswordAndCodePrompts, ProcessInputOutsideTheGame,
         CON_ACCTRESETNEW, CON_ACCTRESETCNF, CON_ACCTLEGPWD, CON_ACCTVERIFY, CON_ACCTDELCNF1,
         CON_ACCTFORGOTCODE, CON_ACCTFORGOTNEW, CON_ACCTFORGOTCNF));
 
+// The longest line the game keeps; it drops the rest of a longer one and says so.
+constexpr std::size_t LONGEST_KEPT_LINE = MAX_INPUT_LENGTH - 2;
+
+// How many characters of an unfinished line descriptor_data::buf holds, leaving room for its NUL.
+constexpr std::size_t LONGEST_WAITING_LINE = MAX_STRING_LENGTH - 1;
+
+// How often one process_input() call reads at most, and how much each time.
+constexpr int READS_IN_ONE_CALL = 8;
+constexpr std::size_t BYTES_IN_ONE_READ = MAX_PROTOCOL_BUFFER;
+
+// Every line process_input() has queued, in order.
+std::vector<std::string> take_queued_lines(ScriptedConnection& connection)
+{
+    std::vector<std::string> lines;
+    while (connection.descriptor.input.head != nullptr) {
+        lines.push_back(connection.next_queued_line());
+    }
+    return lines;
+}
+
+using Lines = std::vector<std::string>;
+
 // Skipping the rest of a line that was too long used to run past the end of the new text into
 // what earlier input had left in the buffer, so an old command could run again.
 TEST(ProcessInput, AnUnfinishedLineThatIsTooLongDoesNotRunAnOldLineAgain)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
-    const std::string longest_kept_line(MAX_INPUT_LENGTH - 2, 'a');
     socket.queue_input(std::string(300, 'a') + "\nsay ghost\n");
     ASSERT_EQ(process_input(&connection.descriptor), 1);
-    ASSERT_EQ(connection.next_queued_line(), longest_kept_line);
-    ASSERT_EQ(connection.next_queued_line(), "say ghost");
+    ASSERT_EQ(take_queued_lines(connection), (Lines { std::string(LONGEST_KEPT_LINE, 'a'), "say ghost" }));
 
     socket.queue_input("look\n" + std::string(280, 'b'));
     EXPECT_EQ(process_input(&connection.descriptor), 1);
 
-    EXPECT_EQ(connection.next_queued_line(), "look");
-    EXPECT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
-    EXPECT_EQ(connection.next_queued_line(), "") << "text left over from earlier input must not run";
-    EXPECT_STREQ(connection.descriptor.buf, "") << "no earlier input may be left waiting";
+    EXPECT_EQ(take_queued_lines(connection), Lines { "look" })
+        << "neither the unfinished line nor text left over from earlier input may run";
 }
 
-TEST(ProcessInput, TheRestOfAnUnfinishedLineThatIsTooLongRunsAsItsOwnLine)
+// The end of a too-long line used to run as a command of its own when it arrived later.
+TEST(ProcessInput, ALineThatIsTooLongIsOneLineHoweverItArrives)
 {
     ScriptedSocket socket;
     ScriptedConnection connection(socket);
-    socket.queue_input("look\n" + std::string(280, 'b'));
+    socket.queue_input("look\nsay " + std::string(280, 'b'));
     ASSERT_EQ(process_input(&connection.descriptor), 1);
-    ASSERT_EQ(connection.next_queued_line(), "look");
-    ASSERT_EQ(connection.next_queued_line(), std::string(MAX_INPUT_LENGTH - 2, 'b'));
+    socket.queue_input("flee");
+    ASSERT_EQ(process_input(&connection.descriptor), 0);
 
-    socket.queue_input("north\nflee\n");
+    socket.queue_input(" now\nnorth\n");
     EXPECT_EQ(process_input(&connection.descriptor), 1);
 
-    EXPECT_EQ(connection.next_queued_line(), "north");
-    EXPECT_EQ(connection.next_queued_line(), "flee");
-    EXPECT_EQ(connection.next_queued_line(), "");
+    EXPECT_EQ(take_queued_lines(connection),
+        (Lines { "look", "say " + std::string(LONGEST_KEPT_LINE - 4, 'b'), "north" }));
+    EXPECT_EQ(socket.written(), "Line too long.\n\r");
 }
 
 TEST(ProcessInput, SkipsTheRestOfAFinishedLineThatIsTooLong)
@@ -806,6 +827,312 @@ TEST(ClearQueueAfter, KeepsTheFirstLinesAndTakesNewOnes)
         EXPECT_EQ(connection.next_queued_line(), "new line");
         EXPECT_EQ(connection.next_queued_line(), "");
         EXPECT_EQ(queue.line_count, 0);
+    }
+}
+
+// Reads everything the test has queued, as the pulses after it would; false when process_input()
+// says to close the connection.
+bool read_everything(ScriptedConnection& connection, const ScriptedSocket& socket)
+{
+    int calls_that_read_nothing = 0;
+    while (calls_that_read_nothing < 2) {
+        const int reads_before = socket.read_calls();
+        const int result = process_input(&connection.descriptor);
+        if (result == -1) {
+            return false;
+        }
+        const bool only_found_nothing = result == 0 && socket.read_calls() == reads_before + 1;
+        calls_that_read_nothing = only_found_nothing ? calls_that_read_nothing + 1 : 0;
+    }
+    return true;
+}
+
+// <row_count> numbered lines of <row_length> characters, as a client pastes them.
+Lines numbered_rows(int row_count, std::size_t row_length)
+{
+    Lines rows;
+    for (int row = 1; row <= row_count; ++row) {
+        std::string text = "say row " + std::to_string(row) + " ";
+        text.resize(row_length, 'x');
+        rows.push_back(text);
+    }
+    return rows;
+}
+
+std::string as_typed(const Lines& lines)
+{
+    std::string typed;
+    for (const std::string& line : lines) {
+        typed += line + "\n";
+    }
+    return typed;
+}
+
+// The next tests pin what every player's typing relies on, whatever the reads look like.
+
+TEST_F(ProcessInputLineLimit, ReadsTheSameLinesWhereverTheInputIsSplit)
+{
+    const std::string typed = "north\nsay cost $5\nsay helo\blo\nkill orc\n" + std::string(250, 'a')
+        + "\bbb\n\b\blook\n";
+    const Lines expected { "north", "say cost $$5", "say hello", "kill orc", std::string(249, 'a') + "bb",
+        "look" };
+    for (std::size_t piece_length = 1; piece_length <= typed.size(); ++piece_length) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.use_protocol();
+        for (std::size_t start = 0; start < typed.size(); start += piece_length) {
+            socket.queue_input(typed.substr(start, piece_length));
+        }
+
+        ASSERT_TRUE(read_everything(connection, socket));
+
+        ASSERT_EQ(take_queued_lines(connection), expected) << "in pieces of " << piece_length;
+    }
+}
+
+TEST(ProcessInput, KeepsALineOfExactlyTheLongestLength)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    const std::string longest(LONGEST_KEPT_LINE, 'a');
+    socket.queue_input(longest + "\nlook\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(take_queued_lines(connection), (Lines { longest, "look" }));
+    EXPECT_EQ(socket.written(), "") << "nothing was dropped, so nothing is said";
+}
+
+TEST(ProcessInput, TakesAnyLineEndingAndSkipsBlankLinesBehindALine)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("\nnorth\r\neast\n\r\n\nsouth\rwest\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(take_queued_lines(connection), (Lines { "", "north", "east", "south", "west" }));
+}
+
+TEST(ProcessInput, DropsTelnetNegotiationFromTheMiddleOfALine)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.use_protocol();
+    socket.queue_input("no" + std::string(TELNET_NO_OPERATION) + "rth\nea");
+    socket.queue_input(std::string(TELNET_NO_OPERATION));
+    socket.queue_input("st\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(take_queued_lines(connection), (Lines { "north", "east" }));
+}
+
+// One connection must not hold up a pulse, and a lost connection must be noticed as soon.
+TEST(ProcessInput, ReadsNoMoreThanItsShareInOneCall)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input(std::string(BYTES_IN_ONE_READ * (READS_IN_ONE_CALL + 2), 'a'));
+
+    process_input(&connection.descriptor);
+
+    EXPECT_EQ(socket.read_calls(), READS_IN_ONE_CALL);
+}
+
+TEST(ProcessInput, StopsReadingWhenAReadEndsWithEnter)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("north\n");
+    socket.queue_input("east\n");
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(socket.read_calls(), 1);
+    EXPECT_EQ(take_queued_lines(connection), Lines { "north" });
+}
+
+TEST(ProcessInput, NoticesAClosedConnectionInTheCallThatReachesIt)
+{
+    for (const std::size_t bytes_before_the_close : { 10u, 3000u, 9000u, 14000u }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        socket.queue_input(std::string(bytes_before_the_close, 'a'));
+        socket.queue_end_of_file();
+
+        EXPECT_EQ(process_input(&connection.descriptor), -1) << bytes_before_the_close;
+    }
+}
+
+// What follows used to lose text: the reads of one call bring more than the buffer holds.
+
+TEST_F(ProcessInputLineLimit, KeepsEveryLineOfAPasteBiggerThanTheBuffer)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.use_protocol();
+    connection.descriptor.connected = CON_PLYNG;
+    const Lines rows = numbered_rows(130, 116);
+    ASSERT_GT(as_typed(rows).size(), LONGEST_WAITING_LINE);
+    ASSERT_LT(as_typed(rows).size(), BYTES_IN_ONE_READ * READS_IN_ONE_CALL);
+    socket.queue_input(as_typed(rows));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(take_queued_lines(connection), rows);
+    EXPECT_EQ(socket.written(), "");
+    EXPECT_STREQ(connection.descriptor.output, "");
+}
+
+TEST_F(ProcessInputLineLimit, KeepsEveryLineOfAPasteThatTakesSeveralCalls)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    const Lines rows = numbered_rows(MAX_LINES_WAITING_IN_GAME, 200);
+    ASSERT_GT(as_typed(rows).size(), BYTES_IN_ONE_READ * READS_IN_ONE_CALL * 3);
+    socket.queue_input(as_typed(rows));
+
+    ASSERT_TRUE(read_everything(connection, socket));
+
+    EXPECT_EQ(take_queued_lines(connection), rows);
+}
+
+// Such a paste used to go in with gaps and no word of it.
+TEST_F(ProcessInputLineLimit, ClearsAPasteBiggerThanTheBufferThatIsOverTheLimit)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    const Lines rows = numbered_rows(MAX_LINES_WAITING_IN_GAME + 1, 40);
+    ASSERT_GT(as_typed(rows).size(), LONGEST_WAITING_LINE);
+    socket.queue_input(as_typed(rows));
+
+    EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+    EXPECT_EQ(take_queued_lines(connection), (Lines { rows[0], rows[1] }));
+    EXPECT_STREQ(connection.descriptor.output,
+        "Too many commands at once: 299 cleared. Pause a moment before typing more.\n\r");
+}
+
+TEST_F(ProcessInputLineLimit, ReadsTheSameLinesWhereverALineThatIsTooLongIsSplit)
+{
+    const std::string typed = "north\n" + std::string(300, 'c') + "\nlook\n";
+    const Lines expected { "north", std::string(LONGEST_KEPT_LINE, 'c'), "look" };
+    for (std::size_t piece_length = 1; piece_length <= typed.size(); ++piece_length) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        for (std::size_t start = 0; start < typed.size(); start += piece_length) {
+            socket.queue_input(typed.substr(start, piece_length));
+        }
+
+        ASSERT_TRUE(read_everything(connection, socket));
+
+        ASSERT_EQ(take_queued_lines(connection), expected) << "in pieces of " << piece_length;
+        ASSERT_EQ(socket.written(), "Line too long.\n\r") << "in pieces of " << piece_length;
+    }
+}
+
+// The connection used to stop hearing the player for good.
+TEST(ProcessInput, HearsThePlayerAgainAfterALineThatFillsTheBuffer)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    socket.queue_input("say " + std::string(9000, 'b'));
+    ASSERT_EQ(process_input(&connection.descriptor), 1);
+
+    const std::string kept_line = "say " + std::string(LONGEST_KEPT_LINE - 4, 'b');
+    EXPECT_EQ(take_queued_lines(connection), Lines { kept_line });
+    const std::string notice = "Line too long.  Truncated to:\n\r" + kept_line + "\n\r";
+    EXPECT_EQ(socket.written(), notice);
+
+    socket.queue_input(std::string(20000, 'b'));
+    ASSERT_TRUE(read_everything(connection, socket));
+    EXPECT_EQ(take_queued_lines(connection), Lines {}) << "the rest of the line is dropped";
+    socket.queue_input("end of it\r\nlook\n");
+    ASSERT_TRUE(read_everything(connection, socket));
+
+    EXPECT_EQ(take_queued_lines(connection), Lines { "look" });
+    EXPECT_EQ(socket.written(), notice) << "the player is told once";
+}
+
+TEST(ProcessInput, CutsAnUnfinishedLineOnlyWhenTheBufferIsFull)
+{
+    for (const std::size_t line_length : { LONGEST_WAITING_LINE, LONGEST_WAITING_LINE + 1 }) {
+        const bool is_cut = line_length > LONGEST_WAITING_LINE;
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        socket.queue_input(std::string(line_length, 'b'));
+        EXPECT_EQ(process_input(&connection.descriptor), is_cut ? 1 : 0) << line_length;
+        EXPECT_EQ(connection.descriptor.input.line_count, is_cut ? 1 : 0) << line_length;
+
+        socket.queue_input("\nlook\n");
+        EXPECT_EQ(process_input(&connection.descriptor), 1) << line_length;
+
+        EXPECT_EQ(take_queued_lines(connection), (Lines { std::string(LONGEST_KEPT_LINE, 'b'), "look" }))
+            << line_length;
+        EXPECT_EQ(socket.written(), "Line too long.\n\r") << line_length;
+    }
+}
+
+TEST(ProcessInput, AFullBufferOfBackspacesDoesNotStopTheConnection)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input("say hi" + std::string(9000, '\b') + "\nlook\n");
+
+    ASSERT_TRUE(read_everything(connection, socket));
+
+    EXPECT_EQ(take_queued_lines(connection), (Lines { "", "look" }));
+    EXPECT_EQ(socket.written(), "Line too long.\n\r") << "the player is told that part of it was dropped";
+}
+
+TEST_F(ProcessInputLineLimit, SaysNothingAboutALineThatFillsTheBufferDuringAnIgnoredBurst)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    connection.descriptor.connected = CON_PLYNG;
+    connection.descriptor.ignoring_burst = true;
+    socket.queue_input(std::string(9000, 'b') + "\nnorth\n");
+
+    ASSERT_TRUE(read_everything(connection, socket));
+
+    EXPECT_EQ(take_queued_lines(connection), Lines {});
+    EXPECT_EQ(socket.written(), "");
+}
+
+TEST_F(ProcessInputLineLimit, ClosesAConnectionThatPastesPastTheBufferBeforeTheGame)
+{
+    ScriptedSocket socket;
+    ScriptedConnection connection(socket);
+    socket.queue_input(as_typed(numbered_rows(100, 200)));
+
+    EXPECT_EQ(process_input(&connection.descriptor), -1);
+
+    EXPECT_EQ(connection.descriptor.input.line_count, MAX_LINES_WAITING_BEFORE_GAME);
+}
+
+// A blank line stops a spell the moment it arrives, without waiting behind other commands.
+TEST_F(ProcessInputLineLimit, ABlankLineStopsASpellAtOnce)
+{
+    char player_name[] = "caster";
+    char_data caster {};
+    caster.player.name = player_name;
+    for (const std::string typed : { "\n", "say hi\n" }) {
+        ScriptedSocket socket;
+        ScriptedConnection connection(socket);
+        connection.descriptor.connected = CON_PLYNG;
+        connection.descriptor.character = &caster;
+        SET_BIT(caster.specials.affected_by, AFF_WAITWHEEL);
+        caster.delay.wait_value = 5;
+        socket.queue_input(typed);
+
+        EXPECT_EQ(process_input(&connection.descriptor), 1);
+
+        EXPECT_EQ(caster.delay.wait_value, typed == "\n" ? 0 : 5) << typed;
+        connection.descriptor.character = nullptr;
     }
 }
 

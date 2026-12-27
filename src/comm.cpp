@@ -200,9 +200,9 @@ namespace {
 
 // Whether the first `stored_length` bytes of `buffer` end in '\n' or '\r'; false when nothing is
 // stored.
-bool ends_with_newline(const char* buffer, int stored_length)
+bool ends_with_newline(std::string_view text)
 {
-    return stored_length > 0 && ISNEWL(buffer[stored_length - 1]);
+    return !text.empty() && ISNEWL(text.back());
 }
 
 // Resolves peer_address into descriptor->host via reverse DNS (unless nameserver_is_slow),
@@ -1891,6 +1891,7 @@ SocketType pnew_descriptor(SocketType s)
     pnewd->prompt_mode = 0;
     pnewd->bare_prompt_pending = false;
     *pnewd->buf = '\0';
+    pnewd->skipping_long_line = false;
     pnewd->str = 0;
     pnewd->str_limit = 0;
     pnewd->showstr_head = 0;
@@ -2136,18 +2137,191 @@ void break_spell(struct char_data* ch)
     //  }
 }
 
+namespace {
+
+// The longest line that is kept; the rest of a longer one is dropped.
+constexpr std::size_t LONGEST_KEPT_LINE = MAX_INPUT_LENGTH - 2;
+
+constexpr std::string_view LINE_ENDINGS = "\r\n";
+
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
-// Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues
-// complete lines into t->input with backspace, !/^ history in the game, command logging, and snooping.
-// Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF, read error or too many
+
+// Copies typed to line, which holds MAX_INPUT_LENGTH + 2 characters, as the game keeps it:
+// backspaces applied, characters that cannot be shown left out and '$' doubled for act(). Returns
+// true when typed is too long and its rest was dropped.
+bool copy_typed_line(std::string_view typed, char* line)
+{
+    std::size_t length = 0;
+    for (const char character : typed) {
+        if (length >= LONGEST_KEPT_LINE) {
+            line[length] = '\0';
+            return true;
+        }
+        if (character == '\b' || static_cast<unsigned char>(character) == 177) {
+            if (length > 0 && line[--length] == '$') {
+                --length;
+            }
+        } else if (isascii(unaccent(character)) && isprint(unaccent(character))) {
+            line[length] = character;
+            if (character == '$') {
+                line[++length] = '$';
+            }
+            ++length;
+        }
+    }
+    line[length] = '\0';
+    return false;
+}
+
+// Queues typed, one line without its Enter, into t->input with !/^ history in the game, command
+// logging and snooping. was_cut says the line filled the buffer before its Enter arrived. Returns
+// false when the caller must close the connection: a write error, or too many lines waiting
+// before the game.
+bool take_typed_line(descriptor_data* t, std::string_view typed, bool was_cut)
+{
+    char* tmp = process_input_tmp;
+    char* buffer = process_input_buffer;
+    const bool is_too_long = copy_typed_line(typed, tmp) || was_cut;
+
+    /* is this a blank line? are they casting? end the cast if so */
+    if ((*tmp == 0) && (STATE(t) == CON_PLYNG) && IS_AFFECTED(t->character, AFF_WAITWHEEL))
+        break_spell(t->character);
+
+    /* they entered a command, no? so we update their last_input_time */
+    t->last_input_time = time(0);
+
+    const bool secret_input = is_secret_input_state(t->connected);
+    // After too many waiting lines were cleared, the rest of them must not run: a character
+    // on a long route is no longer where those steps expect them to be.
+    const bool ignored = t->ignoring_burst;
+    if (ignored) {
+        ++t->burst_lines_this_pulse;
+    }
+    // Outside the game a line may be a password, even at a prompt that does not ask for one
+    // when a client sends its whole login at once.
+    const bool uses_history = t->connected == CON_PLYNG && !ignored;
+    bool correction_refused = false;
+
+    /* if they input !, then we repeat the last input */
+    if (uses_history && *tmp == '!')
+        strcpy(tmp, t->last_input);
+    else if (uses_history && *tmp == '^') {
+        correction_refused = perform_subst(t, t->last_input, tmp) != 0;
+        if (!correction_refused) {
+            strcpy(t->last_input, tmp);
+        }
+    } else if (uses_history && *tmp > ' ')
+        strcpy(t->last_input, tmp);
+
+    // COMMAND LOG
+    if (iCommands == 200) {
+        fclose(fpCommand);
+        fpCommand = fopen("last_cmds", "w");
+        iCommands = 0;
+    }
+
+    if ((t->connected == CON_PLYNG) && (t->character) && !ignored)
+        fprintf(fpCommand, "%3d %-16s: %s\n", t->descriptor, GET_NAME(t->character), tmp);
+
+    if (!ignored) {
+        iCommands++;
+    }
+    fflush(fpCommand);
+
+    if (!correction_refused && !ignored) {
+        write_to_q(tmp, &t->input);
+        if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
+            log(("Too many lines waiting before the game, closing the connection from "
+                + std::string(t->host))
+                    .c_str());
+            write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
+            return false;
+        }
+        if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
+            const int lines_cleared = clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
+            t->ignoring_burst = true;
+            // The pulse that clears counts as part of the burst, however it was split.
+            t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
+            const std::string notice = "Too many commands at once: " + std::to_string(lines_cleared)
+                + " cleared. Pause a moment before typing more.\n\r";
+            SEND_TO_Q(notice.c_str(), t);
+        }
+    }
+
+    if (t->snoop.snoop_by && !secret_input && !ignored) {
+        SEND_TO_Q("% ", t->snoop.snoop_by->desc);
+        SEND_TO_Q(tmp, t->snoop.snoop_by->desc);
+        SEND_TO_Q("\n\r", t->snoop.snoop_by->desc);
+    }
+
+    if (is_too_long) {
+        if (t->connected == CON_PLYNG) {
+            sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
+        } else {
+            // The line may be a password: do not show it.
+            strcpy(buffer, "Line too long.\n\r");
+        }
+        int trunc_wtd_result = ignored ? 0 : write_to_descriptor(t->descriptor, buffer);
+        if (trunc_wtd_result == -1)
+            return false;
+        /* trunc_wtd_result == -2: momentary EAGAIN on this one-off notice.
+           Nothing buffered to preserve here (unlike process_output()'s
+           t->output), so just drop the notice and keep processing --
+           EAGAIN must not disconnect the player. */
+    }
+    return true;
+}
+
+// Takes text that has just been read: queues each line it finishes, in order, and keeps the
+// unfinished one at its end in t->buf. A line too long for t->buf is cut, and dropped up to its
+// Enter however much later that arrives. Sets took_line when it queued a line. Returns false when
+// the caller must close the connection.
+bool take_typed_text(descriptor_data* t, std::string_view text, bool& took_line)
+{
+    while (!text.empty()) {
+        const std::size_t line_end = text.find_first_of(LINE_ENDINGS);
+        const bool has_end = line_end != std::string_view::npos;
+        if (t->skipping_long_line) {
+            if (!has_end) {
+                return true;
+            }
+            t->skipping_long_line = false;
+        } else {
+            const std::string_view arrived = text.substr(0, line_end);
+            const std::size_t waiting_length = strlen(t->buf);
+            const std::size_t added_length = std::min(arrived.size(), sizeof(t->buf) - 1 - waiting_length);
+            const bool was_cut = added_length < arrived.size();
+            memcpy(t->buf + waiting_length, arrived.data(), added_length);
+            t->buf[waiting_length + added_length] = '\0';
+            if (!has_end && !was_cut) {
+                return true;
+            }
+
+            took_line = true;
+            if (!take_typed_line(t, t->buf, was_cut)) {
+                return false;
+            }
+            t->buf[0] = '\0';
+            if (!has_end) {
+                t->skipping_long_line = true;
+                return true;
+            }
+        }
+        // Blank lines right behind a line go with it.
+        text.remove_prefix(std::min(text.find_first_not_of(LINE_ENDINGS, line_end), text.size()));
+    }
+    return true;
+}
+
+} // namespace
+
+// Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues each
+// complete line into t->input as it arrives (take_typed_line()).
+// Returns 1 if a line was queued, 0 if no newline arrived yet, -1 on EOF, read error or too many
 // lines waiting before the game, when the caller closes the connection.
 int process_input(struct descriptor_data* t)
 {
-    int sofar, thisround, begin, squelch, i, k, flag;
-    char* tmp = process_input_tmp;
-    char* buffer = process_input_buffer;
-
     if (!t->descriptor)
         return (0);
 
@@ -2155,200 +2329,47 @@ int process_input(struct descriptor_data* t)
     if (proxy_header_result <= 0)
         return proxy_header_result;
 
-    sofar = flag = 0;
-    begin = strlen(t->buf);
-
-    /* Read in some stuff */
-    int read_iterations = 0;
-    const int MAX_READ_ITERATIONS_PER_CALL = 8; /* ~16KB/call at 2048 bytes/iteration --
-                                                   caps how long one connection can
-                                                   monopolize a single pulse when it
-                                                   keeps sending data with no newline */
-    do {
+    // ~16KB a call at 2048 bytes a read: caps how long one connection can monopolize a single pulse
+    // when it keeps sending data with no newline.
+    constexpr int MAX_READS_PER_CALL = 8;
+    bool took_line = false;
+    for (int read_count = 0; read_count < MAX_READS_PER_CALL; ++read_count) {
         char inbuf[MAX_PROTOCOL_BUFFER];
-        thisround = rots_net::read_socket(t->descriptor, inbuf, sizeof(inbuf));
-        if (thisround > 0) {
-            /* Filter out telnet/MSDP negotiation if protocol is active */
-            if (t->pProtocol) {
-                char filtered[MAX_STRING_LENGTH];
-                filtered[0] = '\0';
-                const std::string_view read_bytes(inbuf, static_cast<std::size_t>(thisround));
-                ProtocolInput(t, read_bytes, filtered);
-
-                int add = (int)strlen(filtered);
-                int room = MAX_STRING_LENGTH - (begin + sofar) - 1;
-                if (add > room)
-                    add = room;
-                if (add > 0) {
-                    memcpy(t->buf + begin + sofar, filtered, add);
-                    sofar += add;
-                    *(t->buf + begin + sofar) = 0;
-                }
-            } else {
-                /* No protocol yet; append raw bytes (clamped) */
-                int room = MAX_STRING_LENGTH - (begin + sofar) - 1;
-                int add = thisround;
-                if (add > room)
-                    add = room;
-                if (add > 0) {
-                    memcpy(t->buf + begin + sofar, inbuf, add);
-                    sofar += add;
-                    *(t->buf + begin + sofar) = 0;
-                }
-            }
-        } else {
-            if (thisround < 0) {
-                const int read_error = rots_net::last_error();
-                if (!rots_net::error_is_would_block(read_error)) {
-                    perror("Read1 - ERROR");
-                    return (-1);
-                } else
-                    break;
-            } else {
-                log("EOF encountered on socket read.");
+        const int bytes_read = rots_net::read_socket(t->descriptor, inbuf, sizeof(inbuf));
+        if (bytes_read < 0) {
+            if (!rots_net::error_is_would_block(rots_net::last_error())) {
+                perror("Read1 - ERROR");
                 return (-1);
             }
+            break;
         }
-    } while (!ends_with_newline(t->buf, begin + sofar) && ++read_iterations < MAX_READ_ITERATIONS_PER_CALL);
+        if (bytes_read == 0) {
+            log("EOF encountered on socket read.");
+            return (-1);
+        }
+
+        // Filter out telnet/MSDP negotiation if protocol is active; without it, take the raw bytes.
+        const std::string_view read_bytes(inbuf, static_cast<std::size_t>(bytes_read));
+        std::string_view typed = read_bytes.substr(0, read_bytes.find('\0'));
+        char filtered[MAX_STRING_LENGTH];
+        if (t->pProtocol) {
+            filtered[0] = '\0';
+            ProtocolInput(t, read_bytes, filtered);
+            typed = filtered;
+        }
+
+        if (!take_typed_text(t, typed, took_line)) {
+            return -1;
+        }
+        if (ends_with_newline(typed)) {
+            break;
+        }
+    }
 
     if (t->character)
         t->character->specials.timer = 0;
 
-    *(t->buf + begin + sofar) = 0;
-
-    // Return without processing if no newline has arrived yet.
-    for (i = begin; !ISNEWL(*(t->buf + i)); i++)
-        if (!*(t->buf + i))
-            return (0);
-
-    // Extract complete lines from t->buf. Note: the find-end loop below also consumes blank
-    // lines that directly follow a line.
-    for (i = 0, k = 0; *(t->buf + i);) {
-        if (!ISNEWL(*(t->buf + i)) && !(flag = (k >= (MAX_INPUT_LENGTH - 2))))
-            /* is this a backspace? */
-            if ((*(t->buf + i) == '\b') || ((unsigned char)*(t->buf + i) == 177))
-                if (k) { /* more than one char ? */
-                    if (*(tmp + --k) == '$')
-                        k--;
-                    i++;
-                } else
-                    i++; /* no or just one char.. Skip backsp */
-            else if (isascii(unaccent(*(t->buf + i))) && isprint(unaccent(*(t->buf + i)))) {
-                /* trans char, double for '$' (printf)	*/
-                if ((*(tmp + k) = *(t->buf + i)) == '$')
-                    *(tmp + ++k) = '$';
-                k++;
-                i++;
-            } else
-                i++;
-        else { /* the char pointed to IS a newline, or we've overflowed */
-            *(tmp + k) = 0;
-            /* is this a blank line? are they casting? end the cast if so */
-            if ((*tmp == 0) && (STATE(t) == CON_PLYNG) && IS_AFFECTED(t->character, AFF_WAITWHEEL))
-                break_spell(t->character);
-
-            /* they entered a command, no? so we update their last_input_time */
-            t->last_input_time = time(0);
-
-            const bool secret_input = is_secret_input_state(t->connected);
-            // After too many waiting lines were cleared, the rest of them must not run: a character
-            // on a long route is no longer where those steps expect them to be.
-            const bool ignored = t->ignoring_burst;
-            if (ignored) {
-                ++t->burst_lines_this_pulse;
-            }
-            // Outside the game a line may be a password, even at a prompt that does not ask for one
-            // when a client sends its whole login at once.
-            const bool uses_history = t->connected == CON_PLYNG && !ignored;
-            bool correction_refused = false;
-
-            /* if they input !, then we repeat the last input */
-            if (uses_history && *tmp == '!')
-                strcpy(tmp, t->last_input);
-            else if (uses_history && *tmp == '^') {
-                correction_refused = perform_subst(t, t->last_input, tmp) != 0;
-                if (!correction_refused) {
-                    strcpy(t->last_input, tmp);
-                }
-            } else if (uses_history && *tmp > ' ')
-                strcpy(t->last_input, tmp);
-
-            // COMMAND LOG
-            if (iCommands == 200) {
-                fclose(fpCommand);
-                fpCommand = fopen("last_cmds", "w");
-                iCommands = 0;
-            }
-
-            if ((t->connected == CON_PLYNG) && (t->character) && !ignored)
-                fprintf(fpCommand, "%3d %-16s: %s\n", t->descriptor, GET_NAME(t->character), tmp);
-
-            if (!ignored) {
-                iCommands++;
-            }
-            fflush(fpCommand);
-
-            if (!correction_refused && !ignored) {
-                write_to_q(tmp, &t->input);
-                if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
-                    log(("Too many lines waiting before the game, closing the connection from "
-                        + std::string(t->host))
-                            .c_str());
-                    write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
-                    return -1;
-                }
-                if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
-                    const int lines_cleared = clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
-                    t->ignoring_burst = true;
-                    // The pulse that clears counts as part of the burst, however it was split.
-                    t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
-                    const std::string notice = "Too many commands at once: " + std::to_string(lines_cleared)
-                        + " cleared. Pause a moment before typing more.\n\r";
-                    SEND_TO_Q(notice.c_str(), t);
-                }
-            }
-
-            if (t->snoop.snoop_by && !secret_input && !ignored) {
-                SEND_TO_Q("% ", t->snoop.snoop_by->desc);
-                SEND_TO_Q(tmp, t->snoop.snoop_by->desc);
-                SEND_TO_Q("\n\r", t->snoop.snoop_by->desc);
-            }
-
-            if (flag) {
-                if (t->connected == CON_PLYNG) {
-                    sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
-                } else {
-                    // The line may be a password: do not show it.
-                    strcpy(buffer, "Line too long.\n\r");
-                }
-                int trunc_wtd_result = ignored ? 0 : write_to_descriptor(t->descriptor, buffer);
-                if (trunc_wtd_result == -1)
-                    return (-1);
-                /* trunc_wtd_result == -2: momentary EAGAIN on this one-off notice.
-                   Nothing buffered to preserve here (unlike process_output()'s
-                   t->output), so just drop the notice and keep processing --
-                   EAGAIN must not disconnect the player. */
-
-                // Skip the rest of the line. When its end has not arrived yet, stop at the NUL:
-                // what follows is left over from earlier input.
-                while (*(t->buf + i) && !ISNEWL(*(t->buf + i))) {
-                    i++;
-                }
-            }
-
-            /* find end of entry */
-            for (; ISNEWL(*(t->buf + i)); i++)
-                ;
-
-            /* squelch the entry from the buffer */
-            for (squelch = 0;; squelch++)
-                if ((*(t->buf + squelch) = *(t->buf + i + squelch)) == '\0')
-                    break;
-            k = 0;
-            i = 0;
-        }
-    }
-    return 1;
+    return took_line ? 1 : 0;
 }
 
 // Applies the ^old^new correction in subst to orig, the previous line, and writes the corrected

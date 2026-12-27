@@ -2163,7 +2163,9 @@ struct descriptor_data {
     // flush needs a leading break (kept separate from prompt_mode: merging the two let a new
     // command's prompt_mode suppress the break a previous pulse's prompt still needed).
     bool bare_prompt_pending;
-    char buf[MAX_STRING_LENGTH]; /* buffer for raw input			*/
+    char buf[MAX_STRING_LENGTH]; /* the unfinished line at the end of the input so far */
+    // True after an unfinished line filled buf and was cut: input is dropped up to its Enter.
+    bool skipping_long_line = false;
     char last_input[MAX_INPUT_LENGTH]; /* the last input			*/
     char small_outbuf[SMALL_BUFSIZE]; /* standard output bufer		*/
     char* output; /* ptr to the current output buffer	*/

@@ -21,7 +21,8 @@ BURST_COMMAND_COUNT = 350
 # What the player is told when the waiting commands are cleared (process_input, comm.cpp).
 COMMANDS_CLEARED_NOTICE = "Too many commands at once: 299 cleared. Pause a moment before typing more."
 
-# Time for the two kept commands to run, and for any command that should not run to show itself.
+# Time for the two kept commands to run, and for any command that should not run to show itself. Also
+# more than enough for the server to read a paste.
 AFTER_CLEAR_SECONDS = 2.0
 
 # The end of the character menu, shown when a character leaves the game (interpre.cpp).
@@ -33,6 +34,20 @@ COMMANDS_BEHIND_A_QUIT = 100
 
 # What a player outside the game is told as the connection closes (process_input, comm.cpp).
 TOO_MANY_LINES_NOTICE = "Too many lines waiting. Closing the connection."
+
+# A paste of ordinary lines, sent at once: more than the 8,191 characters the server holds of an
+# unfinished line (MAX_STRING_LENGTH, structs.h), and far fewer lines than may wait.
+PASTED_ROW_COUNT = 60
+PASTED_ROW_LENGTH = 200
+
+# Time for every pasted row to run, at four commands a second, with some to spare.
+PASTE_SECONDS = 25.0
+
+# Characters sent with no Enter: more than the server holds.
+ENDLESS_LINE_LENGTH = 9000
+
+# What a player is told about a line that is too long (take_typed_line, comm.cpp).
+LINE_TOO_LONG_NOTICE = "Line too long."
 
 
 def steps_said(text: str) -> list[int]:
@@ -92,3 +107,34 @@ def test_a_menu_choice_sent_with_a_quit_still_counts(server):
     text = mage.expect(["You say 'back again'"])
 
     assert CHARACTER_MENU_PROMPT in text, text
+
+
+@pytest.mark.characters(MAGE)
+@pytest.mark.schedule("affect-hours")
+def test_every_line_of_a_big_paste_runs(server):
+    """Pins that a paste bigger than the input buffer runs whole and in order."""
+    mage = server.login(MAGE.name)
+    rows = [f"say row {number} ".ljust(PASTED_ROW_LENGTH, "x") for number in range(1, PASTED_ROW_COUNT + 1)]
+
+    mage.send_bytes("".join(f"{row}\n" for row in rows).encode("ascii"))
+    paste_text = mage.drain(AFTER_CLEAR_SECONDS)
+    mage.send_bytes(b"\nsay after the paste\n")
+    text = paste_text + mage.expect(["You say 'after the paste'"], timeout=PASTE_SECONDS)
+
+    rows_said = [int(number) for number in re.findall(r"You say 'row (\d+) ", text)]
+    assert rows_said == list(range(1, PASTED_ROW_COUNT + 1)), text
+
+
+@pytest.mark.characters(MAGE)
+@pytest.mark.schedule("affect-hours")
+def test_the_game_hears_a_player_again_after_an_endless_line(server):
+    """Pins that a line that fills the input buffer is cut, and the player can go on typing."""
+    mage = server.login(MAGE.name)
+
+    mage.send_bytes(b"say " + b"b" * ENDLESS_LINE_LENGTH)
+    mage.expect([LINE_TOO_LONG_NOTICE])
+    mage.expect(["You say 'bbb"])
+    mage.send_bytes(b"say the end of the same line\n")
+    text = reply_to(mage, "say still here", ["You say 'still here'"])
+
+    assert "the end of the same line" not in text, text
