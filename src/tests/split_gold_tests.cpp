@@ -98,6 +98,21 @@ TEST_F(SplitGoldTest, RefusesAnAmountTooBigToCount)
     }
 }
 
+// The money used to be split as copper after the player was told it was not.
+TEST_F(SplitGoldTest, SplitsNothingWithoutAKindOfCoin)
+{
+    const std::string refusal = "You must specify what type of coin to split.\r\n";
+    std::string expected_output;
+    for (const char* amount : { "500", "5 beans", "5 g", "5 coins" }) {
+        run_command(do_split, amount);
+
+        expected_output += refusal;
+        EXPECT_EQ(output(), expected_output) << amount;
+        EXPECT_EQ(GET_GOLD(&m_player), PLAYER_COPPER) << amount;
+        EXPECT_EQ(GET_GOLD(m_friend), FRIEND_COPPER) << amount;
+    }
+}
+
 // A receptionist's offer to a player who carries something.
 class RentOfferTest : public scripted_room::ScriptedRoomFixture {
 protected:

@@ -657,9 +657,8 @@ ACMD(do_report)
 }
 
 // Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper. An
-// amount too big for an int is the biggest int, which is more than anyone has.
-// Bug: on an unrecognized coin type after a positive number, prints an error then still returns
-// amount (splitting as copper) instead of 0.
+// amount too big for an int is the biggest int, which is more than anyone has. Returns 0 after
+// telling character what is wrong when there is no amount or no kind of coin.
 int calculate_gold_amount(char* text, char* argument, const char_data* character)
 {
     char* current_argument = one_argument(argument, text);
@@ -688,6 +687,7 @@ int calculate_gold_amount(char* text, char* argument, const char_data* character
                 amount = static_cast<int>(std::min<long long>(copper, std::numeric_limits<int>::max()));
             } else {
                 send_to_char("You must specify what type of coin to split.\r\n", character);
+                return 0;
             }
         } else {
             send_to_char("Sorry, you can't do that.\n\r", character);
