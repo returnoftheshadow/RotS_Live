@@ -117,6 +117,7 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | A character's three saved files and the account's preferences, parsed | `saved_files.read_saved_character(lib_dir, name)` returns a `SavedCharacter` |
 | The fields two saves differ in | `saved_files.unexplained_differences(first, second, allowed)`, with `saved_files.ALLOWED_ON_EVERY_PATH` for the clock's fields and `AllowedDifference(path, reason)` for more |
 | A character in the old players/, plrobjs/ and exploits/ formats | `legacy_files.write_legacy_character(lib_dir, legacy_files.LegacyCharacter(...))`, with `LegacyItem` and `LegacyExploit`; its folder is `legacy_files.letter_folder(name)` |
+| The room a saved character comes back to, or its player ID | `saved_files.saved_load_room(lib_dir, name)`, `saved_files.saved_player_id(lib_dir, name)` |
 | Saved wear positions | `saved_files.saved_wear_positions(lib_dir, name)`, `saved_files.HEAD_WEAR_POSITION`, `saved_files.CARRIED_WEAR_POSITION` |
 
 ### Shaping editors

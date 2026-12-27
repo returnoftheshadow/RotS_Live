@@ -19,7 +19,7 @@ from rots_harness import world
 from rots_harness.accounts import account_connection, closes_within, playing_connection
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
 from rots_harness.game_log import log_lines_holding, wait_for_log_count
-from rots_harness.saved_files import account_file
+from rots_harness.saved_files import account_file, saved_player_id
 from rots_harness.session import (
     ACCOUNT_MENU_PLAY,
     ACCOUNT_MENU_PROMPT,
@@ -50,14 +50,6 @@ REFUSAL_REPLY = "Please contact an immortal."
 CLOSE_TIMEOUT_SECONDS = 5.0
 
 
-def stored_player_id(server: HarnessServer, character_name: str) -> int:
-    """Return the player ID in the character's saved file."""
-    path = account_file(server.lib_dir, character_name, "character")
-    saved_text = path.read_text(encoding="latin-1")
-    saved = json.loads(saved_text)
-    return saved["identity"]["idnum"]
-
-
 def store_player_id(server: HarnessServer, character_name: str, player_id: int) -> None:
     """Write player_id into the character's saved file; the server reads it at its next boot."""
     path = account_file(server.lib_dir, character_name, "character")
@@ -70,7 +62,7 @@ def store_player_id(server: HarnessServer, character_name: str, player_id: int) 
 
 def share_player_id(server: HarnessServer) -> None:
     """Give DOUBLE the player ID of VICTIM and boot the server again."""
-    victims_id = stored_player_id(server, VICTIM.name)
+    victims_id = saved_player_id(server.lib_dir, VICTIM.name)
     store_player_id(server, DOUBLE.name, victims_id)
     server.restart()
 
@@ -126,7 +118,7 @@ def test_a_login_is_refused_while_another_character_with_its_player_id_plays(ser
 def test_a_new_player_id_in_the_saved_file_lets_both_characters_play(server: HarnessServer) -> None:
     """Pins the repair: a new ID, written while the server is down, frees the second character."""
     share_player_id(server)
-    unused_id = max(stored_player_id(server, name) for name in (VICTIM.name, DOUBLE.name, IMPLEMENTOR.name)) + 1
+    unused_id = max(saved_player_id(server.lib_dir, name) for name in (VICTIM.name, DOUBLE.name, IMPLEMENTOR.name)) + 1
     store_player_id(server, DOUBLE.name, unused_id)
     server.restart()
 
@@ -136,5 +128,5 @@ def test_a_new_player_id_in_the_saved_file_lets_both_characters_play(server: Har
     doubles_view = double.command("look")
     assert victims_view.room_name() == world.ROOM_ARENA_CENTRE_NAME, victims_view.text
     assert doubles_view.room_name() == world.ROOM_ARENA_WEST_NAME, doubles_view.text
-    assert stored_player_id(server, DOUBLE.name) == unused_id
+    assert saved_player_id(server.lib_dir, DOUBLE.name) == unused_id
     assert not log_lines_holding(server.handle.log_path, "have the same player ID")

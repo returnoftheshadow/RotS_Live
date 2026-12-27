@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
 
 from rots_harness import world
 from rots_harness.characters import IMPLEMENTOR, Character
 from rots_harness.immortal_commands import give_new_object, goto
-from rots_harness.saved_files import CARRIED_WEAR_POSITION, HEAD_WEAR_POSITION, account_file, saved_wear_positions
+from rots_harness.saved_files import (
+    CARRIED_WEAR_POSITION,
+    HEAD_WEAR_POSITION,
+    saved_load_room,
+    saved_wear_positions,
+)
 
 pytestmark = [pytest.mark.scenario, pytest.mark.service_stop]
 
@@ -20,14 +22,6 @@ WAYFARER = Character(
 )
 # The keyword the implementor gives the wayfarer things by.
 WAYFARER_KEYWORD = WAYFARER.name.lower()
-
-
-def saved_load_room(lib_dir: Path, character: Character) -> int:
-    """Return the room the character's saved file brings them back to."""
-    character_path = account_file(lib_dir, character.name, "character")
-    saved_text = character_path.read_text(encoding="utf-8")
-    saved = json.loads(saved_text)
-    return saved["state"]["load_room"]
 
 
 @pytest.mark.schedule("affect-hours")
@@ -53,14 +47,14 @@ def test_a_service_stop_saves_where_a_player_stands_and_what_they_wear_and_carry
     assert walked.room_name() == world.ROOM_ARENA_WEST_NAME, walked.text
 
     # The entry save stores a room-table index, not a vnum; it only must not be the west room yet.
-    load_room_before = saved_load_room(server.lib_dir, WAYFARER)
+    load_room_before = saved_load_room(server.lib_dir, WAYFARER.name)
     assert load_room_before != world.ROOM_ARENA_WEST, load_room_before
     before = saved_wear_positions(server.lib_dir, WAYFARER.name)
     assert world.OBJECT_LEATHER_CAP not in before and world.OBJECT_LEATHER_BAG not in before, before
 
     server.restart()
 
-    load_room_after = saved_load_room(server.lib_dir, WAYFARER)
+    load_room_after = saved_load_room(server.lib_dir, WAYFARER.name)
     assert load_room_after == world.ROOM_ARENA_WEST, load_room_after
     after = saved_wear_positions(server.lib_dir, WAYFARER.name)
     expected_positions = {world.OBJECT_LEATHER_CAP: HEAD_WEAR_POSITION, world.OBJECT_LEATHER_BAG: CARRIED_WEAR_POSITION}

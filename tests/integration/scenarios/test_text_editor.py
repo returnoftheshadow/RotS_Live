@@ -388,6 +388,36 @@ def test_receive_drains_only_the_readers_mail_in_reverse_inventory_order(server:
     assert [line for line in lines if line in bodies] == [other], note
 
 
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.world_resets(MAIL_COLLECTION_RESET)
+@pytest.mark.characters(IMPLEMENTOR, WRITER, READER)
+def test_a_letter_waits_through_a_restart_for_a_reader_who_was_away(server: HarnessServer) -> None:
+    """Pins that a letter sent to a player who is not online is still delivered after a restart.
+
+    The reader never logs in before the server stops, and nothing saves the mail at the stop: the
+    letter was on disk from the moment it was sent, and the next boot finds it. Nothing draws.
+    """
+    writer = server.login(WRITER.name)
+    opened = reply_to(
+        writer, f"mail {READER.name.lower()}", [WRITE_NOW, NOT_REGISTERED], settle=EDITOR_SETTLE_SECONDS
+    )
+    assert WRITE_NOW in stripped_lines(opened), opened
+    type_lines(writer, LETTER_LINES)
+    sent = reply_to(writer, "%e", [MESSAGE_SENT], settle=EDITOR_SETTLE_SECONDS)
+    assert MESSAGE_SENT in stripped_lines(sent), sent
+
+    server.restart()
+
+    reader = server.login(READER.name)
+    received = reader.command("receive").text
+    assert stripped_lines(received).count(LETTER_GIVEN) == 1, received
+    letter = reply_to(reader, "read letter", [LETTER_LINES[-1]], settle=EDITOR_SETTLE_SECONDS)
+    lines = stripped_lines(letter)
+    assert FROM_LINE in lines and lines[lines.index(FROM_LINE) + 1:][:len(LETTER_LINES)] == LETTER_LINES, letter
+    again = reader.command("receive").text
+    assert NO_MAIL_WAITING in stripped_lines(again), again
+
+
 @pytest.mark.parametrize("recipient", [UNKNOWN_NAME, NAME_WITH_DIGIT], ids=["unknown", "with-digit"])
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.world_resets(MobReset(POSTMASTER_VNUM, ROOM_POST_OFFICE))

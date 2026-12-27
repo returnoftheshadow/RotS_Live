@@ -16,6 +16,7 @@ from rots_harness.world_resets import ObjectReset
 
 if TYPE_CHECKING:
     from conftest import HarnessServer
+    from rots_harness.session import GameSession
 
 # Exercise the command special assigned to the harness token's object number.
 pytestmark = [pytest.mark.scenario, pytest.mark.boards]
@@ -35,10 +36,23 @@ AUTHOR = Character(
 POST_BODY = "Meet by the north gate."
 # The subject appears in both the board listing and the numbered post.
 SUBJECT = "Gate watch"
+# A second post, which nobody looks at before the server stops.
+UNSEEN_SUBJECT = "Lost watch"
+# A post written after the restart.
+LATER_SUBJECT = "Morning watch"
 # What removal reports when the writer still has the editor open.
 STILL_EDITING = "At least wait until the author is finished before removING(it!"
 # What the board shows when it has no messages.
 EMPTY_BOARD = "The board is empty."
+
+
+def write_post(author: GameSession, reader: GameSession, subject: str) -> None:
+    """Have author write and finish one post on the board, and wait until reader sees it end."""
+    reply_to(author, f"write {subject}", [EDITOR_OPENED], settle=EDITOR_SETTLE_SECONDS)
+    reply_to(author, POST_BODY, [TEXT_EDITOR_PROMPT], settle=EDITOR_SETTLE_SECONDS)
+    reader.drain(EDITOR_SETTLE_SECONDS)
+    author.send_line("%e")
+    reader.expect([f"{AUTHOR.name} finished writing."])
 
 
 @pytest.mark.parametrize("remover", ["author", "immortal"])
@@ -81,3 +95,35 @@ def test_a_post_can_be_seen_during_editing_and_removed_after_completion(
     assert "Message removed." in stripped_lines(removed), removed
     final = reader.command("look board").text
     assert EMPTY_BOARD in stripped_lines(final), final
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, AUTHOR)
+@pytest.mark.world_resets(BOARD_RESET)
+def test_a_service_stop_keeps_only_the_posts_somebody_has_looked_at(server: HarnessServer) -> None:
+    """Pins that a finished post reaches the disk when somebody next looks at the board.
+
+    The author finishes one post and the immortal looks at the board, then the author finishes a
+    second one that nobody looks at. A service stop saves players but no board, so after the
+    restart the board shows the first post alone, and the next post takes the lost one's number.
+    Nothing draws.
+    """
+    reader = server.login(IMPLEMENTOR.name)
+    author = server.login(AUTHOR.name)
+    write_post(author, reader, SUBJECT)
+    listing = reader.command("look board").text
+    assert "There are 1 unread messages." in stripped_lines(listing), listing
+    write_post(author, reader, UNSEEN_SUBJECT)
+    unseen = reader.command("read 2").text
+    assert UNSEEN_SUBJECT in unseen, unseen
+
+    server.restart()
+
+    returned = server.login(IMPLEMENTOR.name)
+    kept = returned.command("look board").text
+    assert "There are 1 unread messages." in stripped_lines(kept), kept
+    assert SUBJECT in kept and UNSEEN_SUBJECT not in kept, kept
+    returned_author = server.login(AUTHOR.name)
+    write_post(returned_author, returned, LATER_SUBJECT)
+    renumbered = returned.command("read 2").text
+    assert LATER_SUBJECT in renumbered, renumbered

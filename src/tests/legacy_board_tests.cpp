@@ -6,6 +6,7 @@
 #include "world_fixture.h"
 
 #include "../boards.h"
+#include "../interpre.h"
 
 #include <gtest/gtest.h>
 
@@ -50,6 +51,8 @@ constexpr char INDEX[] = "boards/test.index";
 constexpr char HTML[] = "boards/test.html";
 constexpr char FIRST_BODY[] = "<raw>\n\r\xE9\r!\n";
 constexpr char SECOND_HEADING[] = "Five & <more>";
+// Stands in for an export, so that a later save shows by replacing it.
+constexpr char STALE_EXPORT[] = "written before the test's command";
 
 // Build the Jammy file independently of board_msginfo and the host byte order.
 std::string word(std::uint32_t value)
@@ -309,10 +312,11 @@ protected:
         board_info[0] = &*board;
     }
 
-    int dispatch(int command, std::string argument)
+    int dispatch(int command, std::string argument, int subcommand = 0)
     {
         waiting_type request { };
         request.cmd = command;
+        request.subcmd = subcommand;
         return gen_board(nullptr, &writer, command, argument.data(), SPECIAL_COMMAND, &request);
     }
 
@@ -703,6 +707,171 @@ TEST_F(LegacyBoard, FailedHtmlOpenLeavesATruncatedIndexAndTheNewBinary)
     const std::string first = first_post();
     const std::string second = second_post();
     expect_saved(8, { first, second });
+}
+
+TEST_F(LegacyBoard, LookingAtAnythingInTheRoomSavesAChangedBoardAndOnlyAChangedOne)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    for (int command : { CMD_LOOK, CMD_EXAMINE }) {
+        SCOPED_TRACE(command);
+        ASSERT_NO_FATAL_FAILURE(write_file(INDEX, STALE_EXPORT));
+        board->is_changed = 0;
+        EXPECT_EQ(dispatch(command, "helmet"), 0) << "The command still belongs to the helmet";
+        EXPECT_EQ(read_file(INDEX), STALE_EXPORT);
+
+        board->is_changed = 1;
+        EXPECT_EQ(dispatch(command, "helmet"), 0);
+        EXPECT_NE(read_file(INDEX), STALE_EXPORT) << "The changed board was not saved";
+        EXPECT_EQ(board->is_changed, 1) << "Only a listing of posts marks the board as saved";
+    }
+    const std::string first = first_post();
+    const std::string second = second_post();
+    expect_saved(8, { first, second });
+}
+
+TEST_F(LegacyBoard, RemovingAnythingInTheRoomSavesTheBoard)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    ASSERT_NO_FATAL_FAILURE(write_file(INDEX, STALE_EXPORT));
+    load();
+    EXPECT_EQ(dispatch(CMD_REMOVE, "helmet"), 0) << "The command still belongs to the helmet";
+    EXPECT_EQ(board->num_of_msgs, 2);
+    EXPECT_NE(read_file(INDEX), STALE_EXPORT);
+    const std::string first = first_post();
+    const std::string second = second_post();
+    expect_saved(8, { first, second });
+}
+
+TEST_F(LegacyBoard, ReadingNeverSavesAndOnlyNextMovesTheReadersPlace)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    board->is_changed = 1;
+    EXPECT_EQ(dispatch(CMD_READ, "5"), 1);
+    EXPECT_EQ(writer.specials.board_point[0], 0);
+    EXPECT_EQ(dispatch(CMD_NEXT, ""), 1);
+    EXPECT_EQ(writer.specials.board_point[0], 2) << "The place is the post's number, not its position";
+    EXPECT_EQ(dispatch(CMD_READ, "next"), 1);
+    EXPECT_EQ(writer.specials.board_point[0], 5);
+    EXPECT_EQ(dispatch(CMD_NEXT, ""), -1);
+    EXPECT_EQ(writer.specials.board_point[0], 5);
+    EXPECT_EQ(board->is_changed, 1);
+    EXPECT_TRUE(read_file(BINARY) == initial);
+    expect_files({ BINARY });
+}
+
+TEST_F(LegacyBoard, NewsSavesAChangedNewsBoardWithoutABoardInTheRoom)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    room.contents = nullptr;
+    const ScopedGlobal<int> news_number { news_board_number, 0 };
+    for (const char* argument : { "", "all" }) {
+        SCOPED_TRACE(argument);
+        ASSERT_NO_FATAL_FAILURE(write_file(INDEX, STALE_EXPORT));
+        board->is_changed = 1;
+        EXPECT_EQ(dispatch(0, argument, SCMD_NEWS), 1);
+        EXPECT_NE(read_file(INDEX), STALE_EXPORT);
+        EXPECT_EQ(board->is_changed, 0);
+    }
+    ASSERT_NO_FATAL_FAILURE(write_file(INDEX, STALE_EXPORT));
+    board->is_changed = 1;
+    EXPECT_EQ(dispatch(0, "5", SCMD_NEWS), 1);
+    EXPECT_EQ(read_file(INDEX), STALE_EXPORT) << "Reading one item saves nothing";
+    const std::string first = first_post();
+    const std::string second = second_post();
+    expect_saved(8, { first, second });
+}
+
+TEST_F(LegacyBoard, AnEmptiedBoardNumbersFromOneAgainAfterALoad)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    ASSERT_EQ(dispatch(CMD_REMOVE, "2"), 1);
+    ASSERT_EQ(dispatch(CMD_REMOVE, "5"), 1);
+    ASSERT_EQ(board->num_of_msgs, 0);
+    EXPECT_EQ(board->last_message, 8);
+    load();
+    EXPECT_EQ(board->last_message, 0) << "The counter was only in the deleted file";
+    ASSERT_EQ(dispatch(CMD_WRITE, "First again"), 1);
+    EXPECT_EQ(board->msg_index[0].msg_num, 1);
+}
+
+TEST_F(LegacyBoard, ADamagedFileIsDeletedAndTheBoardStartsEmptyWithItsCounter)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string no_posts = word(0) + word(8);
+    const std::string too_many_posts = word(101) + word(8);
+    // The second post claims a heading of length zero, after a first post that loads.
+    const std::string no_heading = word(2) + word(8) + first_post() + record(1, 5, 31, 987654321, nullptr, "Body");
+    for (const std::string& damaged : { no_posts, too_many_posts, no_heading }) {
+        SCOPED_TRACE(damaged.size());
+        ASSERT_NO_FATAL_FAILURE(write_file(BINARY, damaged));
+        ASSERT_NO_FATAL_FAILURE(write_file(INDEX, "prior index"));
+        ASSERT_NO_FATAL_FAILURE(write_file(HTML, "prior html"));
+        load();
+        EXPECT_EQ(board->num_of_msgs, 0);
+        EXPECT_EQ(board->last_message, 8) << "The counter read from the damaged file is kept";
+        expect_files({ INDEX, HTML });
+        EXPECT_EQ(read_file(INDEX), "prior index");
+        EXPECT_EQ(read_file(HTML), "prior html");
+    }
+}
+
+TEST_F(LegacyBoard, ADamagedFileFreesTextsOfAnotherBoardAndForgetsEverySlot)
+{
+    ASSERT_TRUE(sandbox.enter());
+    const std::string initial = two_posts();
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, initial));
+    load();
+    ASSERT_STREQ(msg_storage[0], FIRST_BODY);
+    // Its first post loads into slot 2. The second names slot 1 and has a heading of length zero.
+    // The entries never read name slot 0. All three slots are freed, whoever holds them.
+    const std::string damaged = word(2) + word(8) + first_post() + record(1, 5, 31, 987654321, nullptr, "Body");
+    ASSERT_NO_FATAL_FAILURE(write_file("boards/damaged.boa", damaged));
+
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    board_info_type other(0, 0, 0, 0, 100, "damaged", "Damaged Board");
+    const std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "Trying to remove message #0.\n");
+
+    EXPECT_NE(logged.find("SYSERR: Board file corrupt!(load)  Resetting.\n"), std::string::npos) << logged;
+    for (int slot = 0; slot <= 2; ++slot) {
+        EXPECT_EQ(msg_storage[slot], nullptr) << slot;
+        EXPECT_EQ(msg_storage_taken[slot], 0) << slot;
+    }
+    EXPECT_EQ(board->num_of_msgs, 2);
+    for (int index = 0; index < other.max_of_msgs; ++index) {
+        ASSERT_EQ(other.msg_index[index].slot_num, -1) << index;
+    }
+    expect_files({ BINARY });
+    RELEASE(other.msg_index);
+}
+
+TEST_F(LegacyBoard, ACountOutOfRangeIsLoggedAsACorruptFile)
+{
+    ASSERT_TRUE(sandbox.enter());
+    ASSERT_NO_FATAL_FAILURE(write_file(BINARY, word(101) + word(8)));
+
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    load();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "");
+    EXPECT_NE(logged.find("SYSERR: Board file corrupt (load).  Resetting.\n"), std::string::npos) << logged;
 }
 
 } // namespace

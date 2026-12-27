@@ -88,6 +88,21 @@ def saved_wear_positions(lib_dir: Path, character_name: str) -> dict[int, int]:
     return {entry["item_number"]: entry["wear_pos"] for entry in saved["objects"]}
 
 
+def saved_load_room(lib_dir: Path, character_name: str) -> int:
+    """Return the room number the character's saved file brings them back to.
+
+    The file is found as account_file finds it.
+    """
+    saved_text = account_file(lib_dir, character_name, "character").read_text(encoding="latin-1")
+    return json.loads(saved_text)["state"]["load_room"]
+
+
+def saved_player_id(lib_dir: Path, character_name: str) -> int:
+    """Return the player ID in the character's saved file, found as account_file finds it."""
+    saved_text = account_file(lib_dir, character_name, "character").read_text(encoding="latin-1")
+    return json.loads(saved_text)["identity"]["idnum"]
+
+
 class SavedCharacter(NamedTuple):
     """One character's saved files and its account's preferences, parsed, as one save left them."""
 

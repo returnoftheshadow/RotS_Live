@@ -1,8 +1,11 @@
 #include "../db.h"
+#include "../handler.h"
+#include "../interpre.h"
 #include "../utils.h"
 #include "operational_test_root.h"
 #include "rots/staff_codecs/ban_codec.h"
 #include "scoped_global.h"
+#include "test_cleanup.h"
 
 #include <gtest/gtest.h>
 
@@ -19,6 +22,12 @@ extern void* create_pointer;
 void load_banned();
 void write_ban_list();
 int isbanned(char* hostname);
+int valid_name(char* newname);
+extern int top_of_mobt;
+extern int top_of_objt;
+extern descriptor_data* descriptor_list;
+ACMD(do_ban);
+ACMD(do_unban);
 
 namespace {
 
@@ -206,6 +215,119 @@ TEST_F(LegacyBan, LowercasesHostsInPlaceAndUsesTheStrongestMatchingSubstring)
     EXPECT_EQ(isbanned(intermediate), BAN_SELECT);
     EXPECT_EQ(isbanned(strongest), BAN_ALL);
     EXPECT_STREQ(strongest, "outside-edge.example.net");
+}
+
+// An immortal at the keyboard, whose ban commands the tests type.
+class BanCommands : public LegacyBan {
+protected:
+    void SetUp() override
+    {
+        LegacyBan::SetUp();
+        clear_char(&immortal, MOB_VOID);
+        immortal.player.name = immortal_name;
+        immortal.player.level = LEVEL_IMPL;
+        immortal.desc = &connection;
+        connection.character = &immortal;
+        connection.output = connection.small_outbuf;
+        connection.bufspace = SMALL_BUFSIZE - 1;
+    }
+
+    void TearDown() override
+    {
+        release_test_descriptor(&connection);
+        release_cleared_character(&immortal);
+        LegacyBan::TearDown();
+    }
+
+    void ban(std::string argument) { do_ban(&immortal, argument.data(), nullptr, 0, 0); }
+
+    void unban(std::string argument) { do_unban(&immortal, argument.data(), nullptr, 0, 0); }
+
+    // Each saved line without its date, which is the moment of the ban.
+    static std::vector<std::string> saved_bans()
+    {
+        std::vector<std::string> bans;
+        std::ifstream input(BAN_FILE);
+        std::string kind;
+        std::string site;
+        std::string date;
+        std::string name;
+        while (input >> kind >> site >> date >> name) {
+            bans.push_back(kind + " " + site + " " + name);
+        }
+        return bans;
+    }
+
+private:
+    char immortal_name[16] = "Eru"; // Storage borrowed by the character.
+    char_data immortal { }; // Types the commands and is recorded as the one who banned.
+    descriptor_data connection { }; // Captures the replies.
+    rots_tests::ScopedGlobal<descriptor_data*> connections { descriptor_list, nullptr }; // Nobody reads the staff log.
+};
+
+TEST_F(BanCommands, BanningAndUnbanningEachWriteTheFileAtOnce)
+{
+    ban("all Edge.Example");
+    EXPECT_EQ(saved_bans(), std::vector<std::string>({ "all edge.example Eru" }));
+    ban("new other.net");
+    EXPECT_EQ(saved_bans(), std::vector<std::string>({ "all edge.example Eru", "new other.net Eru" }));
+    unban("EDGE.example");
+    EXPECT_EQ(saved_bans(), std::vector<std::string>({ "new other.net Eru" }));
+}
+
+TEST_F(BanCommands, ARefusedBanOrUnbanWritesNothing)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text("new  .net 111 Caro\n"));
+    ban("all .NET");
+    ban("some other.net");
+    unban("other.net");
+    std::ifstream input(BAN_FILE, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char> { input }, { });
+    EXPECT_EQ(bytes, "new  .net 111 Caro\n") << "The doubled space is lost by any rewrite";
+}
+
+// Names are checked against a list the staff may edit while the game runs.
+class RefusedNames : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        testing::Test::SetUp();
+        ASSERT_TRUE(sandbox.enter());
+    }
+
+    static void write_list(std::string_view text)
+    {
+        std::ofstream output(XNAME_FILE, std::ios::binary);
+        output << text;
+        output.close();
+        ASSERT_TRUE(output.good());
+    }
+
+    static bool is_allowed(std::string name) { return valid_name(name.data()) != 0; }
+
+private:
+    OperationalTestRoot sandbox; // Keeps every read away from the server files.
+    rots_tests::ScopedGlobal<void*> allocation { create_pointer, nullptr }; // Restore the allocator scratch pointer.
+    rots_tests::ScopedGlobal<int> last_mob { top_of_mobt, 0 }; // No mob keyword refuses a name here.
+    rots_tests::ScopedGlobal<int> last_object { top_of_objt, 0 }; // Nor does an object's.
+    rots_tests::ScopedGlobal<descriptor_data*> connections { descriptor_list, nullptr }; // Nobody reads the staff log.
+};
+
+TEST_F(RefusedNames, TheListIsReadAgainAtEveryCheck)
+{
+    ASSERT_NO_FATAL_FAILURE(write_list("morgoth\nsauron\n"));
+    EXPECT_FALSE(is_allowed("Sauronson"));
+    EXPECT_TRUE(is_allowed("Barliman"));
+    ASSERT_NO_FATAL_FAILURE(write_list("barli\n"));
+    EXPECT_TRUE(is_allowed("Sauronson"));
+    EXPECT_FALSE(is_allowed("Barliman"));
+}
+
+TEST_F(RefusedNames, EveryNamePassesWithoutTheList)
+{
+    EXPECT_TRUE(is_allowed("all"));
+    ASSERT_NO_FATAL_FAILURE(write_list("morgoth\n"));
+    EXPECT_FALSE(is_allowed("all"));
 }
 
 } // namespace
