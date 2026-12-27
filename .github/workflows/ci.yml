@@ -88,6 +88,7 @@ jobs:
           fi
           make -C src clean
           make -C src all -j2 BIN_DIR=../build/make-bin
+          cmake -DBINARY=build/make-bin/ageland -P src/cmake/check_server_symbols.cmake
           make -C src clean
           python3 scripts/deploy_tests.py
 

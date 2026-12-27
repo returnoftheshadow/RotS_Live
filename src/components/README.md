@@ -27,8 +27,10 @@ harness and tool adapters and wrap random and socket calls. The 32-bit build kee
 unsigned char and strict aliasing. Set `ROTS_SUPPRESS_TEST_WARNINGS=OFF` to expose
 legacy warnings and reject ignored results in shared objects as well as test sources.
 
-* Four forbidden dependencies are checked with three symbol scans. One scan of
-  `ageland` forbids both harness and tool symbols. The other two check the harness
+* Forbidden dependencies are checked with three symbol scans. One scan of `ageland`
+  forbids the names in `src/cmake/server_symbols.cmake`: the harness, the tool and the
+  new storage. CI runs it on the GNU Make build too. A probe
+  program that holds a refused name shows that the scan finds one. The other two check the harness
   and the tool against one another. Each requires a known symbol to detect a stripped
   executable. CMake also checks source paths in the link closure at configure time.
 * `rotstool` links only component libraries. Its build stops if a server library enters
