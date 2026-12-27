@@ -42,7 +42,8 @@ struct CreatedParent {
 [[nodiscard]] std::error_code restrict_directory(const std::filesystem::path& directory);
 
 // True when key meets the key rules on AtomicFileStore.
-[[nodiscard]] bool valid_key(const std::filesystem::path& key);
+[[nodiscard]] bool valid_key(
+    const std::filesystem::path& key, KeyRules rules = KeyRules::PORTABLE);
 
 // Succeed when root is an absolute path made only of real directories. A missing part is
 // NOT_FOUND; a relative path, a link, '.' or '..' is INVALID_ARGUMENT.
@@ -54,7 +55,7 @@ struct CreatedParent {
 // With out_created, creates missing owner-only parents and appends each to it for rollback;
 // without it a missing parent is NOT_FOUND.
 [[nodiscard]] storage_ports::StoreResult<bool> inspect(const std::filesystem::path& root,
-    const std::filesystem::path& key, Operation operation,
+    const std::filesystem::path& key, KeyRules rules, Operation operation,
     std::vector<CreatedParent>* out_created = nullptr);
 
 // Return the directory beside target that holds its prepared and original files during a commit.

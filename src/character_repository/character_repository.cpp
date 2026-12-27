@@ -389,9 +389,9 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         return StoreStatus::failure(*account.error());
     }
 
-    const std::string& account_name = account.value()->account_name;
+    const std::string& email = account.value()->normalized_email;
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
-        const StoreStatus staged = stores.vaults.save_vault(batch, account_name, side, vault);
+        const StoreStatus staged = stores.vaults.save_vault(batch, email, side, vault);
         if (!staged) {
             return staged;
         }

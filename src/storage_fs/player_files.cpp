@@ -1,8 +1,10 @@
 #include "rots/storage_fs/player_files.h"
 #include "player_paths.h"
 #include "rots/persistence_codec/player_codec.h"
+#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/player_paths.h"
 #include <algorithm>
+#include <optional>
 #include <set>
 
 namespace rots::storage_fs {
@@ -20,11 +22,12 @@ namespace disk = std::filesystem;
 namespace {
     using detail::account_directory;
     using detail::asset;
-    using detail::KEY_PREFIX;
     using detail::valid;
     using detail::vault_path;
     // Owner-only file that creates missing parents and may replace an existing target.
     constexpr WriteOptions PRIVATE_WRITE { FileAccess::PRIVATE, true, false };
+    // The record in each account's folder.
+    constexpr std::string_view ACCOUNT_FILE = "account.json";
     // Shortest account name the server accepts (MIN_ACCOUNT_NAME_LENGTH).
     constexpr std::size_t MIN_ACCOUNT_NAME = 3;
 
@@ -88,6 +91,138 @@ namespace {
         return loaded;
     }
 
+    // Load an account, requiring its stored email to match the folder it is in.
+    StoreResult<AccountRecord> account_at(const AtomicFileStore& files, std::string_view email)
+    {
+        const disk::path path = account_directory(email) / ACCOUNT_FILE;
+        StoreResult<AccountRecord> loaded = load(files, path, decode_account);
+        if (loaded && loaded.value()->normalized_email != email) {
+            return StoreResult<AccountRecord>::failure(StoreError::CORRUPT_DATA);
+        }
+        return loaded;
+    }
+
+    // True for an entry the server passes over because its name starts with a dot.
+    bool hidden(const disk::path& key)
+    {
+        const std::string leaf = key.filename().string();
+        return leaf.front() == '.';
+    }
+
+    // Read the account that one entry of a letter folder holds, or nothing for an empty folder.
+    StoreResult<std::optional<AccountRecord>> account_in(
+        const AtomicFileStore& files, const DirectoryEntry& entry)
+    {
+        using Response = StoreResult<std::optional<AccountRecord>>;
+        const std::string email = entry.key.filename().string();
+        // The server still reads an old record beside the folders. Passing over one would hide an
+        // account, and an import gives it a folder.
+        if (!entry.directory || !valid_email(email) || account_directory(email) != entry.key) {
+            return Response::failure(StoreError::CORRUPT_DATA);
+        }
+
+        const StoreResult<AccountRecord> account = account_at(files, email);
+        if (account) {
+            return Response::success(*account.value());
+        }
+
+        if (*account.error() != StoreError::NOT_FOUND) {
+            return Response::failure(*account.error());
+        }
+
+        // A crash while an account is created can leave a completely empty folder. An import cannot
+        // know that of a copy, and refuses one.
+        const StoreResult<std::vector<DirectoryEntry>> contents = files.list_bounded(entry.key, 1);
+        if (contents && contents.value()->empty()) {
+            files.logger().log(diagnostic_log::Severity::WARNING,
+                "storage accounts skipped an empty account folder");
+            return Response::success(std::nullopt);
+        }
+
+        if (!contents && *contents.error() == StoreError::IO_FAILURE) {
+            return Response::failure(StoreError::IO_FAILURE);
+        }
+        return Response::failure(StoreError::CORRUPT_DATA);
+    }
+
+    // The link an account has for a character, or null when it does not list one.
+    // character_name must be normalized.
+    const AccountRecord::Link* find_link(
+        const AccountRecord& account, std::string_view character_name)
+    {
+        for (const AccountRecord::Link& link : account.character_links) {
+            if (link.character_name == character_name) {
+                return &link;
+            }
+        }
+        return nullptr;
+    }
+
+    // The gear path a character's account gives, or the usual one when the account does not list the
+    // character yet. An unreadable account fails, because guessing could hide the gear.
+    // CORRUPT_DATA for a path that cannot be this character's.
+    StoreResult<disk::path> linked_inventory_path(const AtomicFileStore& files, CharacterKey key)
+    {
+        using Response = StoreResult<disk::path>;
+        const disk::path usual = asset(key, INVENTORY_SUFFIX);
+        const StoreResult<AccountRecord> owner = account_at(files, key.owner_email);
+        if (!owner) {
+            if (*owner.error() == StoreError::NOT_FOUND) {
+                return Response::success(usual);
+            }
+            return Response::failure(*owner.error());
+        }
+
+        const std::string name = normalize(key.name);
+        const AccountRecord::Link* const link = find_link(*owner.value(), name);
+        if (link == nullptr || link->object_path.empty()) {
+            return Response::success(usual);
+        }
+
+        if (!owned_asset_path(link->object_path, name + INVENTORY_SUFFIX)) {
+            return Response::failure(StoreError::CORRUPT_DATA);
+        }
+        return Response::success(account_directory(key.owner_email) / link->object_path);
+    }
+
+    // Where a character's gear is: its linked path, or the usual one when nothing is there, as after
+    // an older copy of the account is put back.
+    StoreResult<disk::path> inventory_path(const AtomicFileStore& files, CharacterKey key)
+    {
+        const disk::path usual = asset(key, INVENTORY_SUFFIX);
+        StoreResult<disk::path> linked = linked_inventory_path(files, key);
+        if (!linked || *linked.value() == usual) {
+            return linked;
+        }
+
+        const StoreResult<std::string> gear = files.read(*linked.value());
+        if (!gear && *gear.error() == StoreError::NOT_FOUND) {
+            return StoreResult<disk::path>::success(usual);
+        }
+        return linked;
+    }
+
+    // Every place a character can have a file, the character itself first. Gear whose link names
+    // another path has two, because a crash while the server moves it leaves both files.
+    StoreResult<std::vector<disk::path>> asset_paths(const AtomicFileStore& files, CharacterKey key)
+    {
+        using Response = StoreResult<std::vector<disk::path>>;
+        const StoreResult<disk::path> gear = linked_inventory_path(files, key);
+        if (!gear) {
+            return Response::failure(*gear.error());
+        }
+
+        std::vector<disk::path> paths;
+        for (const std::string_view suffix : CHARACTER_ASSETS) {
+            paths.push_back(asset(key, suffix));
+        }
+
+        if (std::find(paths.begin(), paths.end(), *gear.value()) == paths.end()) {
+            paths.push_back(*gear.value());
+        }
+        return Response::success(std::move(paths));
+    }
+
     // Stage encoded bytes, or abort the batch if encoding failed.
     StoreStatus stage(AtomicFileStore& files, TransactionGuard& batch, const disk::path& key,
         const Result<std::string>& encoded)
@@ -129,6 +264,37 @@ namespace {
         return StoreStatus::success({ });
     }
 
+    // Succeed unless updated names another gear path for a character, or no longer lists one, and
+    // its gear would stay behind where nothing looks for it. Abort the batch otherwise.
+    StoreStatus keeps_gear(const AtomicFileStore& files, TransactionGuard& batch,
+        const AccountRecord& previous, const AccountRecord& updated)
+    {
+        for (const AccountRecord::Link& link : previous.character_links) {
+            // Without a link, only the usual path is ever looked at.
+            const std::string file = link.character_name + INVENTORY_SUFFIX;
+            std::string updated_path = file;
+            const AccountRecord::Link* const kept = find_link(updated, link.character_name);
+            if (kept != nullptr) {
+                updated_path = kept->object_path;
+            }
+
+            if (updated_path == link.object_path || !owned_asset_path(link.object_path, file)) {
+                continue;
+            }
+
+            const disk::path old_path = account_directory(previous.normalized_email) / link.object_path;
+            const StoreResult<std::string> gear = files.read_for_update(batch, old_path);
+            if (gear) {
+                return reject(batch, StoreError::CONFLICT);
+            }
+
+            if (*gear.error() != StoreError::NOT_FOUND) {
+                return reject(batch, *gear.error());
+            }
+        }
+        return StoreStatus::success({ });
+    }
+
     // True for a normalized account name of at least the minimum length.
     bool canonical_name(std::string_view name)
     {
@@ -141,12 +307,7 @@ StoreResult<AccountRecord> PlayerFiles::load_by_email(std::string_view normalize
     if (!valid_email(normalized_email)) {
         return StoreResult<AccountRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const disk::path path = account_directory(normalized_email) / "account.json";
-    StoreResult<AccountRecord> loaded = load(files, path, decode_account);
-    if (loaded && loaded.value()->normalized_email != normalized_email) {
-        return StoreResult<AccountRecord>::failure(StoreError::CORRUPT_DATA);
-    }
-    return loaded;
+    return account_at(files, normalized_email);
 }
 
 StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& account)
@@ -162,7 +323,14 @@ StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& acco
     if (previous && previous.value()->account_name != account.account_name) {
         return reject(batch, StoreError::CONFLICT);
     }
-    const disk::path path = account_directory(account.normalized_email) / "account.json";
+
+    if (previous) {
+        const StoreStatus kept = keeps_gear(files, batch, *previous.value(), account);
+        if (!kept) {
+            return kept;
+        }
+    }
+    const disk::path path = account_directory(account.normalized_email) / ACCOUNT_FILE;
     const Result<std::string> encoded = encode_account(account);
     return stage(files, batch, path, encoded);
 }
@@ -170,54 +338,49 @@ StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& acco
 StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
 {
     using Response = StoreResult<std::vector<AccountRecord>>;
-    const StoreResult<std::vector<DirectoryEntry>> entries = files.list("accounts");
-    if (!entries) {
-        if (*entries.error() == StoreError::NOT_FOUND) {
+    const StoreResult<std::vector<DirectoryEntry>> buckets = files.list("accounts");
+    if (!buckets) {
+        if (*buckets.error() == StoreError::NOT_FOUND) {
             const StoreResult<std::vector<DirectoryEntry>> root_entries = files.list();
             if (root_entries) {
                 return Response::success({ });
             }
         }
-        return Response::failure(*entries.error());
+        return Response::failure(*buckets.error());
     }
+
     std::vector<AccountRecord> accounts;
     std::set<std::string> names;
-    const std::vector<DirectoryEntry>& directories = *entries.value();
-    for (const DirectoryEntry& entry : directories) {
-        const disk::path filename = entry.key.filename();
-        const std::string leaf = filename.string();
-        if (!entry.directory || leaf.find(KEY_PREFIX) != 0) {
-            return Response::failure(StoreError::CORRUPT_DATA);
+    for (const DirectoryEntry& bucket : *buckets.value()) {
+        if (!bucket.directory || hidden(bucket.key)) {
+            continue;
         }
-        const std::string email = leaf.substr(KEY_PREFIX.size());
-        if (!valid_email(email)) {
-            return Response::failure(StoreError::CORRUPT_DATA);
-        }
-        const StoreResult<AccountRecord> account = load_by_email(email);
-        if (!account) {
-            if (*account.error() != StoreError::NOT_FOUND) {
-                return Response::failure(*account.error());
-            }
 
-            // Only this store writes here, so a completely empty folder is what a crash leaves
-            // while an account is created. An import cannot know that of a copy, and refuses one.
-            const StoreResult<std::vector<DirectoryEntry>> contents = files.list_bounded(entry.key, 1);
-            if (contents && contents.value()->empty()) {
-                files.logger().log(diagnostic_log::Severity::WARNING,
-                    "storage accounts skipped an empty account folder");
+        const StoreResult<std::vector<DirectoryEntry>> entries = files.list(bucket.key);
+        if (!entries) {
+            return Response::failure(*entries.error());
+        }
+
+        for (const DirectoryEntry& entry : *entries.value()) {
+            if (hidden(entry.key) || (!entry.directory && entry.key.extension() != ".json")) {
                 continue;
             }
 
-            if (!contents && *contents.error() == StoreError::IO_FAILURE) {
-                return Response::failure(StoreError::IO_FAILURE);
+            StoreResult<std::optional<AccountRecord>> account = account_in(files, entry);
+            if (!account) {
+                return Response::failure(*account.error());
             }
-            return Response::failure(StoreError::CORRUPT_DATA);
-        }
 
-        if (!names.insert(account.value()->account_name).second) {
-            return Response::failure(StoreError::CONFLICT);
+            if (!account.value()->has_value()) {
+                continue;
+            }
+
+            const AccountRecord& record = **account.value();
+            if (!names.insert(record.account_name).second) {
+                return Response::failure(StoreError::CONFLICT);
+            }
+            accounts.push_back(record);
         }
-        accounts.push_back(*account.value());
     }
     return Response::success(std::move(accounts));
 }
@@ -232,8 +395,11 @@ StoreResult<InventoryBundleRecord> PlayerFiles::load_inventory(CharacterKey key)
     if (!valid(key)) {
         return StoreResult<InventoryBundleRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const disk::path path = asset(key, INVENTORY_SUFFIX);
-    return load(files, path, decode_inventory);
+    const StoreResult<disk::path> path = inventory_path(files, key);
+    if (!path) {
+        return StoreResult<InventoryBundleRecord>::failure(*path.error());
+    }
+    return load(files, *path.value(), decode_inventory);
 }
 
 StoreStatus PlayerFiles::save_character(
@@ -253,11 +419,15 @@ StoreStatus PlayerFiles::save_character(
     }
 
     if (!previous) {
-        for (const std::string_view suffix : CHARACTER_ASSETS) {
-            if (suffix == CHARACTER_SUFFIX) {
+        const StoreResult<std::vector<disk::path>> paths = asset_paths(files, key);
+        if (!paths) {
+            return reject(batch, *paths.error());
+        }
+
+        for (const disk::path& orphan_path : *paths.value()) {
+            if (orphan_path == paths.value()->front()) {
                 continue;
             }
-            const disk::path orphan_path = asset(key, suffix);
             const StoreResult<std::string> orphan = files.read_for_update(batch, orphan_path);
             if (orphan) {
                 return reject(batch, StoreError::CONFLICT);
@@ -292,9 +462,52 @@ StoreStatus PlayerFiles::save_inventory(
     if (!allowed) {
         return allowed;
     }
-    const disk::path path = asset(key, INVENTORY_SUFFIX);
+    const StoreResult<disk::path> linked = linked_inventory_path(files, key);
+    if (!linked) {
+        return reject(batch, *linked.error());
+    }
+    const disk::path usual = asset(key, INVENTORY_SUFFIX);
     const Result<std::string> encoded = encode_inventory(inventory);
-    return stage(files, batch, path, encoded);
+    const StoreStatus staged = stage(files, batch, usual, encoded);
+    if (!staged || *linked.value() == usual) {
+        return staged;
+    }
+    return retire_gear_path(batch, key, *linked.value());
+}
+
+StoreStatus PlayerFiles::retire_gear_path(
+    TransactionGuard& batch, CharacterKey key, const std::filesystem::path& old_path)
+{
+    const StoreResult<AccountRecord> owner = load_by_email(key.owner_email);
+    if (!owner) {
+        return reject(batch, *owner.error());
+    }
+    AccountRecord account = *owner.value();
+    const std::string name = normalize(key.name);
+    for (AccountRecord::Link& link : account.character_links) {
+        if (link.character_name == name) {
+            link.object_path = name + INVENTORY_SUFFIX;
+        }
+    }
+
+    // Files are published in this order. The account comes before the removal, so that wherever a
+    // crash stops the batch, the account names a file that exists.
+    const disk::path account_path = account_directory(key.owner_email) / ACCOUNT_FILE;
+    const Result<std::string> encoded = encode_account(account);
+    const StoreStatus linked = stage(files, batch, account_path, encoded);
+    if (!linked) {
+        return linked;
+    }
+
+    const StoreResult<std::string> gear = files.read(old_path);
+    if (gear) {
+        return files.stage_erase(batch, old_path);
+    }
+
+    if (*gear.error() != StoreError::NOT_FOUND) {
+        return reject(batch, *gear.error());
+    }
+    return StoreStatus::success({ });
 }
 
 StoreStatus PlayerFiles::rename_character(
@@ -321,8 +534,30 @@ StoreStatus PlayerFiles::rename_character(
         return saved;
     }
 
+    const StoreResult<disk::path> gear = inventory_path(files, key);
+    if (!gear) {
+        return reject(batch, *gear.error());
+    }
+
+    const disk::path usual_gear = asset(key, INVENTORY_SUFFIX);
+    if (*gear.value() != usual_gear) {
+        // With two files, only the character's next save can tell which is right.
+        const StoreResult<std::string> second = files.read(usual_gear);
+        if (second) {
+            return reject(batch, StoreError::CONFLICT);
+        }
+
+        if (*second.error() != StoreError::NOT_FOUND) {
+            return reject(batch, *second.error());
+        }
+    }
+
     for (const std::string_view suffix : CHARACTER_ASSETS) {
-        const disk::path old_path = asset(key, suffix);
+        disk::path old_path = asset(key, suffix);
+        if (suffix == INVENTORY_SUFFIX) {
+            old_path = *gear.value();
+        }
+
         if (suffix != CHARACTER_SUFFIX) {
             const disk::path new_path = asset(new_key, suffix);
             const StoreResult<std::string> existing = files.read(old_path);
@@ -361,8 +596,12 @@ StoreStatus PlayerFiles::reserve_unsaved(TransactionGuard& batch, CharacterKey k
         return reject(batch);
     }
 
-    for (const std::string_view suffix : CHARACTER_ASSETS) {
-        const disk::path path = asset(key, suffix);
+    const StoreResult<std::vector<disk::path>> paths = asset_paths(files, key);
+    if (!paths) {
+        return reject(batch, *paths.error());
+    }
+
+    for (const disk::path& path : *paths.value()) {
         const StoreResult<std::string> existing = files.read(path);
         if (existing) {
             return reject(batch, StoreError::CONFLICT);
@@ -394,11 +633,15 @@ StoreStatus PlayerFiles::delete_character(
         archive = disk::path("archive") / std::to_string(character.value()->persistent_id.value());
     }
 
-    for (const std::string_view suffix : CHARACTER_ASSETS) {
-        const disk::path path = asset(key, suffix);
+    const StoreResult<std::vector<disk::path>> paths = asset_paths(files, key);
+    if (!paths) {
+        return reject(batch, *paths.error());
+    }
+
+    for (const disk::path& path : *paths.value()) {
         const StoreResult<std::string> existing = files.read(path);
         if (!existing) {
-            if (*existing.error() == StoreError::NOT_FOUND && suffix != CHARACTER_SUFFIX) {
+            if (*existing.error() == StoreError::NOT_FOUND && path != paths.value()->front()) {
                 const StoreStatus reserved = files.reserve_absent(batch, path);
                 if (!reserved) {
                     return reserved;
@@ -471,11 +714,7 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
             if (normalize(ending) != SUFFIX) {
                 continue;
             }
-            constexpr std::size_t AFFIXES = KEY_PREFIX.size() + SUFFIX.size();
-            if (leaf.size() <= AFFIXES || leaf.find(KEY_PREFIX) != 0) {
-                return Response::failure(StoreError::CORRUPT_DATA);
-            }
-            const std::string name = leaf.substr(KEY_PREFIX.size(), leaf.size() - AFFIXES);
+            const std::string name = leaf.substr(0, leaf.size() - SUFFIX.size());
             const CharacterKey key { email, name };
             if (entry.directory || !valid(key) || asset(key, SUFFIX) != entry.key) {
                 return Response::failure(StoreError::CORRUPT_DATA);
@@ -501,21 +740,21 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
 }
 
 StoreResult<BankVaultRecord> PlayerFiles::load_vault(
-    std::string_view normalized_account_name, Side side) const
+    std::string_view normalized_email, Side side) const
 {
     const std::string_view leaf = partition(side);
-    if (!canonical_name(normalized_account_name) || leaf.empty()) {
+    if (!valid_email(normalized_email) || leaf.empty()) {
         return StoreResult<BankVaultRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const disk::path path = vault_path(normalized_account_name, leaf);
+    const disk::path path = vault_path(normalized_email, leaf);
     return load(files, path, decode_vault);
 }
 
 StoreStatus PlayerFiles::save_vault(TransactionGuard& batch,
-    std::string_view normalized_account_name, Side side, const BankVaultRecord& vault)
+    std::string_view normalized_email, Side side, const BankVaultRecord& vault)
 {
     const std::string_view leaf = partition(side);
-    if (!canonical_name(normalized_account_name) || leaf.empty()) {
+    if (!valid_email(normalized_email) || leaf.empty()) {
         return reject(batch);
     }
     const std::uint64_t loader = detail::largest_loader(vault);
@@ -523,7 +762,7 @@ StoreStatus PlayerFiles::save_vault(TransactionGuard& batch,
     if (!allowed) {
         return allowed;
     }
-    const disk::path path = vault_path(normalized_account_name, leaf);
+    const disk::path path = vault_path(normalized_email, leaf);
     const Result<std::string> encoded = encode_vault(vault);
     return stage(files, batch, path, encoded);
 }

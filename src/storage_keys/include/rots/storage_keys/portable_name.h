@@ -16,6 +16,9 @@ namespace rots::storage_keys {
 // ASCII without separators, wildcards or '~', not ending in a dot or space, and not a device.
 [[nodiscard]] bool is_portable_name(std::string_view file_name);
 
+// Like is_portable_name, but also returns true for the name of a device.
+[[nodiscard]] bool is_portable_spelling(std::string_view file_name);
+
 } // namespace rots::storage_keys
 
 #endif

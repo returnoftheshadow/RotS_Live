@@ -44,17 +44,16 @@ std::optional<std::string_view> reserved_device_name(std::string_view file_name)
 
 bool is_portable_name(std::string_view file_name)
 {
+    return is_portable_spelling(file_name) && !reserved_device_name(file_name).has_value();
+}
+
+bool is_portable_spelling(std::string_view file_name)
+{
     if (file_name.empty() || file_name.back() == '.' || file_name.back() == ' ') {
         return false;
     }
 
-    const bool all_portable = std::all_of(file_name.begin(), file_name.end(), is_portable_character);
-    if (!all_portable) {
-        return false;
-    }
-
-    const std::optional<std::string_view> device = reserved_device_name(file_name);
-    return !device.has_value();
+    return std::all_of(file_name.begin(), file_name.end(), is_portable_character);
 }
 
 } // namespace rots::storage_keys

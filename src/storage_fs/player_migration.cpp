@@ -79,7 +79,7 @@ namespace {
         MigrationIssue issue; // First rejection. Until then, the position of the current account.
         Source sources; // Borrowed bytes indexed by canonical source path.
         Plan outputs; // Validated, uniquely addressed private destinations.
-        std::set<std::string> accounts; // Account names also key vaults.
+        std::set<std::string> accounts; // Each account name may appear once.
         std::set<std::string> roster; // A character may have only one owner.
         std::set<std::uint64_t> ids; // Identity collisions block publication.
         std::uint64_t highest = LEGACY_LIMIT; // Reserve even retired legacy IDs.
@@ -91,12 +91,12 @@ namespace {
             return false;
         }
 
-        // Import one character file from its JSON source, or its legacy source when there is
-        // none. Having neither is an error only for the player file. JSON must encode back to
+        // Import one character file to destination from its JSON source, or its legacy source when
+        // there is none. Having neither is an error only for the player file. JSON must encode back to
         // the same bytes. A nonzero indexed_id must match the ID in the player record.
         template <class Record>
-        bool asset_file(CharacterKey key, std::string_view source, std::string_view extension,
-            std::string_view legacy, Result<Record> (*decode)(std::string_view),
+        bool asset_file(CharacterKey key, const disk::path& destination, std::string_view source,
+            std::string_view extension, std::string_view legacy, Result<Record> (*decode)(std::string_view),
             Result<Record> (*convert)(std::string_view),
             Result<std::string> (*encode)(const Record&), std::uint64_t indexed_id = 0)
         {
@@ -136,8 +136,7 @@ namespace {
                 return fail(input.position, Reason::INVALID_RECORD);
             }
             sources.erase(found);
-            const disk::path path = asset(key, extension);
-            const bool added = outputs.emplace(path, *encoded.value()).second;
+            const bool added = outputs.emplace(destination, *encoded.value()).second;
             if (!added) {
                 return fail(input.position, Reason::IDENTITY_CONFLICT);
             }
@@ -239,8 +238,9 @@ namespace {
             }
 
             const std::string character_source = prefix + link.character_path;
-            const bool imported_character = asset_file(key, character_source, CHARACTER_SUFFIX,
-                player_file, decode_character, LegacyMigrationAdapter::player,
+            const disk::path character_path = asset(key, CHARACTER_SUFFIX);
+            const bool imported_character = asset_file(key, character_path, character_source,
+                CHARACTER_SUFFIX, player_file, decode_character, LegacyMigrationAdapter::player,
                 encode_character, indexed_id);
             if (!imported_character) {
                 return false;
@@ -249,8 +249,10 @@ namespace {
             const std::string object_source = prefix + link.object_path;
             const std::string legacy_inventory
                 = filed_path("plrobjs", name, LEGACY_INVENTORY_SUFFIX);
-            const bool imported_inventory = asset_file(key, object_source, INVENTORY_SUFFIX,
-                legacy_inventory, decode_inventory, LegacyMigrationAdapter::inventory,
+            // The account record is published as it is, so gear belongs where its link says.
+            const disk::path inventory_path = object_source;
+            const bool imported_inventory = asset_file(key, inventory_path, object_source,
+                INVENTORY_SUFFIX, legacy_inventory, decode_inventory, LegacyMigrationAdapter::inventory,
                 encode_inventory);
             if (!imported_inventory) {
                 return false;
@@ -259,8 +261,9 @@ namespace {
             const std::string exploits_source = prefix + link.exploits_path;
             const std::string legacy_exploits
                 = filed_path("exploits", name, LEGACY_EXPLOITS_SUFFIX);
-            const bool imported_exploits = asset_file(key, exploits_source, EXPLOITS_SUFFIX,
-                legacy_exploits, decode_exploits, LegacyMigrationAdapter::exploits,
+            const disk::path history_path = asset(key, EXPLOITS_SUFFIX);
+            const bool imported_exploits = asset_file(key, history_path, exploits_source,
+                EXPLOITS_SUFFIX, legacy_exploits, decode_exploits, LegacyMigrationAdapter::exploits,
                 encode_exploits);
             if (!imported_exploits) {
                 return false;
@@ -277,8 +280,6 @@ namespace {
                 if (!inventory || !history) {
                     return fail(issue.position, Reason::INVALID_RECORD);
                 }
-                const disk::path inventory_path = asset(key, INVENTORY_SUFFIX);
-                const disk::path history_path = asset(key, EXPLOITS_SUFFIX);
                 outputs.try_emplace(inventory_path, *inventory.value());
                 outputs.try_emplace(history_path, *history.value());
             }
@@ -352,7 +353,7 @@ namespace {
                     if (!saved || *saved.value() != vault->second.bytes) {
                         return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
-                    const disk::path destination = vault_path(owner.account_name, side);
+                    const disk::path destination = vault_path(owner.normalized_email, side);
                     outputs.emplace(destination, vault->second.bytes);
                     sources.erase(vault);
                 }
@@ -390,8 +391,9 @@ namespace {
                 if (first == plan.end()) {
                     return StoreStatus::failure(StoreError::CONFLICT);
                 }
-                const disk::path parent = first->first.parent_path();
-                if (parent != child.key && parent.parent_path() != child.key) {
+                const auto shared = std::mismatch(child.key.begin(), child.key.end(),
+                    first->first.begin(), first->first.end());
+                if (shared.first != child.key.end()) {
                     return StoreStatus::failure(StoreError::CONFLICT);
                 }
                 const StoreStatus result = verify(scratch, child.key, plan, in_out_matched);

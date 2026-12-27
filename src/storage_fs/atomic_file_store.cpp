@@ -209,11 +209,12 @@ namespace {
     public:
         // The coordinator, its root and its sink must outlive this guard.
         FileTransaction(const AtomicFileStore& store, const disk::path& directory,
-            diagnostic_log::DiagnosticLogger& logger, FileIssueSink* sink)
+            diagnostic_log::DiagnosticLogger& logger, FileIssueSink* sink, KeyRules key_rules)
             : owner(store)
             , root(directory)
             , diagnostics(logger)
             , issues(sink)
+            , rules(key_rules)
         {
         }
 
@@ -259,7 +260,7 @@ namespace {
                 return report_failure<StoreStatus>(operation, "stage", StoreError::ABORTED);
             }
 
-            if (&owner != &store || !valid_key(key)) {
+            if (&owner != &store || !valid_key(key, rules)) {
                 aborted = true;
                 return report_failure<StoreStatus>(
                     operation, "stage", StoreError::INVALID_ARGUMENT);
@@ -297,7 +298,8 @@ namespace {
             if (aborted) {
                 return report_failure<StoreStatus>(operation, "commit", StoreError::ABORTED);
             }
-            const StoreStatus result = detail::commit_files(root, changes, { }, &diagnostics, issues);
+            const StoreStatus result = detail::commit_files(
+                root, changes, { }, &diagnostics, issues, rules);
             if (!result) {
                 switch (*result.error()) {
                 case StoreError::RECOVERY_REQUIRED: {
@@ -362,6 +364,7 @@ namespace {
         const disk::path& root; // Borrowed for the guard lifetime.
         diagnostic_log::DiagnosticLogger& diagnostics; // Synchronous host sink.
         FileIssueSink* issues; // Same optional observer as the owning coordinator.
+        KeyRules rules; // Same name rules as the owning coordinator.
         std::set<std::string> targets; // Folded keys, each component ending in '/'.
         // Every folder the targets are in, as first spelled, by its folded key.
         std::map<std::string, std::string> folders;
@@ -401,7 +404,8 @@ std::error_code detail::FileOperations::remove(const disk::path& file) const noe
 
 // Prepare the entire batch before changing the first destination.
 StoreStatus detail::commit_files(const disk::path& root, const std::vector<Replacement>& changes,
-    const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger, FileIssueSink* issues)
+    const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger, FileIssueSink* issues,
+    KeyRules rules)
 {
     const StoreStatus checked = check_root(root, { logger, issues, FileScope::ROOT, 0 });
     if (!checked) {
@@ -415,7 +419,8 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
         if (change.options.create_parents) {
             created_parents = &guard.created;
         }
-        const StoreResult<bool> existing = inspect(root, change.key, operation, created_parents);
+        const StoreResult<bool> existing = inspect(
+            root, change.key, rules, operation, created_parents);
         if (!existing) {
             return abandon(guard, *existing.error());
         }
@@ -468,11 +473,12 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
     return StoreStatus::success({ });
 }
 
-AtomicFileStore::AtomicFileStore(
-    disk::path lib_root, diagnostic_log::DiagnosticLogger& logger, FileIssueSink* sink)
+AtomicFileStore::AtomicFileStore(disk::path lib_root, diagnostic_log::DiagnosticLogger& logger,
+    FileIssueSink* sink, KeyRules key_rules)
     : root(std::move(lib_root))
     , diagnostics(logger)
     , issues(sink)
+    , rules(key_rules)
 {
 }
 
@@ -489,7 +495,7 @@ ReadResult AtomicFileStore::read_bounded(const disk::path& key, std::size_t max_
         return ReadResult::failure(*checked.error());
     }
     const Operation operation { &diagnostics, issues, FileScope::SINGLE, 1, true };
-    const StoreResult<bool> existing = inspect(root, key, operation);
+    const StoreResult<bool> existing = inspect(root, key, rules, operation);
     if (!existing) {
         return ReadResult::failure(*existing.error());
     }
@@ -582,7 +588,7 @@ GuardResult AtomicFileStore::begin_write()
     if (!checked) {
         return GuardResult::failure(*checked.error());
     }
-    auto guard = std::make_unique<FileTransaction>(*this, root, diagnostics, issues);
+    auto guard = std::make_unique<FileTransaction>(*this, root, diagnostics, issues, rules);
     return GuardResult::success(std::move(guard));
 }
 } // namespace rots::storage_fs

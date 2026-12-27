@@ -33,6 +33,17 @@ TEST(StorageKeysPortableName, FindsEveryDeviceWhateverItsCaseOrExtension)
     }
 }
 
+TEST(StorageKeysPortableName, ADeviceNameIsSpelledPortablyButOtherRefusedNamesAreNot)
+{
+    for (const std::string_view name : { "aux", "Con.smith@example.com", "arwen" }) {
+        EXPECT_TRUE(is_portable_spelling(name)) << name;
+    }
+
+    for (const std::string_view name : { "", "aux.", "aux ", "aux?", "a/b" }) {
+        EXPECT_FALSE(is_portable_spelling(name)) << name;
+    }
+}
+
 TEST(StorageKeysPortableName, AcceptsNamesThatOnlyResembleDevices)
 {
     const std::array<std::string_view, 10> non_device_names {

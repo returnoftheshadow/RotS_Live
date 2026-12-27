@@ -7,8 +7,7 @@
 
 namespace rots::storage_ports {
 
-// Reads and stages bank vaults keyed by normalized account name and side (account names, rather
-// than emails, prevent alias duplication).
+// Reads and stages bank vaults keyed by the account's normalized email and side.
 class VaultStore {
 public:
     // Faction side owning a separate vault for each account.
@@ -20,11 +19,11 @@ public:
     virtual ~VaultStore() = default;
     // Returns the saved vault for that account and side.
     [[nodiscard]] virtual StoreResult<persistence_dto::BankVaultRecord> load_vault(
-        std::string_view normalized_account_name, Side side) const = 0;
+        std::string_view normalized_email, Side side) const = 0;
     // Stages vault as the new contents. Stage the matching inventory change in the same batch so
     // both publish together.
     [[nodiscard]] virtual StoreStatus save_vault(TransactionGuard& batch,
-        std::string_view normalized_account_name, Side side,
+        std::string_view normalized_email, Side side,
         const persistence_dto::BankVaultRecord& vault) = 0;
 };
 

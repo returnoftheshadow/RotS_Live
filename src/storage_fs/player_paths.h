@@ -3,6 +3,7 @@
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/storage_fs/atomic_file_store.h"
+#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_ports/character_key.h"
 #include "rots/storage_ports/store_result.h"
@@ -17,8 +18,6 @@
 namespace rots::storage_fs::detail {
 // Largest player ID the legacy 32-bit signed field can hold.
 inline constexpr std::uint64_t LEGACY_LIMIT = std::numeric_limits<std::int32_t>::max();
-// Starts the directory of an account or vault and the file name of a character.
-inline constexpr std::string_view KEY_PREFIX = "u-";
 // Owner-only file that creates missing parents and fails the commit if the target exists.
 inline constexpr WriteOptions PRIVATE_CREATE { FileAccess::PRIVATE, true, true };
 
@@ -59,27 +58,25 @@ inline std::uint64_t largest_loader(const persistence_dto::BankVaultRecord& vaul
     return largest;
 }
 
-// Directory of the account with this normalized email. The prefix keeps names such as "con"
-// valid on Windows. An email that starts with the prefix gets another, so removing one
-// always recovers the email.
+// Folder the game keeps this account's files in. The email must be normalized.
 inline std::filesystem::path account_directory(std::string_view email)
 {
-    return std::filesystem::path("accounts") / (std::string(KEY_PREFIX) + std::string(email));
+    const std::filesystem::path folder = game_account_folder(email);
+    return folder.parent_path();
 }
 
-// Path of one file of a character. extension includes its leading dot.
+// Usual path of one file of a character. extension includes its leading dot. An account can keep
+// its characters' gear elsewhere; see PlayerFiles.
 inline std::filesystem::path asset(storage_ports::CharacterKey key, std::string_view extension)
 {
     const std::string name = storage_keys::normalize(key.name);
-    return account_directory(key.owner_email)
-        / (std::string(KEY_PREFIX) + name + std::string(extension));
+    return account_directory(key.owner_email) / (name + std::string(extension));
 }
 
-// Path of a vault file, keyed by normalized account name.
-inline std::filesystem::path vault_path(std::string_view account, std::string_view file)
+// Path of one vault file of the account with this normalized email.
+inline std::filesystem::path vault_path(std::string_view email, std::string_view file)
 {
-    return std::filesystem::path("vaults")
-        / (std::string(KEY_PREFIX) + std::string(account)) / file;
+    return account_directory(email) / file;
 }
 
 // True for a normalized email and a valid character name in any letter case.
