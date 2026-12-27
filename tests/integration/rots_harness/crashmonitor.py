@@ -6,6 +6,7 @@ The evidence is crashes, unexpected SYSERR lines and expected SYSERR lines never
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 from rots_harness.launcher import ServerHandle
@@ -19,6 +20,26 @@ SANITIZER_PARTS = ("AddressSanitizer", "LeakSanitizer", "UndefinedBehaviorSaniti
 SIGNAL_ERROR_PART = "Error: signal"
 # The game loop logs this when SIGHUP, SIGINT or SIGTERM stops the server; it is not a crash.
 SHUTDOWN_SIGNAL_LINE = "Received SIGHUP, SIGINT, or SIGTERM"
+# What log() writes between a line's time and its message (utility.cpp).
+LOG_MESSAGE_SEPARATOR = " :: "
+
+
+@dataclass(frozen=True)
+class OwnShutdownEnding:
+    """How a server that a command told to shut down ends when nothing goes wrong."""
+
+    # The last message the server logs, which is the line's whole message.
+    final_message: str
+    # The status the server then exits with.
+    exit_status: int
+
+
+# How the server ends after `shutdown` (run_the_game, comm.cpp).
+SHUTDOWN_ENDING = OwnShutdownEnding("Normal termination of game.", 0)
+# How the server ends after `shutdown reboot` (run_the_game, comm.cpp).
+REBOOT_ENDING = OwnShutdownEnding("Rebooting.", 52)
+# The final messages the monitor looks for in every log line.
+OWN_SHUTDOWN_MESSAGES = (SHUTDOWN_ENDING.final_message, REBOOT_ENDING.final_message)
 
 
 def expected_syserr_fragments(marker_arguments: Iterable[tuple[object, ...]]) -> tuple[str, ...]:
@@ -87,10 +108,13 @@ class CrashMonitor:
         self._expected = expected if expected is not None else ExpectedSyserrs()
         # Bytes of the log already inspected; each check reads only what follows.
         self._log_offset = 0
-        # Whether check() has reported the process's exit, so check_after_stop() does not repeat it.
+        # Whether the process's exit is dealt with, so no later check reports it: check() reported
+        # it, or check_after_own_shutdown() judged it.
         self._exit_reported = False
         # Whether any read has seen the shutdown notice that makes an exit status of 0 clean.
         self._shutdown_notice_seen = False
+        # The OWN_SHUTDOWN_MESSAGES any read has seen logged.
+        self._own_shutdown_messages_seen: set[str] = set()
 
     def check(self) -> list[str]:
         """Return the problems since the last check.
@@ -127,6 +151,33 @@ class CrashMonitor:
             problems.append("server exited with status 0 without logging the shutdown notice")
         return problems
 
+    def check_after_own_shutdown(self, ending: OwnShutdownEnding) -> list[str]:
+        """Return the problems once a server told to shut down by a command has ended by itself.
+
+        Reports what check_after_stop() reports from the log, a process that has not exited, any
+        exit status other than ending's, and ending's final message missing from the log. The exit
+        is then judged: a later check does not report it. An exit check() already reported is not
+        reported again.
+        """
+        problems = self._log_problems(include_unterminated=True)
+        if self._exit_reported:
+            return problems
+
+        status = self._handle.exit_status()
+        if status is None:
+            problems.append("server process still running after its own shutdown")
+            return problems
+
+        self._exit_reported = True
+        if status != ending.exit_status:
+            problems.append(
+                f"server process exited with status {status} after its own shutdown, not {ending.exit_status}"
+            )
+        # diesig() in signals.cpp exits with 0 as `shutdown` does, but logs no final message.
+        if ending.final_message not in self._own_shutdown_messages_seen:
+            problems.append(f"server exited with status {status} without logging {ending.final_message!r}")
+        return problems
+
     def _log_problems(
         self, ignore_line: Optional[Callable[[str], bool]] = None, include_unterminated: bool = False
     ) -> list[str]:
@@ -138,6 +189,10 @@ class CrashMonitor:
         for line in self._new_lines(include_unterminated):
             if SHUTDOWN_SIGNAL_LINE in line:
                 self._shutdown_notice_seen = True
+            # The whole message has to match, so a line quoting a player's words does not count.
+            _time, _separator, message = line.strip().partition(LOG_MESSAGE_SEPARATOR)
+            if message in OWN_SHUTDOWN_MESSAGES:
+                self._own_shutdown_messages_seen.add(message)
             if ignore_line is not None and ignore_line(line):
                 continue
             if any(part in line for part in SANITIZER_PARTS) or SIGNAL_ERROR_PART in line:

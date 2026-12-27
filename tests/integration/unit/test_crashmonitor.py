@@ -5,7 +5,14 @@ from pathlib import Path
 import pytest
 
 from rots_harness import crashmonitor
-from rots_harness.crashmonitor import CrashMonitor, ExpectedSyserrs, expected_syserr_fragments
+from rots_harness.crashmonitor import (
+    REBOOT_ENDING,
+    SHUTDOWN_ENDING,
+    CrashMonitor,
+    ExpectedSyserrs,
+    OwnShutdownEnding,
+    expected_syserr_fragments,
+)
 from rots_harness.launcher import ServerHandle
 
 
@@ -199,6 +206,110 @@ def test_the_shutdown_notice_seen_by_an_earlier_check_still_counts_after_stop(tm
     monitor.check()
     handle.process.returncode = 0  # type: ignore[attr-defined]
     assert monitor.check_after_stop() == []
+
+
+# Each requested ending with the other one, whose status and message must not pass for it.
+OWN_SHUTDOWN_ENDINGS = [(SHUTDOWN_ENDING, REBOOT_ENDING), (REBOOT_ENDING, SHUTDOWN_ENDING)]
+
+
+def ended_handle(tmp_path: Path, returncode: int | None, *messages: str) -> ServerHandle:
+    """Return a handle whose process has returncode and whose log holds messages as log() writes them."""
+    handle = make_handle(tmp_path, returncode=returncode)
+    for message in messages:
+        append_log(handle, f"Sat Dec 26 22:00:00 :: {message}\n")
+    return handle
+
+
+@pytest.mark.parametrize(("ending", "_other"), OWN_SHUTDOWN_ENDINGS)
+def test_an_own_shutdown_with_its_final_message_and_status_is_clean(
+    tmp_path: Path, ending: OwnShutdownEnding, _other: OwnShutdownEnding
+) -> None:
+    handle = ended_handle(tmp_path, ending.exit_status, "Closing all sockets.", ending.final_message)
+    monitor = CrashMonitor(handle)
+    assert monitor.check_after_own_shutdown(ending) == []
+    assert monitor.check_after_stop() == [], "the exit is judged, so the fixture's last check does not report it"
+
+
+@pytest.mark.parametrize(("ending", "other"), OWN_SHUTDOWN_ENDINGS)
+def test_the_other_commands_ending_is_reported(
+    tmp_path: Path, ending: OwnShutdownEnding, other: OwnShutdownEnding
+) -> None:
+    handle = ended_handle(tmp_path, other.exit_status, other.final_message)
+    assert CrashMonitor(handle).check_after_own_shutdown(ending) == [
+        f"server process exited with status {other.exit_status} after its own shutdown, not {ending.exit_status}",
+        f"server exited with status {other.exit_status} without logging {ending.final_message!r}",
+    ]
+
+
+@pytest.mark.parametrize(("ending", "_other"), OWN_SHUTDOWN_ENDINGS)
+def test_an_own_shutdown_that_dies_on_a_signal_after_its_final_message_is_reported(
+    tmp_path: Path, ending: OwnShutdownEnding, _other: OwnShutdownEnding
+) -> None:
+    handle = ended_handle(tmp_path, -11, ending.final_message)
+    problems = CrashMonitor(handle).check_after_own_shutdown(ending)
+    assert problems == [f"server process exited with status -11 after its own shutdown, not {ending.exit_status}"]
+
+
+@pytest.mark.parametrize(
+    "logged",
+    [
+        "Closing all sockets.",
+        "Received SIGHUP, SIGINT, or SIGTERM.  Shutting down...",
+        "(GC) Testimm: Normal termination of game.",
+        "(GC) Testimm :: Normal termination of game.",
+    ],
+)
+def test_status_zero_without_the_final_message_as_a_whole_line_is_reported(tmp_path: Path, logged: str) -> None:
+    handle = ended_handle(tmp_path, 0, logged)
+    assert CrashMonitor(handle).check_after_own_shutdown(SHUTDOWN_ENDING) == [
+        "server exited with status 0 without logging 'Normal termination of game.'"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "problem_start"),
+    [
+        ("==12==ERROR: AddressSanitizer: heap-use-after-free on address", "crash marker in log"),
+        ("Error: signal 11", "crash marker in log"),
+        ("Sat Dec 26 22:00:00 :: SYSERR: lost a file", "unexpected SYSERR"),
+    ],
+)
+def test_a_problem_logged_during_an_own_shutdown_is_reported_though_its_ending_is_right(
+    tmp_path: Path, line: str, problem_start: str
+) -> None:
+    handle = ended_handle(tmp_path, 0, SHUTDOWN_ENDING.final_message)
+    append_log(handle, line)
+    problems = CrashMonitor(handle).check_after_own_shutdown(SHUTDOWN_ENDING)
+    assert len(problems) == 1 and problems[0].startswith(problem_start), problems
+
+
+def test_an_exit_already_reported_is_not_judged_again_as_an_own_shutdown(tmp_path: Path) -> None:
+    handle = ended_handle(tmp_path, -11, "Closing all sockets.")
+    monitor = CrashMonitor(handle)
+    assert monitor.check() == ["server process exited with status -11"]
+    assert monitor.check_after_own_shutdown(SHUTDOWN_ENDING) == [], "the exit is already the test's failure"
+
+
+def test_a_process_still_running_after_its_own_shutdown_is_reported(tmp_path: Path) -> None:
+    handle = ended_handle(tmp_path, None, SHUTDOWN_ENDING.final_message)
+    assert CrashMonitor(handle).check_after_own_shutdown(SHUTDOWN_ENDING) == [
+        "server process still running after its own shutdown"
+    ]
+
+
+def test_a_final_message_seen_by_an_earlier_check_still_counts_for_an_own_shutdown(tmp_path: Path) -> None:
+    handle = ended_handle(tmp_path, None, REBOOT_ENDING.final_message)
+    monitor = CrashMonitor(handle)
+    assert monitor.check() == []
+    handle.process.returncode = REBOOT_ENDING.exit_status  # type: ignore[attr-defined]
+    assert monitor.check_after_own_shutdown(REBOOT_ENDING) == []
+
+
+@pytest.mark.parametrize("ending", [SHUTDOWN_ENDING, REBOOT_ENDING])
+def test_an_ending_by_command_is_a_problem_for_a_requested_stop(tmp_path: Path, ending: OwnShutdownEnding) -> None:
+    handle = ended_handle(tmp_path, ending.exit_status, ending.final_message)
+    problems = CrashMonitor(handle).check_after_stop()
+    assert len(problems) == 1 and f"status {ending.exit_status}" in problems[0], problems
 
 
 @pytest.mark.parametrize(

@@ -28,7 +28,13 @@ pytest.register_assert_rewrite(
 from rots_harness import durations, groups, interrupts
 from rots_harness.characters import CharacterSet
 from rots_harness.world_resets import MobReset, ObjectReset, WorldReset
-from rots_harness.crashmonitor import CrashMonitor, ExpectedSyserrs, expected_syserr_fragments
+from rots_harness.crashmonitor import (
+    REBOOT_ENDING,
+    SHUTDOWN_ENDING,
+    CrashMonitor,
+    ExpectedSyserrs,
+    expected_syserr_fragments,
+)
 from rots_harness.dockerlock import DEFAULT_LOCK_DIR, DEFAULT_WAIT_SECONDS, DockerLock, parse_wait_seconds
 from rots_harness.launcher import (
     GAME_LOG_NAME,
@@ -85,6 +91,8 @@ HOUR_TIMEOUT_MARGIN_SECONDS = 10.0
 # Seconds the server fixture waits for a harness server's ready line once its login prompt has
 # arrived.
 READY_TIMEOUT_SECONDS = 30.0
+# Seconds wait_for_own_shutdown gives a server to save everyone and end after `shutdown`.
+OWN_SHUTDOWN_TIMEOUT_SECONDS = 30.0
 
 
 # Where pytest_configure keeps the run's RunDirectoryReport.
@@ -525,7 +533,7 @@ class HarnessServer:
     entry_token: str | None = None
     # How many servers the test has booted: 1, and one more for each restart().
     boots: int = 1
-    # Whether stop() has stopped the server and restart() has not booted another.
+    # Whether the server was stopped or ended by itself, and restart() has not booted another.
     stopped: bool = False
     # The SYSERRs the test's @pytest.mark.expect_syserr(...) names.
     expected_syserrs: ExpectedSyserrs = field(default_factory=ExpectedSyserrs)
@@ -618,6 +626,35 @@ class HarnessServer:
         if self.stopped:
             return
 
+        self._clean_up_and_check(self.monitor.check_after_stop)
+
+    def wait_for_own_shutdown(self, *, reboot: bool = False) -> None:
+        """Wait for the server to end by itself after a character typed `shutdown`.
+
+        With reboot, the command was `shutdown reboot`. Leaves everything as stop() does: the
+        sessions are closed, never quit, and only after the server has ended; the lib is the
+        test's to change until restart(), and the test may end without one.
+
+        Fails the test when the server is already stopped, has not ended within
+        OWN_SHUTDOWN_TIMEOUT_SECONDS (it is then stopped), logs a crash marker or an unexpected
+        SYSERR, or ends without the final log message and exit status that belong to the command,
+        so a crash is never taken for the requested shutdown.
+        """
+        if self.stopped:
+            pytest.fail("wait_for_own_shutdown needs a running server, and this one is stopped", pytrace=False)
+
+        ending = REBOOT_ENDING if reboot else SHUTDOWN_ENDING
+        early_problems = []
+        if not self.handle.wait_for_exit(OWN_SHUTDOWN_TIMEOUT_SECONDS):
+            early_problems.append(f"the server did not end by itself within {OWN_SHUTDOWN_TIMEOUT_SECONDS}s")
+        self._clean_up_and_check(lambda: self.monitor.check_after_own_shutdown(ending), early_problems)
+
+    def _clean_up_and_check(self, check: Callable[[], list[str]], early_problems: Sequence[str] = ()) -> None:
+        """Stop the server if it still runs, release what the test held of it, and run check.
+
+        Fails the test with early_problems and what check returns, if there are any.
+        """
+        # On a server that has ended this only removes its container and closes its stdin pipe.
         self.launcher.stop(self.handle)
         self.stopped = True
         for game_session in self.sessions:
@@ -626,7 +663,7 @@ class HarnessServer:
         if self.time_control is not None:
             self.time_control.close()
             self.time_control = None
-        problems = self.monitor.check_after_stop()
+        problems = [*early_problems, *check()]
         if problems:
             self.crash_detected = True
             pytest.fail("problems while stopping the server:\n" + "\n".join(problems))
@@ -878,7 +915,8 @@ def fail_on_server_crash(request: pytest.FixtureRequest):
     # so this check runs while the server is still up, before the server fixture quits sessions.
     harness_server = request.getfixturevalue("server") if "server" in request.fixturenames else None
     yield
-    # stop() has already checked a server the test left stopped, whose exit is no crash.
+    # stop() or wait_for_own_shutdown() has already checked a server the test left stopped, whose
+    # exit is no crash.
     if harness_server is not None and not harness_server.stopped:
         problems = harness_server.monitor.check()
         if problems:

@@ -188,7 +188,7 @@ Each test gets `build/integration/runs/<12 hex>/`:
 | `<lowercase name>.txt` | one transcript per character, appended on every read, colour codes removed |
 | `<lowercase name>.telnet.log` | one line per telnet event in both directions, text included: sequence number, `received` or `sent`, the event (`describe_event`, `rots_harness/telnet.py`) |
 | `<lowercase name>.received.bin`, `<lowercase name>.sent.bin` | the raw bytes each way, appended as they arrive or leave |
-| `game.boot-<n>.log`, `stdout.boot-<n>.log` | after `server.restart()`, the logs of the server the restart stopped, numbered from 1 |
+| `game.boot-<n>.log`, `stdout.boot-<n>.log` | after `server.restart()`, the logs of the server before the restart, numbered from 1 |
 
 The fixture password goes out as plain bytes, so it appears in `<name>.telnet.log` (as a text
 event) and in `<name>.sent.bin`. It is a fixture password, not a real credential, but run
@@ -211,7 +211,9 @@ sanitizer marker, `Error: signal`, any `SYSERR` line (none is allowed today), th
 during the test, and after the stop a non-zero status or a status 0 without the
 `Received SIGHUP, SIGINT, or SIGTERM` line. A session that does not answer `quit` also fails the
 test. `server.stop()` and `server.restart()` check the stop they make the same way, and fail the
-test at that point.
+test at that point. After `shutdown` or `shutdown reboot`, `server.wait_for_own_shutdown()` checks
+the log the same way but wants that command's ending: `Normal termination of game.` and status 0,
+or `Rebooting.` and status 52.
 
 A program that is missing, or older than the newest `.cpp` or `.h` file it is built from, stops
 each test that runs it at setup with the build command (`ServerLauncher.require_program` and
@@ -440,7 +442,8 @@ What an observer reads for a character is `PERS` (`utility.cpp`): the name, a st
 | `relog(session)` | quits the session's character, logs it in again as the same client and returns the new session; rebind your name to it |
 | `text_after_hours(session, hours, expected_marker, settle=)` | runs the hours and returns what the session read, up to `expected_marker` when given, then settles |
 | `stop()` | the stop half of `restart()`: the test can then change or import the lib, and may end with the server stopped |
-| `restart()` | unless `stop()` already did, stops the server with SIGTERM while every session is still logged in, as a service stop does, closes the sessions without quitting them, and boots a new server of the same binary and schedule on the same lib; log in again with `login`, which takes the new server's entry token. Fails the test when the stop shows problems |
+| `wait_for_own_shutdown(reboot=False)` | after a character's `send_line("shutdown")`, or `"shutdown reboot"` with `reboot=True`: waits up to 30 seconds for the server to end by itself, then leaves it as `stop()` does, ready for `restart()`. Fails the test when the server does not end, ends in any other way than that command's, or is already stopped |
+| `restart()` | unless the server is already stopped, stops the server with SIGTERM while every session is still logged in, as a service stop does, closes the sessions without quitting them, and boots a new server of the same binary and schedule on the same lib; log in again with `login`, which takes the new server's entry token. Fails the test when the stop shows problems |
 | `run_dir`, `lib_dir` | the run directory and the test's lib |
 
 `GameSession` (`rots_harness/session.py`):
