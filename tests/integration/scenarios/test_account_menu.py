@@ -752,6 +752,20 @@ def test_a_free_new_character_name_is_offered_for_confirmation_and_no_returns_to
 
 @pytest.mark.account_menu_characters
 @pytest.mark.characters(IMPLEMENTOR)
+def test_a_name_that_is_not_allowed_is_offered_for_confirmation(server) -> None:
+    """Legacy pin: a new character name that is not allowed still gets the roleplay question.
+
+    Only the answer to the question refuses it. Becomes a strict xfail when such a name is refused
+    as soon as it is typed.
+    """
+    with account_connection(server.handle, server.run_dir, "offered") as connection:
+        start_new_character(connection)
+        question = new_name_answer(connection, FILL_WORD_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FILL_WORD_NAME) in question, question
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.characters(IMPLEMENTOR)
 def test_a_name_refused_at_the_new_character_confirmation_is_followed_by_another_name(server) -> None:
     """Fix pin (#791): a name refused at the new character confirmation is followed by another name.
 
