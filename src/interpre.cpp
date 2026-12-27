@@ -3004,6 +3004,7 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
                 vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
 
                 if (tmp_ch->desc) {
+                    end_snoops(*tmp_ch->desc);
                     tmp_ch->desc->character = 0;
                     close_socket(tmp_ch->desc, TRUE);
                 }
