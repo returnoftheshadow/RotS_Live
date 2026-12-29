@@ -29,6 +29,7 @@
 
 int process_input(struct descriptor_data* descriptor);
 void flush_queues(struct descriptor_data* descriptor);
+void diesig(int signal_number);
 extern int iCommands;
 
 namespace {
@@ -463,6 +464,29 @@ TEST_F(ServerLogTest, ACrashWritesTheLastLines)
             std::raise(SIGSEGV);
         },
         LAST_LINE);
+}
+
+// The signals that save the players first, such as SIGFPE, end the program as a normal stop does.
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersWritesTheLastLinesAndEndsWithSuccess)
+{
+    EXPECT_EXIT(
+        {
+            std::signal(SIGFPE, diesig);
+            log_a_last_line(SLOW_WRITE);
+            std::raise(SIGFPE);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersEndsWithSuccessWithoutTheBackgroundLog)
+{
+    EXPECT_EXIT(
+        {
+            std::signal(SIGFPE, diesig);
+            log(LAST_LINE);
+            std::raise(SIGFPE);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
 }
 
 TEST_F(ServerLogTest, AnAbortWritesTheLastLines)

@@ -1252,6 +1252,26 @@ TEST(ActWiz, WizsetNameSaysOnlyThatTheRenameSucceeded)
     free_char(implementor);
 }
 
+// A filler word is refused as a new player's name, but not here.
+TEST(ActWiz, WizsetNameAcceptsAFillerWord)
+{
+    const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* implementor = make_account_native_implementor(&descriptor, "alpha-admin", "player@example.com", "A-E");
+
+    char command[] = "player aragorn name From";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(std::string(descriptor.output), "You changed their name successfully.\n\r");
+    EXPECT_STREQ(implementor->player.name, "From");
+
+    free_char(implementor);
+}
+
 TEST(ActWiz, WizsetNameRefusesATooLongNameWhenTheForbiddenWordsCannotBeRead)
 {
     // The list of forbidden words is read from the working directory, which is empty here.
