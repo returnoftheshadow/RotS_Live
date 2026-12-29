@@ -1118,8 +1118,8 @@ ACMD(do_grab)
 }
 
 /* Takes the item in <slot> off <wearer>, into the inventory or, with <to_floor>, onto the floor,
- * and gives the messages for it. Returns false when taking it off freed the wearer (equip_char's
- * poison): the item then lies where the wearer was, who must not be touched again. */
+ * and gives the messages for it. Returns false when taking it off freed the wearer
+ * (unequip_char): the item then lies where the wearer was, who must not be touched again. */
 static bool take_off_item(char_data* wearer, int slot, bool to_floor)
 {
     const int room = wearer->in_room;

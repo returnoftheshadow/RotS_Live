@@ -947,7 +947,7 @@ static void raw_kill_by(char_data* dead_man, const char_data* killer, CorpseGear
         affect_remove(dead_man, dead_man->affected);
     }
     death_cry(dead_man);
-    // Dead while the corpse takes their gear: removing an item can poison or cast on its wearer,
+    // Dead while the corpse takes their gear: removing an item can run a spell's removal,
     // and nothing may harm someone already dying.
     const sh_int position_at_death = GET_POS(dead_man);
     GET_POS(dead_man) = POSITION_DEAD;

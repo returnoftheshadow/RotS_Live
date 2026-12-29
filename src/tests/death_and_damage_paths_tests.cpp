@@ -588,9 +588,9 @@ TEST_F(DeathAndDamagePathsTest, AWearerItsDamageScriptRemovesAsPoisonTakesHoldIs
     EXPECT_FALSE(is_in_game(wearer));
 }
 
-/* A script takes the poisonous ring off a mob too hurt to survive it (script.cpp, OBJ_TO_CHAR). The
- * ring still goes to the player, and with a dead receiver it lies where the mob was. */
-TEST_F(DeathAndDamagePathsTest, AMobThatDiesAsAScriptTakesItsRingOffDoesNotKeepTheRing)
+/* A script takes the poisonous ring off a mob its poison would kill, for the mob itself or for the
+ * player (script.cpp, OBJ_TO_CHAR): nobody is hurt and the ring goes where the row says. */
+TEST_F(DeathAndDamagePathsTest, AScriptTakesAPoisonousRingOffWithoutHurtingTheWearer)
 {
     for (const int receiver : { SCRIPT_PARAM_CH2, SCRIPT_PARAM_CH1 }) {
         make_ring_and_sword_poisonous();
@@ -604,13 +604,15 @@ TEST_F(DeathAndDamagePathsTest, AMobThatDiesAsAScriptTakesItsRingOffDoesNotKeepT
 
         run_command(do_say, "hello");
 
-        ASSERT_FALSE(is_in_game(wearer)) << "the test needs the wearer to die";
-        const bool has_ring = m_player.carrying == ring;
-        EXPECT_EQ(receiver == SCRIPT_PARAM_CH2, has_ring);
-        EXPECT_EQ(has_ring ? NOWHERE : 0, ring->in_room);
-        EXPECT_EQ(has_ring ? &m_player : nullptr, ring->carried_by);
-        EXPECT_EQ(nullptr, ring->in_obj);
+        ASSERT_TRUE(is_in_game(wearer));
+        EXPECT_EQ(FEWER_HIT_POINTS_THAN_THE_POISON, GET_HIT(wearer));
+        EXPECT_FALSE(IS_AFFECTED(wearer, AFF_POISON));
+        EXPECT_EQ(nullptr, wearer->equipment[WEAR_FINGER_R]);
+        const char_data* const owner = receiver == SCRIPT_PARAM_CH2 ? &m_player : wearer;
+        EXPECT_EQ(ring, owner->carrying);
+        EXPECT_EQ(owner, ring->carried_by);
         extract_obj(ring);
+        extract_char(wearer);
     }
 }
 
@@ -632,8 +634,8 @@ TEST_F(DeathAndDamagePathsTest, AMobThePoisonKillsAsItWieldsIsLetGo)
     EXPECT_TRUE(is_in_object_list(sword));
 }
 
-/* Taking a poisonous item off hurts a healthy wearer, who keeps it. */
-TEST_F(DeathAndDamagePathsTest, TakingAPoisonousItemOffHurtsTheWearerWhoKeepsIt)
+/* Taking a poisonous item off once dealt the wearer the poison's blow a second time. */
+TEST_F(DeathAndDamagePathsTest, TakingAPoisonousItemOffNoLongerHurtsTheWearer)
 {
     make_ring_and_sword_poisonous();
     char_data* wearer = make_mob("wearer", 0);
@@ -645,14 +647,86 @@ TEST_F(DeathAndDamagePathsTest, TakingAPoisonousItemOffHurtsTheWearerWhoKeepsIt)
     run_command_as(wearer, do_remove, "ring");
 
     ASSERT_TRUE(is_in_game(wearer));
-    EXPECT_EQ(MOB_HIT_POINTS - 2 * POISON_DAMAGE, GET_HIT(wearer));
+    EXPECT_EQ(MOB_HIT_POINTS - POISON_DAMAGE, GET_HIT(wearer)) << "hurt once, as it went on";
+    EXPECT_FALSE(IS_AFFECTED(wearer, AFF_POISON));
     EXPECT_EQ(ring, wearer->carrying);
     EXPECT_EQ(nullptr, wearer->equipment[WEAR_FINGER_R]);
 }
 
-/* Taking the item off sets off the wearer's damage script, which removes the wearer: the item
- * lies on the floor where the wearer was. */
-TEST_F(DeathAndDamagePathsTest, AWearerItsDamageScriptRemovesAsPoisonLeavesDropsTheItem)
+/* Someone truly poisoned, by a spell, a bite or bad food, stays poisoned when any gear comes off,
+ * and is not hurt by taking it off. */
+TEST_F(DeathAndDamagePathsTest, TakingGearOffLeavesATruePoisoningAsItWas)
+{
+    for (const bool poisonous_gear : { false, true }) {
+        if (poisonous_gear) {
+            make_ring_and_sword_poisonous();
+        }
+        char_data* wearer = make_mob("wearer", 0);
+        affected_type poisoning {};
+        poisoning.type = SPELL_POISON;
+        poisoning.duration = 10;
+        poisoning.bitvector = AFF_POISON;
+        affect_to_char(wearer, &poisoning);
+        obj_data* ring = make_object(RING_VNUM, 0);
+        obj_to_char(ring, wearer);
+        run_command_as(wearer, do_wear, "ring");
+        ASSERT_EQ(ring, wearer->equipment[WEAR_FINGER_R]);
+
+        run_command_as(wearer, do_remove, "ring");
+
+        ASSERT_TRUE(is_in_game(wearer));
+        EXPECT_EQ(MOB_HIT_POINTS, GET_HIT(wearer)) << poisonous_gear;
+        EXPECT_TRUE(IS_AFFECTED(wearer, AFF_POISON)) << poisonous_gear;
+        const affected_type* const still_poisoned = affected_by_spell(wearer, SPELL_POISON);
+        ASSERT_NE(nullptr, still_poisoned) << poisonous_gear;
+        EXPECT_EQ(10, still_poisoned->duration) << poisonous_gear;
+        extract_obj(ring);
+        extract_char(wearer);
+    }
+}
+
+/* With two poisonous items on, the wearer is poisoned until the second comes off. */
+TEST_F(DeathAndDamagePathsTest, TheSecondPoisonousItemKeepsItsWearerPoisoned)
+{
+    make_ring_and_sword_poisonous();
+    char_data* wearer = make_mob("wearer", 0);
+    obj_to_char(make_object(RING_VNUM, 0), wearer);
+    obj_to_char(make_object(SWORD_VNUM, 0), wearer);
+    run_command_as(wearer, do_wear, "ring");
+    run_command_as(wearer, do_wield, "sword");
+    ASSERT_NE(nullptr, wearer->equipment[WIELD]);
+    const int hit_points = GET_HIT(wearer);
+
+    run_command_as(wearer, do_remove, "ring");
+    EXPECT_TRUE(IS_AFFECTED(wearer, AFF_POISON));
+    run_command_as(wearer, do_remove, "sword");
+
+    EXPECT_FALSE(IS_AFFECTED(wearer, AFF_POISON));
+    EXPECT_EQ(hit_points, GET_HIT(wearer));
+}
+
+/* The other statuses items give come and go with the item. */
+TEST_F(DeathAndDamagePathsTest, AStatusFromAnItemLastsAsLongAsItIsWorn)
+{
+    for (const int number : { 1, 4, 9, 19, 23 }) {
+        obj_affected_type& affect = prototype_for(RING_VNUM).affected[0];
+        affect.location = APPLY_BITVECTOR;
+        affect.modifier = number;
+        char_data* wearer = make_mob("wearer", 0);
+        obj_data* ring = make_object(RING_VNUM, 0);
+        obj_to_char(ring, wearer);
+        run_command_as(wearer, do_wear, "ring");
+        EXPECT_TRUE(IS_AFFECTED(wearer, 1 << number)) << number;
+        run_command_as(wearer, do_remove, "ring");
+        EXPECT_FALSE(IS_AFFECTED(wearer, 1 << number)) << number;
+        EXPECT_EQ(MOB_HIT_POINTS, GET_HIT(wearer)) << number;
+        extract_obj(ring);
+        extract_char(wearer);
+    }
+}
+
+/* Taking the item off once dealt a blow, which set off the wearer's damage script. */
+TEST_F(DeathAndDamagePathsTest, TakingAPoisonousItemOffNoLongerSetsOffTheDamageScript)
 {
     make_ring_and_sword_poisonous();
     install_script(ON_DAMAGE, { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
@@ -665,9 +739,9 @@ TEST_F(DeathAndDamagePathsTest, AWearerItsDamageScriptRemovesAsPoisonLeavesDrops
 
     run_command_as(wearer, do_remove, "all");
 
-    EXPECT_FALSE(is_in_game(wearer));
-    EXPECT_TRUE(is_on_the_floor(ring));
-    EXPECT_EQ(nullptr, ring->carried_by);
+    ASSERT_TRUE(is_in_game(wearer));
+    EXPECT_EQ(ring, wearer->carrying);
+    EXPECT_EQ(wearer, ring->carried_by);
 }
 
 /* A mob slain while it wears a poisonous item is stripped into one corpse: taking the item off
@@ -711,9 +785,9 @@ TEST_F(DeathAndDamagePathsTest, AMobRemovedWearingAPoisonousItemIsRemovedOnce)
 
 /* ---- callers that take gear off or put it on ---- */
 
-/* A mover its damage script removes as its stay-zone ring comes off leaves the ring behind, and
- * the rest of its gear is not looked at. */
-TEST_F(DeathAndDamagePathsTest, AMoverRemovedAsItsStayZoneGearComesOffLeavesItBehind)
+/* A mover whose damage script would remove it: its poisonous stay-zone ring comes off without a
+ * blow, which once set the script off, and stays behind. */
+TEST_F(DeathAndDamagePathsTest, AMoverIsNoLongerRemovedAsItsStayZoneGearComesOff)
 {
     make_ring_and_sword_poisonous();
     prototype_for(RING_VNUM).obj_flags.extra_flags |= ITEM_STAY_ZONE;
@@ -721,14 +795,14 @@ TEST_F(DeathAndDamagePathsTest, AMoverRemovedAsItsStayZoneGearComesOffLeavesItBe
     char_data* mover = make_mob_wearing_poisonous_ring("mover", SCRIPT_VNUM);
     obj_data* ring = mover->equipment[WEAR_FINGER_R];
 
-    EXPECT_FALSE(prohibit_item_stay_zone_move(mover, 0));
+    EXPECT_TRUE(prohibit_item_stay_zone_move(mover, 0));
 
-    EXPECT_FALSE(is_in_game(mover));
+    EXPECT_TRUE(is_in_game(mover));
     EXPECT_TRUE(is_on_the_floor(ring));
 }
 
-/* A mover the stay-zone ring only hurts as it comes off leaves it behind and goes on. */
-TEST_F(DeathAndDamagePathsTest, AMoverHurtAsItsStayZoneGearComesOffLeavesItBehind)
+/* A mover leaves its poisonous stay-zone ring behind and goes on, no longer hurt as it comes off. */
+TEST_F(DeathAndDamagePathsTest, AMoverIsNoLongerHurtAsItsStayZoneGearComesOff)
 {
     make_ring_and_sword_poisonous();
     prototype_for(RING_VNUM).obj_flags.extra_flags |= ITEM_STAY_ZONE;
@@ -740,7 +814,7 @@ TEST_F(DeathAndDamagePathsTest, AMoverHurtAsItsStayZoneGearComesOffLeavesItBehin
     ASSERT_TRUE(is_in_game(mover));
     EXPECT_TRUE(is_on_the_floor(ring));
     EXPECT_EQ(nullptr, mover->equipment[WEAR_FINGER_R]);
-    EXPECT_EQ(MOB_HIT_POINTS - 2 * POISON_DAMAGE, GET_HIT(mover));
+    EXPECT_EQ(MOB_HIT_POINTS - POISON_DAMAGE, GET_HIT(mover));
 }
 
 /* A zone reset puts a ring on a mob whose damage script, set off by the ring's poison, destroys

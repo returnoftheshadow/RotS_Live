@@ -1700,9 +1700,8 @@ TEST_F(QuietGearChangeTest, ExtractWornGearExtractsEveryWornItem)
     EXPECT_FALSE(is_in_object_list(sword));
 }
 
-// A mob too hurt to survive its poisonous ring dies of the ring's poison as it comes off:
-// stripping it stops there and says the mob is gone, and the ring goes too.
-TEST_F(QuietGearChangeTest, ExtractWornGearStopsWhenThePoisonKillsTheWearer)
+// Taking its poisonous ring off once dealt a mob the poison's blow, and killed one this hurt.
+TEST_F(QuietGearChangeTest, ExtractWornGearNoLongerKillsTheWearerOfAPoisonousRing)
 {
     char_data* wearer = make_mob("wearer", 0);
     obj_data* ring = make_poisonous_ring();
@@ -1711,10 +1710,11 @@ TEST_F(QuietGearChangeTest, ExtractWornGearStopsWhenThePoisonKillsTheWearer)
     ASSERT_EQ(ring, wearer->equipment[WEAR_FINGER_R]);
     wearer->tmpabilities.hit = LOW_HIT_POINTS;
 
-    EXPECT_FALSE(extract_worn_gear(wearer));
+    EXPECT_TRUE(extract_worn_gear(wearer));
 
-    EXPECT_FALSE(is_in_game(wearer));
-    EXPECT_EQ(1, count_corpses_in_room());
+    ASSERT_TRUE(is_in_game(wearer));
+    EXPECT_EQ(LOW_HIT_POINTS, GET_HIT(wearer));
+    EXPECT_EQ(0, count_corpses_in_room());
     EXPECT_FALSE(is_in_object_list(ring));
 }
 
