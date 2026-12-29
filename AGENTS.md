@@ -26,7 +26,7 @@ Cross-platform can mean two different things, so say which one you mean:
 - Where the game still runs its own version of a rule ("Easily confused" in the catalogue), change the server code and the component's copy together.
 - Keep a component's interface small and its decision private: callers should not need to know how it works, and a change to that decision should touch only that component.
 - The catalogue's "Live server" column limits reuse in the running game. Do not call an "Offline" component, or a header of a "Partly" component that its row leaves out.
-- Write component code and its tests in standard C++17 that builds on Linux, macOS and Windows. Only `net` holds platform-specific code. Do not add exceptions; return an `outcome::Outcome`, and use the `std::filesystem` overloads that take a `std::error_code`.
+- Write component code and its tests in standard C++17 that builds on Linux, macOS and Windows. Only `net` and `crash_report` hold platform-specific code. Do not add exceptions; return an `outcome::Outcome`, and use the `std::filesystem` overloads that take a `std::error_code`.
 - To add a component or move code into one, follow `src/components/README.md`: "Before moving code in any migration phase" and "Adding a standalone component".
 - When a server file starts to use a header or function from another group of server files, CI may ask you to record the link with a short reason. Its log has the line to add; see "Recording a new link between server files" in `src/components/README.md`.
 

@@ -190,7 +190,7 @@ jobs:
 
       # These two run a thread of their own. ThreadSanitizer needs a 64-bit build, such as this one.
       - name: Run the threaded libraries' tests under ThreadSanitizer
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           set -euo pipefail
           for component in log_writer crash_report; do
