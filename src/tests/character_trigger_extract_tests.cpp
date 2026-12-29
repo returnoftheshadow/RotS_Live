@@ -1223,8 +1223,9 @@ static script_spec freezing_ring_script()
 }
 
 // A row of the mob's own script sets off an object that freezes the mob, and the script then comes
-// to a wait of its own: it goes on from there when the freeze ends, and no row runs twice.
-TEST_F(CharacterTriggerTest, AMobFrozenByWhatItsScriptMakesItWearStillFinishesTheScript)
+// to a wait of its own: as for any mob that is already waiting, the script ends there. No row runs
+// twice.
+TEST_F(CharacterTriggerTest, AMobFrozenByWhatItsScriptMakesItWearEndsItsScriptAtTheNextWait)
 {
     install_scripts({ { SCRIPT_VNUM,
                           { { ON_HEAR_SAY,
@@ -1243,7 +1244,7 @@ TEST_F(CharacterTriggerTest, AMobFrozenByWhatItsScriptMakesItWearStillFinishesTh
 
     EXPECT_EQ(1, count_in_output(FIRST_LINE));
     EXPECT_EQ(1, count_in_output(SECOND_LINE));
-    EXPECT_EQ(1, count_in_output(THIRD_LINE));
+    EXPECT_EQ(0, count_in_output(THIRD_LINE));
     EXPECT_EQ(0, count_in_output(OBJECT_LATE_LINE));
     EXPECT_EQ(nullptr, waiting_list);
 }
@@ -1643,6 +1644,41 @@ TEST_F(CharacterTriggerTest, AnOuterRunsWaitLeavesThePlaceOfThePausedNestedRunAl
     let_paused_scripts_end();
 
     EXPECT_EQ(1, count_in_output("Nested resumed."));
+    EXPECT_EQ(0, count_in_output("Outer resumed."));
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// The same when the nested run's wait is the script's last row, so that the nested run ends with it:
+// the rest of the outer run is dropped all the same.
+TEST_F(CharacterTriggerTest, AnOuterRunsRestIsDroppedWhenTheNestedRunEndsInAWait)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SAY,
+                              { { SCRIPT_IF_STR_CONTAINS, "HELLO", { SCRIPT_PARAM_STR1 } },
+                                  { SCRIPT_BEGIN, nullptr, {} },
+                                  { SCRIPT_DO_SAY, "ping", { SCRIPT_PARAM_CH1 } },
+                                  { SCRIPT_SEND_TO_ROOM, "Outer waits.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, "Outer resumed.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_ABORT, nullptr, {} },
+                                  { SCRIPT_END, nullptr, {} },
+                                  { SCRIPT_IF_STR_CONTAINS, "PONG", { SCRIPT_PARAM_STR1 } },
+                                  { SCRIPT_BEGIN, nullptr, {} },
+                                  { SCRIPT_SEND_TO_ROOM, "Nested waits.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } } } } } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_HEAR_SAY,
+                { { SCRIPT_IF_STR_CONTAINS, "PING", { SCRIPT_PARAM_STR1 } },
+                    { SCRIPT_DO_SAY, "pong", { SCRIPT_PARAM_CH1 } } } } } } });
+    end_script_at_its_last_wait(script_table[0]);
+    make_mob("asker", SCRIPT_VNUM);
+    make_mob("answerer", OTHER_SCRIPT_VNUM);
+    run_command(do_say, "hello");
+    ASSERT_EQ(1, count_in_output("Nested waits."));
+    ASSERT_EQ(1, count_in_output("Outer waits."));
+
+    let_paused_scripts_end();
+
     EXPECT_EQ(0, count_in_output("Outer resumed."));
     EXPECT_EQ(nullptr, waiting_list);
 }

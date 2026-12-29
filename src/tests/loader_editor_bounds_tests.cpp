@@ -1267,6 +1267,9 @@ protected:
     void SetUp() override
     {
         m_saved_chapter = help_content[GENERAL_CHAPTER];
+        help_content[GENERAL_CHAPTER].file = nullptr;
+        help_content[GENERAL_CHAPTER].index = nullptr;
+        help_content[GENERAL_CHAPTER].top_of_helpt = -1;
         clear_char(&m_reader, 0);
         m_reader.desc = m_descriptor.get();
     }
@@ -1278,7 +1281,9 @@ protected:
             free(chapter.index[entry].keyword);
         }
         free(chapter.index);
-        fclose(chapter.file);
+        if (chapter.file) {
+            fclose(chapter.file);
+        }
         chapter = m_saved_chapter;
         free(m_descriptor.get()->showstr_head);
         m_descriptor.get()->showstr_head = nullptr;
@@ -1351,6 +1356,16 @@ TEST_F(HelpPageTest, AFileWithoutItsClosingMarkIsIndexedAndShownToItsEnd)
 {
     const std::string last_page = help_page("LAST", SHORT_PAGE_LINES);
     install_help_file(help_page("FIRST", SHORT_PAGE_LINES) + "#\n" + last_page);
+    ASSERT_EQ(1, help_content[GENERAL_CHAPTER].top_of_helpt) << "two pages, one keyword each";
+
+    EXPECT_EQ(last_page, page_for("last"));
+}
+
+// The end mark is "#~"; without its '~' the server used to hang at boot.
+TEST_F(HelpPageTest, AFileWhoseEndMarkLacksItsTildeIsIndexedToItsEnd)
+{
+    const std::string last_page = help_page("LAST", SHORT_PAGE_LINES);
+    install_help_file(help_page("FIRST", SHORT_PAGE_LINES) + "#\n" + last_page + "#\n");
     ASSERT_EQ(1, help_content[GENERAL_CHAPTER].top_of_helpt) << "two pages, one keyword each";
 
     EXPECT_EQ(last_page, page_for("last"));

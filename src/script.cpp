@@ -1539,9 +1539,6 @@ static int run_script(struct info_script* info, struct script_data* position,
             ? script_table[info->index].number
             : -1);
 
-    // Whether ch1 was already waiting when this run began (see DO_WAIT).
-    const bool waiting_at_start = info->ch[0] && IS_SET(info->ch[0]->specials.affected_by, AFF_WAITING);
-
     curr = position;
     if (!position)
         exit = TRUE;
@@ -1832,27 +1829,20 @@ static int run_script(struct info_script* info, struct script_data* position,
             break;
 
         case SCRIPT_DO_WAIT:
-            if (curr->param[0] && info->ch[0]) {
+            if ((curr->param[0]) && (info->ch[0]) && !(IS_SET(info->ch[0]->specials.affected_by, AFF_WAITING))) {
                 // When the wait ends, the waiting character resumes from its own state. That is
                 // <info> only for the mob whose script this is, not for an object's script or a
                 // mob loaded into ch1; those resume nothing, so a row left in their state by an
                 // earlier pause is cleared.
                 char_data* waiter = info->ch[0];
                 info_script* waiter_state = waiter->specials.script_info;
-                const bool waits_for_own_script = waiter_state == info;
-                if (!IS_SET(waiter->specials.affected_by, AFF_WAITING)) {
-                    if (waits_for_own_script) {
-                        // Null at the script's last row: the script ends when the wait does.
-                        info->next_command = curr->next;
-                    } else if (waiter_state) {
-                        waiter_state->next_command = nullptr;
-                    }
-                    (void)WAIT_STATE_BRIEF(waiter, curr->param[0], CMD_SCRIPT, 0, 0, AFF_WAITING);
-                } else if (waits_for_own_script && !waiting_at_start && !info->next_command) {
-                    // An object that a row of this run set off froze the mob: the script goes on
-                    // from here when that freeze ends.
+                if (waiter_state == info) {
+                    // Null at the script's last row: the script ends when the wait does.
                     info->next_command = curr->next;
+                } else if (waiter_state) {
+                    waiter_state->next_command = nullptr;
                 }
+                (void)WAIT_STATE_BRIEF(waiter, curr->param[0], CMD_SCRIPT, 0, 0, AFF_WAITING);
             }
             exit = TRUE;
             break;
