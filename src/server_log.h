@@ -52,7 +52,8 @@ void write_last_command(std::string_view line);
 void start_last_commands_over();
 
 // Writes both logs on their own thread from now on, so that a slow disk does not stop the game.
-// Does nothing if it is already started. Call prepare_for_background_threads() (program_end.h) first.
+// Does nothing if it is already started. Call prepare_for_background_threads() (program_end.h)
+// first: without it, a crash can hang and an exit() loses the last lines.
 void start_background_log();
 
 // As above, with the logs going to these destinations, which are never destroyed.

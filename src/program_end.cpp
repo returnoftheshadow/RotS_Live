@@ -25,8 +25,8 @@ constexpr std::chrono::seconds CRASH_REPORT_LIMIT = 2 * CRASH_LOG_LIMIT;
 // cut the file short.
 constexpr std::chrono::minutes CRASH_SAVE_LIMIT(5);
 
-// Set from prepare_for_background_threads() until the program ends, so it also says whether there
-// may be a second thread. A plain pointer, so that a signal handler can read it.
+// Set from prepare_for_background_threads() until the program ends, so it also says whether the
+// game may have started a second thread. A plain pointer, so that a signal handler can read it.
 std::atomic<CrashWatchdog*> crash_watchdog(nullptr);
 static_assert(std::atomic<CrashWatchdog*>::is_always_lock_free, "a signal handler needs a lock-free pointer");
 

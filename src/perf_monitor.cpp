@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <optional>
 
 extern struct descriptor_data* descriptor_list;
@@ -1167,7 +1168,8 @@ void perf_add_background_log_writes(int64_t total_us, int64_t longest_us)
 //============================================================================
 LogWriteTimer& perf_log_write_timer()
 {
-    static PerfLogWriteTimer timer;
+    // Never destroyed: the log may still write while the program ends.
+    static PerfLogWriteTimer& timer = *std::make_unique<PerfLogWriteTimer>().release();
     return timer;
 }
 

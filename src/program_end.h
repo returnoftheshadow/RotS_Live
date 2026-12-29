@@ -15,8 +15,9 @@ enum class CrashWork {
     SAVE_PLAYERS // Writes every player and their gear.
 };
 
-// Makes ending the program safe with more than one thread. Call it before the game starts a thread;
-// start none if it returns false. Does nothing the second time.
+// Makes ending the program safe with more than one thread. Call it before the game loop starts a
+// thread, and start none if it returns false. Does nothing the second time. The integration
+// harness's own reading thread starts earlier and is not covered.
 [[nodiscard]] bool prepare_for_background_threads();
 
 // Ends the program with exit_status once the logs are written, or after limit without them. Linux

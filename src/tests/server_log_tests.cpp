@@ -140,6 +140,8 @@ constexpr std::chrono::milliseconds SHORT_LIMIT(200);
 constexpr int REBOOT_STATUS = 52;
 // What a test's program ends with when it ends through exit() and so runs its exit handlers.
 constexpr int CLEANED_UP_STATUS = 77;
+// What a test's program ends with when nothing ended it while it hung.
+constexpr int HUNG_STATUS = 78;
 
 // Standard error on a disk that takes delay for each write.
 class SlowErrorLog final : public log_writer::LogDestination {
@@ -512,6 +514,33 @@ TEST_F(ServerLogTest, ACrashWhileHandlingACrashStillEndsWithoutCleaningUp)
             std::atexit([]() { std::_Exit(CLEANED_UP_STATUS); });
             begin_crash(CrashWork::SAVE_PLAYERS);
             begin_crash(CrashWork::REPORT);
+            end_crashed_program(0);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
+// The restart script waits for the program to end, so a crash report that hangs must not keep it.
+// Takes 10 seconds, the time a report gets.
+TEST_F(ServerLogTest, ACrashWhoseReportHangsIsEnded)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(std::chrono::seconds(0));
+            begin_crash(CrashWork::REPORT);
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            std::_Exit(HUNG_STATUS);
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), LAST_LINE);
+}
+
+// Saving every player can take longer than a report, and ending it early would cut a file short.
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersGetsLongerThanAReport)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(std::chrono::seconds(0));
+            begin_crash(CrashWork::SAVE_PLAYERS);
+            std::this_thread::sleep_for(std::chrono::seconds(12));
             end_crashed_program(0);
         },
         ::testing::ExitedWithCode(0), LAST_LINE);

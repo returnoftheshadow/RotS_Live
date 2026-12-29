@@ -17,6 +17,8 @@ STARTED_LINE = "Writing the logs in the background."
 STOPPING_LINE = "Received SIGHUP, SIGINT, or SIGTERM.  Shutting down..."
 # Where the last run's typed lines are kept at boot (prepare_server_process, server_startup.cpp).
 CRASH_COMMANDS_FILE = "crash_cmds"
+# Where the performance timer keeps one row for each hour and each stop (perf_monitor.cpp).
+PERF_HISTORY_FILE = "perf_history"
 # How many lines the implementor types: fewer than the 200 after which last_cmds starts over.
 TYPED_LINES = 50
 
@@ -24,6 +26,13 @@ TYPED_LINES = 50
 def stopped_server_log(run_dir: Path, boot_number: int) -> Path:
     """Return the log that restart() kept of an earlier boot, counted from 1."""
     return run_dir / f"game.boot-{boot_number}.log"
+
+
+def log_write_times(lib_dir: Path) -> list[float]:
+    """Return the milliseconds each row of the performance history gives to log writes."""
+    lines = (lib_dir / PERF_HISTORY_FILE).read_text(encoding="latin-1").splitlines()
+    column = lines[0].split("\t").index("log_write_ms")
+    return [float(line.split("\t")[column]) for line in lines if "log_write_ms" not in line]
 
 
 @pytest.mark.schedule("affect-hours")
@@ -34,7 +43,8 @@ def test_a_service_stop_leaves_both_background_logs_whole(server) -> None:
     The option waits for a reboot, so the first server starts no thread and the second does. On
     the second the implementor types numbered lines and the server is stopped at once with
     SIGTERM, as a service stop does. Its log then holds the line about the stop, and the third boot
-    finds every typed line, in order, among the last run's commands. Nothing here draws.
+    finds every typed line, in order, among the last run's commands. The performance timer counts
+    the log's writes on both servers, with and without the thread. Nothing here draws.
     """
     implementor = server.login(IMPLEMENTOR.name)
     changed = implementor.command("gameoptions background_log 1")
@@ -55,3 +65,7 @@ def test_a_service_stop_leaves_both_background_logs_whole(server) -> None:
     kept = (server.lib_dir / CRASH_COMMANDS_FILE).read_text(encoding="latin-1").splitlines()
     kept_lines = [line.split(": ", 1)[1] for line in kept]
     assert [line for line in kept_lines if line.startswith("say line ")] == typed, kept
+
+    write_times = log_write_times(server.lib_dir)
+    assert len(write_times) >= 2, write_times
+    assert all(milliseconds > 0 for milliseconds in write_times), write_times
