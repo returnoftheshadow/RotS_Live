@@ -11,6 +11,7 @@ import re
 import time
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
@@ -151,6 +152,36 @@ ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (
 FREE_NEW_NAME = "Thorin"
 # A name _parse_name refuses for its digit.
 MALFORMED_NEW_NAME = "Bad1"
+# A word fill_word refuses as a name (fill[], interpre.cpp).
+FILL_WORD_NAME = "The"
+# What a fill word typed as a new name prints (new_character_name_refusal, interpre.cpp).
+FILL_WORD_REPLY = "That word cannot be used as a character name."
+# The staff's list of words no new name may contain (XNAME_FILE, db.h), under the server's lib
+# folder. The server reads it again for every name; the test lib has none until a test writes it.
+FORBIDDEN_WORDS_FILE = "misc/xnames"
+# A word a test forbids, and a name holding it that every other check allows.
+FORBIDDEN_WORD = "dale"
+FORBIDDEN_NAME = "Gloringdale"
+# What a name with a forbidden word prints (new_character_name_refusal, interpre.cpp).
+FORBIDDEN_NAME_REPLY = (
+    "That name contains a word that is not allowed, or is already used for something in the game."
+)
+# What CON_NMECNF prints for a name no longer allowed (nanny, interpre.cpp).
+ILLEGAL_NAME_REPLY = "Illegal name, please try another:"
+# What CON_NMECNF prints when it accepts the name (nanny, interpre.cpp).
+NEW_CHARACTER_ACCEPTED_REPLY = "New character."
+# The questions a new character answers once its name is accepted, each with the answer a human
+# warrior without colours gives (CON_QSEX to CON_COLOR in nanny, interpre.cpp).
+CREATION_ANSWERS = (
+    ("What is your sex (M/F)?", "m"),
+    ("Race:", "h"),
+    ("Class:", "w"),
+    ("Do you wish to enable the default colour set (Y/N)?", "n"),
+)
+# The end of the last creation question (CON_COLOR in nanny, interpre.cpp).
+LAST_CREATION_QUESTION_END = "a pair of dots above it:"
+# What a creation refused after its last answer prints (introduce_char, interpre.cpp).
+CREATION_CANCELLED_REPLY = "New character creation cancelled."
 
 # What the roster prints for a selection that names no linked character
 # (select_linked_character, account_management_identity.cpp).
@@ -309,6 +340,23 @@ def start_new_character(connection: GameSession) -> None:
     sign_in(connection)
     connection.send_line(ACCOUNT_MENU_NEW_CHARACTER)
     connection.expect([NEW_CHARACTER_NAME_PROMPT])
+
+
+def forbid_word(lib_dir: Path, word: str) -> None:
+    """Make word the only one a new character's name may not contain."""
+    (lib_dir / FORBIDDEN_WORDS_FILE).write_text(f"{word}\n", encoding="utf-8")
+
+
+def answer_up_to_last_creation_question(connection: GameSession, name: str) -> None:
+    """Sign in and create a human warrior called name, stopping at the last creation question."""
+    start_new_character(connection)
+    question = new_name_answer(connection, name)
+    assert ROLEPLAY_QUESTION_FORMAT.format(name) in question, question
+    connection.send_line("y")
+    for creation_question, answer in CREATION_ANSWERS:
+        connection.expect([creation_question])
+        connection.send_line(answer)
+    connection.expect([LAST_CREATION_QUESTION_END])
 
 
 def select_leaver(connection: GameSession) -> None:
@@ -717,6 +765,96 @@ def test_a_free_new_character_name_is_offered_for_confirmation_and_no_returns_to
         declined = connection.expect(declined_outcomes)
         assert ACCOUNT_MENU_HEADER in declined and ACCOUNT_MENU_PROMPT in declined, declined
         assert NEW_CHARACTER_NAME_PROMPT not in declined, declined
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a new character name that is not allowed is refused as soon as it is typed",
+)
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_name_that_is_not_allowed_is_offered_for_confirmation(server) -> None:
+    """Legacy pin: a new character name that is not allowed still gets the roleplay question.
+
+    Only the answer to the question refuses it.
+    """
+    with account_connection(server.handle, server.run_dir, "offered") as connection:
+        start_new_character(connection)
+        question = new_name_answer(connection, FILL_WORD_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FILL_WORD_NAME) in question, question
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_name_that_is_not_allowed_is_refused_as_soon_as_it_is_typed(server) -> None:
+    """Pins the new character prompt's refusals of a filler word and a name with a forbidden word.
+
+    Each is refused with its reason, without naming the forbidden word, and the name prompt comes
+    back and takes an allowed name.
+    """
+    forbid_word(server.lib_dir, FORBIDDEN_WORD)
+    with account_connection(server.handle, server.run_dir, "notallowed") as connection:
+        start_new_character(connection)
+        for name, reply in ((FILL_WORD_NAME, FILL_WORD_REPLY), (FORBIDDEN_NAME, FORBIDDEN_NAME_REPLY)):
+            refused = new_name_answer(connection, name)
+            assert reply in refused and NEW_CHARACTER_NAME_PROMPT in refused, refused
+            assert ROLEPLAY_QUESTION_END not in refused, refused
+
+        question = new_name_answer(connection, FREE_NEW_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FREE_NEW_NAME) in question, question
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_name_refused_at_the_new_character_confirmation_is_followed_by_another_name(server) -> None:
+    """Fix pin (#791): a name refused at the new character confirmation is followed by another name.
+
+    The name is forbidden between the question and its answer, so only the confirmation refuses it.
+    It takes the next name as a new character's and goes on to the sex question. #791 made the name
+    prompt take the next name; before it, the account email prompt read it.
+    """
+    with account_connection(server.handle, server.run_dir, "forbiddenlate") as connection:
+        start_new_character(connection)
+        question = new_name_answer(connection, FORBIDDEN_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FORBIDDEN_NAME) in question, question
+        forbid_word(server.lib_dir, FORBIDDEN_WORD)
+        connection.send_line("y")
+        refused = connection.expect([ILLEGAL_NAME_REPLY, NEW_CHARACTER_ACCEPTED_REPLY])
+        assert ILLEGAL_NAME_REPLY in refused and NEW_CHARACTER_ACCEPTED_REPLY not in refused, refused
+
+        retried = new_name_answer(connection, FREE_NEW_NAME)
+        assert ROLEPLAY_QUESTION_FORMAT.format(FREE_NEW_NAME) in retried, retried
+        connection.send_line("y")
+        accepted = connection.expect([CREATION_ANSWERS[0][0], ILLEGAL_NAME_REPLY])
+        assert NEW_CHARACTER_ACCEPTED_REPLY in accepted, accepted
+
+
+@pytest.mark.account_menu_characters
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_new_name_another_connection_took_first_returns_to_the_account_menu(server) -> None:
+    """Fix pin (#791): the slower of two connections creating one name returns to the account menu.
+
+    Both reach the last creation question with the same free name. The first to answer gets its
+    character menu; the other is told the name is taken, reads the account menu and can start
+    another character. #791 made the refusal end the creation; before it, the server crashed.
+    """
+    with (
+        account_connection(server.handle, server.run_dir, "faster") as faster,
+        account_connection(server.handle, server.run_dir, "slower") as slower,
+    ):
+        answer_up_to_last_creation_question(faster, FREE_NEW_NAME)
+        answer_up_to_last_creation_question(slower, FREE_NEW_NAME)
+        faster.send_line("y")
+        faster.expect([CHARACTER_MENU_PROMPT])
+
+        slower.send_line("y")
+        refused = slower.expect([ACCOUNT_MENU_PROMPT, CHARACTER_MENU_PROMPT])
+        assert NAME_ALREADY_LINKED_REPLY in refused and CREATION_CANCELLED_REPLY in refused, refused
+        assert ACCOUNT_MENU_PROMPT in refused and CHARACTER_MENU_PROMPT not in refused, refused
+
+        slower.send_line(ACCOUNT_MENU_NEW_CHARACTER)
+        slower.expect([NEW_CHARACTER_NAME_PROMPT])
 
 
 @pytest.mark.account_menu_characters

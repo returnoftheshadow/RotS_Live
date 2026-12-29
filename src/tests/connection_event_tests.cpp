@@ -8,7 +8,7 @@
 // AddressSanitizer: elsewhere a word that overruns its buffer often does no visible harm.
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
-#include "scoped_command_log.h"
+#include "server_log.h"
 #include "scripted_socket.h"
 
 #include "boards.h"
@@ -435,7 +435,7 @@ protected:
                 m_results = results[1];
                 become_quiet();
                 enter_own_folder(worker_number);
-                fpCommand = std::fopen("last_cmds", "w");
+                start_last_commands_over();
                 enter_the_game();
                 play(worker_number);
                 _exit(FINISHED);

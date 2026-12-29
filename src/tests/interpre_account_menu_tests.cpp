@@ -15,7 +15,6 @@
 #include "../utils.h"
 
 #include "AccountRecordOnDiskBuilder.h"
-#include "scoped_command_log.h"
 #include "scripted_socket.h"
 #include "test_cleanup.h"
 
@@ -43,7 +42,7 @@ extern char* motd;
 sh_int get_naked_perception(const struct char_data* ch);
 int register_pc_char(struct char_data* ch);
 int _parse_name(const char* argument, char* name);
-void introduce_char(struct descriptor_data* d);
+[[nodiscard]] bool introduce_char(struct descriptor_data* d);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 int create_entry(const char* name);
 void save_player(struct char_data* ch, int load_room, int index_pos);
@@ -2568,7 +2567,7 @@ TEST(InterpreAccountMenu, StaleAccountCreationWizardBlocksBirthWhenLowLevelChara
     descriptor.character->desc = &descriptor;
     descriptor.pos = -1;
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_ACCTMENU);
     EXPECT_EQ(descriptor.character, nullptr);
@@ -2624,7 +2623,7 @@ TEST(InterpreAccountMenu, UnlockSelectDoesNotAllowStaleAccountCreationWizardBirt
     descriptor.character->desc = &descriptor;
     descriptor.pos = -1;
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_ACCTMENU);
     EXPECT_EQ(descriptor.character, nullptr);
@@ -2679,7 +2678,7 @@ TEST(InterpreAccountMenu, StaleAccountCreationWizardCannotOverwriteSameNameActiv
     descriptor.character->desc = &descriptor;
     descriptor.pos = -1;
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_ACCTMENU);
     EXPECT_EQ(descriptor.character, nullptr);
@@ -3507,7 +3506,6 @@ TEST(InterpreAccountMenu, LegacyLinkMalformedObjectMigrationFailureClearsPending
 TEST(InterpreAccountMenu, DeletePasswordInputIsHiddenFromSnoopers)
 {
     TemporaryDirectory temp_directory;
-    rots_tests::ScopedCommandLog command_log(temp_directory.path() + "/last_cmds");
 
     const SnoopProbeResult visible_result
         = snoop_output_for_input_state(CON_ACCTMENU, "visible-input");
@@ -4633,7 +4631,7 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
     const std::string stderr_path = temp_directory.path() + "/introduce.stderr";
     {
         ScopedStderrRedirect stderr_redirect(stderr_path);
-        introduce_char(&descriptor);
+        EXPECT_TRUE(introduce_char(&descriptor));
         const std::string stderr_output = stderr_redirect.read_contents();
         EXPECT_EQ(stderr_output.find("cannot remove"), std::string::npos) << stderr_output;
     }
@@ -4787,7 +4785,7 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharacterDoesNotInheritLe
     descriptor.character->player.race = RACE_HUMAN;
     descriptor.character->player.name = strdup("aragorn");
 
-    introduce_char(&descriptor);
+    EXPECT_TRUE(introduce_char(&descriptor));
 
     account::AccountData reloaded_account;
     ASSERT_TRUE(account::read_account_file(".", "acct", &reloaded_account, &error_message)) << error_message;
@@ -4861,7 +4859,7 @@ TEST(InterpreAccountMenu, IntroduceCharRejectsTooLongAccountNativeIndexPathWitho
     descriptor.character->player.race = RACE_HUMAN;
     descriptor.character->player.name = strdup("aragorn");
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_CLOSE);
     const std::string output = descriptor.output;
@@ -5000,7 +4998,7 @@ TEST(InterpreAccountMenu, IntroduceCharRollbackDoesNotLeaveLegacyOrAccountNative
     descriptor.character->player.race = RACE_HUMAN;
     descriptor.character->player.name = strdup("aragorn");
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_CLOSE);
     EXPECT_NE(std::string(descriptor.output).find("rolled back"), std::string::npos);
@@ -5072,7 +5070,7 @@ TEST(InterpreAccountMenu, IntroduceCharRejectsNameLinkedToAnotherAccountBeforeWr
     descriptor.character->player.race = RACE_HUMAN;
     descriptor.character->player.name = strdup("aragorn");
 
-    introduce_char(&descriptor);
+    EXPECT_FALSE(introduce_char(&descriptor));
 
     EXPECT_EQ(descriptor.connected, CON_ACCTMENU);
     EXPECT_EQ(descriptor.character, nullptr);

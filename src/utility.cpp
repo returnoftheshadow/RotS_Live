@@ -37,6 +37,7 @@
 #include "interpre.h"
 #include "perf_monitor.h"
 #include "rots_net.h"
+#include "server_log.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -45,8 +46,11 @@
 #include "char_utils.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <limits>
 #include <string>
@@ -137,18 +141,6 @@ char unaccent(char c)
 
 #undef B
     return 255;
-}
-
-// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
-// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
-// (unreachable from get_weapon_damage today).
-inline int
-do_squareroot(int i, struct char_data* ch)
-{
-    if (i / 4 > 170)
-        i = 170 * 4;
-
-    return ((4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1]);
 }
 
 namespace {
@@ -486,6 +478,27 @@ int get_bow_weapon_damage(const obj_data& weapon)
     return level_factor + weapon.get_ob_coef() + weapon.get_bulk();
 }
 
+int weapon_swing_speed(int ability, int weight, int bulk)
+{
+    // Use 64-bit math because object shaping allows weights and bulks whose product overflows int.
+    const long long resistance = static_cast<long long>(weight) * (static_cast<long long>(bulk) + 3);
+    if (resistance == 0) {
+        return 0;
+    }
+    return static_cast<int>(static_cast<long long>(ability) * 2500000 / resistance);
+}
+
+int combined_swing_speed(int swing_speed, int null_speed)
+{
+    if (swing_speed == 0 || null_speed == 0) {
+        return 0;
+    }
+
+    // A negative swing_speed (such as from bulk < -3) can cancel out or flip the combined slowness.
+    const int slowness = 1000000 / swing_speed + 1000000 / (null_speed * null_speed);
+    return slowness > 0 ? 1000000 / slowness : 0;
+}
+
 //============================================================================
 int get_weapon_damage(struct obj_data* obj)
 {
@@ -563,23 +576,25 @@ int get_weapon_damage(struct obj_data* obj)
     if (OB_coef > 40)
         OB_coef = 40; /* just against crashes */
 
-    /* dam_coef is about 3000 on avg. low weapon */
-    dam_coef = (40 + obj_level - parry_coef) * (50 - OB_coef) * 4 / 3;
-    dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
-
     null_speed = 225;
     // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
     if (GET_OBJ_WEIGHT(obj) == 0)
         GET_OBJ_WEIGHT(obj) = 1;
 
     /* all equal damage in 2-hands, with 20 str 20 dex. 100% attack */
-    str_speed = 2 * 20 * 2500000 / (GET_OBJ_WEIGHT(obj) * (bulk + 3));
+    str_speed = weapon_swing_speed(2 * 20, GET_OBJ_WEIGHT(obj), bulk);
 
-    tmp = (1000000 / (1000000 / str_speed + 1000000 / (null_speed * null_speed)));
+    tmp = combined_swing_speed(str_speed, null_speed);
 
-    // ene_regen is about 100 on average.
-    // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
-    ene_regen = do_squareroot(tmp / 100, NULL) / 20;
+    // Typical weapons yield an ene_regen around 100; unswingable weapons yield 0.
+    ene_regen = do_squareroot(tmp / 100) / 20;
+    if (ene_regen == 0) {
+        return 0;
+    }
+
+    /* dam_coef is about 3000 on avg. low weapon */
+    dam_coef = (40 + obj_level - parry_coef) * (50 - OB_coef) * 4 / 3;
+    dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
     dam_coef = dam_coef / ene_regen * 3;
 
     if (dam_coef > 70)
@@ -1109,22 +1124,25 @@ int strn_cmp(const char* arg1, const char* arg2, int n)
     return (0);
 }
 
+// The time a log line starts with, such as "Thu Dec 24 14:19:06".
+static std::string log_time_text()
+{
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::array<char, 32> text { };
+    const std::size_t length = std::strftime(text.data(), text.size(), "%a %b %e %H:%M:%S", std::localtime(&now));
+    return std::string(text.data(), length);
+}
+
+// The end of a log line that says text, which may be null.
+static std::string log_line_end(const char* text)
+{
+    return std::string(" :: ") + (text != nullptr ? text : "(null)") + "\n";
+}
+
 /* writes a string to the log */
 void log(const char* str)
 {
-    // time_t ct(0);
-    // char* time_string = asctime(localtime(&ct));
-
-    //*(time_string + std::strlen(time_string) - 1) = '\0';
-    // fprintf(stderr, "%-19.19s :: %s\n", time_string, str);
-
-    long ct;
-    char* tmstr;
-    ct = time(0);
-    tmstr = asctime(localtime(&ct));
-    *(tmstr + strlen(tmstr) - 1) = '\0';
-    const PerfLogWriteScope timed_write;
-    fprintf(stderr, "%-19.19s :: %s\n", tmstr, str);
+    write_server_log(log_time_text() + log_line_end(str));
 }
 
 void mudlog(const char* str, char type, sh_int level, byte file)
@@ -1132,18 +1150,10 @@ void mudlog(const char* str, char type, sh_int level, byte file)
     char buf[8000];
     extern struct descriptor_data* descriptor_list;
     struct descriptor_data* i;
-    char* tmp;
-    long ct;
     char tp;
 
-    ct = time(0);
-    tmp = asctime(localtime(&ct));
-    // time_t ct(0);
-    // char* tmp = asctime(localtime(&ct));
-
     if (file) {
-        const PerfLogWriteScope timed_write;
-        fprintf(stderr, "%d, %-19.19s :: %s\n", type, tmp, str);
+        write_server_log(std::to_string(type) + ", " + log_time_text() + log_line_end(str));
     }
     if (level < 0)
         return;

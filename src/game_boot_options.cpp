@@ -26,6 +26,7 @@ const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
     { "daily_reboot_hour_utc", 10, 0, 23, "Reboot/fee hour", true },
     { "shape_copy", 0, 0, 1, "1 = shape copy/reset allowed", false },
     { "perf_timer", 1, 0, 1, "1 = time pulses (see perf)", false },
+    { "background_log", 0, 0, 1, "1 = threaded log", true },
 };
 
 const boot_text_option_def BOOT_TEXT_OPTION_DEFS[BOOT_TEXT_OPTION_COUNT] = {

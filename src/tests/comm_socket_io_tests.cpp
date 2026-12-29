@@ -4,7 +4,6 @@
 #include "../structs.h"
 #include "../utils.h"
 
-#include "scoped_command_log.h"
 #include "scripted_socket.h"
 #include "temporary_working_directory.h"
 
@@ -16,6 +15,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+// How many typed lines last_cmds holds now.
+extern int iCommands;
 
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
@@ -541,12 +543,11 @@ TEST(ProcessInput, ShowsWhatIsKeptOfALineThatIsTooLongInTheGame)
     EXPECT_EQ(connection.next_queued_line(), kept_line);
 }
 
-// Tests that send many lines: process_input() reopens its command log every 200 lines, so these
-// tests give it one in a temporary folder.
+// Tests that send many lines: process_input() starts last_cmds over every 200 lines, in the working
+// directory, so these tests run in a temporary folder.
 class ProcessInputLineLimit : public ::testing::Test {
 private:
     rots_tests::TemporaryWorkingDirectory m_folder;
-    rots_tests::ScopedCommandLog m_command_log { "last_cmds" };
 };
 
 // <line_count> one-letter lines, as a client sends them.

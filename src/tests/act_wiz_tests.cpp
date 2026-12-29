@@ -14,6 +14,7 @@
 #include "../utils.h"
 
 #include "AccountRecordOnDiskBuilder.h"
+#include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
 #include <gtest/gtest.h>
@@ -1248,6 +1249,27 @@ TEST(ActWiz, WizsetNameSaysOnlyThatTheRenameSucceeded)
 
     EXPECT_EQ(std::string(descriptor.output), "You changed their name successfully.\n\r");
     EXPECT_STREQ(implementor->player.name, "Bartholomew");
+
+    free_char(implementor);
+}
+
+TEST(ActWiz, WizsetNameRefusesATooLongNameWhenTheForbiddenWordsCannotBeRead)
+{
+    // The list of forbidden words is read from the working directory, which is empty here.
+    const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* implementor = attach_active_character(&descriptor, "aragorn", LEVEL_IMPL, 1234);
+    character_list = implementor;
+
+    char command[] = "player aragorn name Celebrindalon";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(std::string(descriptor.output), "Invalid name, please try another.");
+    EXPECT_STREQ(implementor->player.name, "aragorn");
 
     free_char(implementor);
 }

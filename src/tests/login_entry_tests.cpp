@@ -1,7 +1,6 @@
 #include "allocated_bytes.h"
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
-#include "scoped_command_log.h"
 #include "scoped_global.h"
 #include "scripted_socket.h"
 #include "test_connection.h"
@@ -673,7 +672,6 @@ TEST_F(IdleConnectionTest, ASilentConnectionThatCannotBeToldIsStillClosed)
 
 TEST_F(IdleConnectionTest, ALineRestartsTheFifteenMinutes)
 {
-    const rots_tests::ScopedCommandLog command_log("last_cmds");
     for (const std::string_view typed : { "4\n", "\n" }) {
         socket_test_support::ScriptedSocket socket;
         add_connection(CON_SLCT, 16, socket.handle());
@@ -965,7 +963,6 @@ TEST_F(SecondConnectionTest, LinesThatArriveWithALostConnectionNeverRun)
     select_from_roster(connection, "legolas");
     connection.send("1");
     ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
-    const rots_tests::ScopedCommandLog command_log("last_cmds");
     socket_test_support::ScriptedSocket socket;
     descriptor_data& playing = connection.descriptor();
     playing.descriptor = socket.handle();

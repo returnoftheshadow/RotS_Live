@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <ctype.h>
 #include <errno.h>
-#include <execinfo.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -26,8 +25,10 @@
 #include "color.h"
 #include "comm.h"
 #include "connection_entry_policy.h"
+#include "crash_report.h"
 #include "db.h"
 #include "freed_watch.h"
+#include "game_boot_options.h"
 #include "game_heartbeat.h"
 #include "game_run_settings.h"
 #include "game_time_text.h"
@@ -42,6 +43,7 @@
 #include "protocol.h"
 #include "rots_net.h"
 #include "script.h"
+#include "server_log.h"
 #include "signal_requests.h"
 #include "signals.h"
 #include "spells.h"
@@ -58,8 +60,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <iomanip>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -115,7 +119,6 @@ int avail_descs; /* max descriptors available */
 int tics = 0; /* for extern checkpointing */
 int has_proxy; /* Game expects to be proxied */
 
-FILE* fpCommand; // DEBUGGING
 int iCommands = 0;
 
 struct txt_block* txt_block_pool = 0;
@@ -279,7 +282,7 @@ int finish_proxy_header_if_ready(descriptor_data* descriptor)
         if (rots_net::error_is_would_block(read_error))
             return 0;
 
-        perror("reading proxy header");
+        write_error_to_server_log("reading proxy header");
         return -1;
     }
 
@@ -516,15 +519,20 @@ char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", 
 
 void sigsegv_handler(int sig)
 {
-    void* array[10];
-    size_t size;
+    const bool has_second_thread = background_log_thread_runs();
+    if (has_second_thread) {
+        // The restart script waits for this program to end. The limit leaves as much time for the
+        // report as finish_background_log_in_signal_handler() takes for the log.
+        limit_crash_time(std::chrono::seconds(10));
+        finish_background_log_in_signal_handler();
+    }
 
-    // get void*'s for all entries on the stack
-    size = backtrace(array, 10);
-
-    // print out all the frames to stderr
-    fprintf(stderr, "Error: signal %d:\n", sig);
-    backtrace_symbols_fd(array, size, STDERR_FILENO);
+    crash_report::write(sig);
+    if (has_second_thread) {
+        // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
+        // second thread, malloc() takes a lock that this thread then still holds.
+        std::_Exit(1);
+    }
     exit(1);
 }
 
@@ -562,6 +570,9 @@ void run_the_game(GameRunSettings settings)
     // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
+    if (boot_option(BOOT_BACKGROUND_LOG) != 0) {
+        start_background_log();
+    }
     log("Entering game loop.");
 
     specialized_mages.clear();
@@ -576,7 +587,7 @@ void run_the_game(GameRunSettings settings)
 
     if (circle_reboot) {
         log("Rebooting.");
-        exit(52); /* what's so great about HHGTTG, anyhow? */
+        end_program(52); /* what's so great about HHGTTG, anyhow? */
     }
 
     log("Normal termination of game.");
@@ -1096,15 +1107,15 @@ static bool wait_for_next_pulse(SocketType s, int signal_mask,
     if (select(maxdesc + 1, &input_set, &output_set, &exception_set, &null_time) < 0) {
         const int select_error = rots_net::last_error();
         if (!rots_net::error_is_interrupted(select_error)) {
-            perror("Select poll");
+            write_error_to_server_log("Select poll");
             return false;
         }
     }
 
     // Cut short, within STOP_POLL_INTERVAL, only by a stop that reaches the process during
-    // the wait: SIGINT, which the mask lets through, or any stop the harness's input thread
-    // receives. The mask holds SIGTERM and SIGHUP back through the wait, so on the production
-    // server those are acted on below, within one pulse.
+    // the wait: SIGINT, which the mask lets through, or any stop that another thread receives,
+    // the harness's input thread or the background log's. With neither, the mask holds SIGTERM and
+    // SIGHUP back through the wait, and those are acted on below, within one pulse.
     sleep_unless_stop_requested(time_left);
 
     // Delivers the signals the mask held back, then acts on every signal recorded since the
@@ -1121,7 +1132,7 @@ static void accept_new_connection(SocketType s, const fd_set& input_set)
     if (FD_ISSET(s, &input_set)) {
         if (pnew_descriptor(s) == 0)
         {
-            perror("Pnew connection");
+            write_error_to_server_log("Pnew connection");
         }
     }
 }
@@ -1521,6 +1532,7 @@ void game_loop(SocketType s, const GameRunSettings& settings)
         send_prompts();
         perf_end_step(PerfStep::Prompts);
         heartbeat.run_pass();
+        report_background_log();
         perf_end_pulse();
 
         tics++; /* tics since last checkpoint signal */
@@ -1788,16 +1800,16 @@ SocketType pnew_connection(SocketType s)
     i = sizeof(isa);
     t = accept(s, (struct sockaddr*)(&isa), &i);
     if (!rots_net::is_valid_socket(t)) {
-        perror("Accept");
+        write_error_to_server_log("Accept");
         return (0);
     }
 
     if (!rots_net::set_tcp_nodelay(t)) {
-        perror("setsockopt TCP_NODELAY");
+        write_error_to_server_log("setsockopt TCP_NODELAY");
     }
 
     if (!rots_net::set_keepalive(t)) {
-        perror("setsockopt KEEPALIVE");
+        write_error_to_server_log("setsockopt KEEPALIVE");
     }
 
     // SocketType is a 64-bit unsigned handle on 64-bit Windows, so it is widened to print.
@@ -1856,7 +1868,7 @@ SocketType pnew_descriptor(SocketType s)
         err = getpeername(desc, (struct sockaddr*)&sock, &size);
 
         if (err < 0)
-            perror("getpeername");
+            write_error_to_server_log("getpeername");
     }
 
     if (err < 0) {
@@ -2101,7 +2113,7 @@ int write_to_descriptor(SocketType desc, const char* text, std::size_t length)
                     // retries next pulse. Mid-write EAGAIN (sofar > 0) falls through to -1.
                     return -2;
                 }
-                perror("Write to socket");
+                write_error_to_server_log("Write to socket");
                 return (-1);
             }
             sofar += static_cast<std::size_t>(thisround);
@@ -2150,6 +2162,17 @@ namespace {
 constexpr std::size_t LONGEST_KEPT_LINE = MAX_INPUT_LENGTH - 2;
 
 constexpr std::string_view LINE_ENDINGS = "\r\n";
+
+// The line last_cmds keeps of something typed. A switched immortal's name is the mob's, of any length.
+std::string last_command_line(SocketType connection, const char* name, const char* typed)
+{
+    constexpr int CONNECTION_WIDTH = 3;
+    constexpr int NAME_WIDTH = 16;
+    std::ostringstream line;
+    line << std::setw(CONNECTION_WIDTH) << connection << ' ' << std::left << std::setw(NAME_WIDTH)
+         << (name != nullptr ? name : "(null)") << ": " << typed << '\n';
+    return line.str();
+}
 
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
@@ -2247,18 +2270,17 @@ bool take_typed_line(descriptor_data* t, std::string_view typed, bool was_cut)
 
     // COMMAND LOG
     if (iCommands == 200) {
-        fclose(fpCommand);
-        fpCommand = fopen("last_cmds", "w");
+        start_last_commands_over();
         iCommands = 0;
     }
 
-    if ((t->connected == CON_PLYNG) && (t->character) && !ignored)
-        fprintf(fpCommand, "%3d %-16s: %s\n", t->descriptor, GET_NAME(t->character), tmp);
+    if ((t->connected == CON_PLYNG) && (t->character) && !ignored) {
+        write_last_command(last_command_line(t->descriptor, GET_NAME(t->character), tmp));
+    }
 
     if (!ignored) {
         iCommands++;
     }
-    fflush(fpCommand);
 
     if (!correction_refused && !ignored) {
         write_to_q(tmp, &t->input);
@@ -2357,7 +2379,7 @@ int process_input(struct descriptor_data* t)
         const int bytes_read = rots_net::read_socket(t->descriptor, inbuf, sizeof(inbuf));
         if (bytes_read < 0) {
             if (!rots_net::error_is_would_block(rots_net::last_error())) {
-                perror("Read1 - ERROR");
+                write_error_to_server_log("Read1 - ERROR");
                 return (-1);
             }
             break;

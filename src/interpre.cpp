@@ -100,7 +100,7 @@ extern char* MENU;
 struct command_info cmd_info[MAX_CMD_LIST];
 
 int new_player_select(struct descriptor_data*, char*);
-void introduce_char(struct descriptor_data*);
+[[nodiscard]] bool introduce_char(struct descriptor_data*);
 void one_mobile_activity(struct char_data*);
 int update_memory_list(struct char_data*);
 int load_char(char*, struct char_file_u*);
@@ -3507,12 +3507,16 @@ void enter_game(descriptor_data& connection)
 }
 
 /* The tail of character creation, shared by the prompted and the skipped path so the two
-   cannot drift apart. */
+   cannot drift apart. Leaves the connection in the state to continue from: the character menu,
+   or where introduce_char sent a refused character's player. */
 static void finish_new_character_creation(struct descriptor_data* d)
 {
     /* Give them an autowimpy of 10 */
     WIMP_LEVEL(d->character) = 10;
-    introduce_char(d);
+    if (!introduce_char(d)) {
+        // d->character may be freed and null here.
+        return;
+    }
     show_character_menu(d);
     STATE(d) = CON_SLCT;
     vmudlog(NRM, "%s [%s] new player.", GET_NAME(d->character), d->host);
@@ -3535,17 +3539,38 @@ static const char* const kDefaultColourSetPrompt = "\r\n"
 
 /* A player's colour scheme and latin-1 choice live on the account, so ask for them only
    on the account's first character. On any later character, answering would overwrite a
-   scheme the player already tuned; inherit it silently instead. */
+   scheme the player already tuned; inherit it silently instead. Returns the state to
+   continue from. */
 static int begin_creation_appearance_prompts(struct descriptor_data* d)
 {
     if (ppc_account_has_preferences(d->account_name)) {
         ppc_apply_account_to_character(d->account_name, d->character);
         finish_new_character_creation(d);
-        return CON_SLCT;
+        return STATE(d);
     }
 
     SEND_TO_Q(kDefaultColourSetPrompt, d);
     return CON_COLOR;
+}
+
+// Why name may not be a new character's name, in words for the player, or nothing if it may be.
+// The words never name the forbidden word that matched: staff keep that list.
+static std::optional<std::string> new_character_name_refusal(const std::string& name)
+{
+    // fill_word lowercases the text it is given; valid_name logs the name as typed.
+    std::string lowercased_name = name;
+    if (fill_word(lowercased_name.data())) {
+        return "That word cannot be used as a character name.";
+    }
+    if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
+        return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
+            + std::to_string(MAX_NAME_LENGTH) + " letters long.";
+    }
+    std::string checked_name = name;
+    if (valid_name(checked_name.data())) {
+        return std::nullopt;
+    }
+    return "That name contains a word that is not allowed, or is already used for something in the game.";
 }
 
 // Advances the login, account, character-creation, and menu state machine for d.
@@ -3626,13 +3651,13 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            // Bug: when an account-backed new character name fails validation, this sets
-            // STATE(d) = CON_NME (the account email prompt) instead of CON_ACCTNEWCHAR.
-            if (fill_word(strcpy(buf, GET_NAME(d->character))) || !valid_name(GET_NAME(d->character))) {
+            // Checked again because the list of forbidden words may have changed since the name was typed.
+            if (new_character_name_refusal(GET_NAME(d->character))) {
                 SEND_TO_Q("Illegal name, please try another: ", d);
                 RELEASE(GET_NAME(d->character));
                 d->character->player.name = 0;
-                STATE(d) = CON_NME;
+                // CON_NME would read the next name as an account email address.
+                STATE(d) = *d->account_name ? CON_ACCTNEWCHAR : CON_NME;
                 break;
             }
 
@@ -4440,6 +4465,11 @@ void nanny(struct descriptor_data* d, char* arg)
             return;
         }
 
+        if (const std::optional<std::string> refusal = new_character_name_refusal(tmp_name)) {
+            SEND_TO_Q((*refusal + "\n\rNew character name: ").c_str(), d);
+            return;
+        }
+
         if (d->character)
             free_char(d->character);
         CREATE(d->character, struct char_data, 1);
@@ -4963,7 +4993,8 @@ void nanny(struct descriptor_data* d, char* arg)
 
 int new_player_select(struct descriptor_data* d, char* arg)
 /*
- * returns CON_CREATE to continue creation, CON_SLCT to end
+ * returns the state to continue from: CON_CREATE or CON_CREATE2 while choosing a class, else
+ * the state begin_creation_appearance_prompts gives
  */
 {
     int tmp2, classpoints;
@@ -5075,7 +5106,9 @@ int new_player_select(struct descriptor_data* d, char* arg)
 
 // Finalizes and persists a newly created character: initializes stats, links account
 // storage (rolling back on failure), applies account PPC before saving, and sends MOTD.
-void introduce_char(struct descriptor_data* d)
+// Returns whether the character was created. If not, the player has been told why and STATE(d) is
+// set; d->character is null unless that state is CON_CLOSE.
+bool introduce_char(struct descriptor_data* d)
 {
     FILE* fp;
     char_file_u stored_character {};
@@ -5088,7 +5121,7 @@ void introduce_char(struct descriptor_data* d)
             SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
             clear_account_login_state(d);
             STATE(d) = CON_NME;
-            return;
+            return false;
         }
 
         const char* new_character_name = d->character != nullptr ? GET_NAME(d->character) : nullptr;
@@ -5100,7 +5133,7 @@ void introduce_char(struct descriptor_data* d)
                 discard_descriptor_character_selection(d);
                 show_account_menu(d, account_data);
                 STATE(d) = CON_ACCTMENU;
-                return;
+                return false;
             }
 
             if (!owner_account_name.empty()) {
@@ -5109,7 +5142,7 @@ void introduce_char(struct descriptor_data* d)
                 discard_descriptor_character_selection(d);
                 show_account_menu(d, account_data);
                 STATE(d) = CON_ACCTMENU;
-                return;
+                return false;
             }
 
             char existing_name[MAX_INPUT_LENGTH];
@@ -5122,7 +5155,7 @@ void introduce_char(struct descriptor_data* d)
                 discard_descriptor_character_selection(d);
                 show_account_menu(d, account_data);
                 STATE(d) = CON_ACCTMENU;
-                return;
+                return false;
             }
         }
 
@@ -5134,7 +5167,7 @@ void introduce_char(struct descriptor_data* d)
             discard_descriptor_character_selection(d);
             show_account_menu(d, account_data);
             STATE(d) = CON_ACCTMENU;
-            return;
+            return false;
         }
     }
 
@@ -5175,7 +5208,7 @@ void introduce_char(struct descriptor_data* d)
             vmudlog(NRM, "Rolled back new character %s for account %s: could not clear leftover legacy files: %s",
                 GET_NAME(d->character), d->account_name, error_message.c_str());
             STATE(d) = CON_CLOSE;
-            return;
+            return false;
         }
 
         char_to_store(d->character, &stored_character);
@@ -5193,7 +5226,7 @@ void introduce_char(struct descriptor_data* d)
             vmudlog(NRM, "Rolled back new character %s after account link failure for account %s: %s",
                 GET_NAME(d->character), d->account_name, error_message.c_str());
             STATE(d) = CON_CLOSE;
-            return;
+            return false;
         }
         d->pos = stored_character.player_index;
 
@@ -5213,7 +5246,7 @@ void introduce_char(struct descriptor_data* d)
             vmudlog(NRM, "Rolled back new character %s after account link failure for account %s: %s",
                 GET_NAME(d->character), d->account_name, error_message.c_str());
             STATE(d) = CON_CLOSE;
-            return;
+            return false;
         }
         if (GET_LEVEL(d->character) == 1)
             add_exploit_record(EXPLOIT_BIRTH, d->character, 0, NULL);
@@ -5226,4 +5259,5 @@ void introduce_char(struct descriptor_data* d)
         save_char(d->character, NOWHERE, 0);
 
     SEND_TO_Q(motd, d);
+    return true;
 }
