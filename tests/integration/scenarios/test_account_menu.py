@@ -33,6 +33,7 @@ from rots_harness.accounts import (
     RESET_MENU_LINES,
     RESET_MENU_RESET,
     RETYPE_PASSWORD_PROMPT,
+    ROLEPLAY_QUESTION_END,
     ROLEPLAY_QUESTION_FORMAT,
     SHORT_PASSWORD_REPLY,
     UNREADABLE_ROW_PART,
@@ -136,7 +137,7 @@ INVALID_NAME_REPLY = "Invalid character name."
 FREE_NEW_NAME = "Thorin"
 # A name _parse_name refuses for its digit.
 MALFORMED_NEW_NAME = "Bad1"
-# A word fill_word refuses as a name (fill[], interpre.cpp).
+# A word fill_word refuses as a name (is_fill_word, argument_split.cpp).
 FILL_WORD_NAME = "The"
 # What a fill word typed as a new name prints (new_character_name_refusal, interpre.cpp).
 FILL_WORD_REPLY = "That word cannot be used as a character name."
