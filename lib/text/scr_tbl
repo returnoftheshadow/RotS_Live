@@ -534,6 +534,10 @@ Variables:
 A mob that is waiting (DO_WAIT, bashed, casting) misses the signal,
 as it misses a 'say'.  It does not get it later.
 
+Do not use DO_WAIT here if the signal can come while another script of
+this mob is still running, such as an answer to a signal it sent.  See
+SIGNAL_ROOM.
+
 Return value: ignored.
 
 SEE ALSO: SIGNAL_ROOM SIGNAL_CHAR ON_HEAR_SAY TRIGGERS "TRIGGER LIST"
@@ -1145,6 +1149,11 @@ mob's ON_HEAR_SIGNAL then runs at once, and afterwards this script
 goes on with its own ch, ob, rm and str variables.  int1-3 are shared,
 so the answer can leave a number there.  With DO_SAY this script's
 variables would be lost instead.
+
+Do not use DO_WAIT in an ON_HEAR_SIGNAL that answers a mob back while
+that mob's own script is still running.  The answer would lose its
+str1, and this script could lose its variables or stop at its next
+DO_WAIT.  Put the DO_WAIT in this script instead.
 
 SEE ALSO: SIGNAL_CHAR ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
 #

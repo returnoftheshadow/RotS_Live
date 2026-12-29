@@ -696,8 +696,8 @@ def test_load_obj_x_copies_the_given_object(server) -> None:
     assert SCRIBE_GIVES_CAP in reply, reply
 
 
-# The limit a script's write to hit points is clamped to (MAX_SCRIPT_HIT_VALUE and
-# MIN_SCRIPT_HIT_VALUE, script.cpp).
+# The most a script's write to hit points stores (MAX_SCRIPT_HIT_VALUE, script.cpp). The least was
+# once this far below zero.
 SCRIPT_HIT_LIMIT = 1000000
 # Every 1700s mob's constitution (mob/17.mob): the update_pos margins below rest on it.
 MOB_CONSTITUTION = 10
@@ -781,8 +781,43 @@ DOOMED_LIES_DEAD = "A doomed wrestler is lying here, dead."
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR)
 @placed(DOOMED)
+def test_a_script_hit_write_far_below_zero_only_stuns_the_mob(server) -> None:
+    """Pins a script hit write of -5000000 storing 0, which stuns its mob until the next game hour.
+
+    allowed_script_hit (script.cpp) stops the write at 0 for a mob whose constitution is 4 or
+    more, and update_pos sets POSITION_STUNNED. The hour's fast updates give the mob hit points
+    back, so the hourly sweep finds it above zero and it stands up again. Nothing here draws a
+    random number that decides the outcome: the hour's gain is above zero.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    give_new_object(implementor, world.OBJECT_GREY_PEBBLE, "pebble", DOOMED.keyword)
+
+    stat = read_stat(implementor, f"mob {DOOMED.keyword}")
+    hit_match = HIT_POINTS_AND_GAIN_PATTERN.search(stat)
+    assert hit_match is not None, stat
+    assert int(hit_match.group(1)) == 0, stat
+    assert int(hit_match.group(3)) > 0, stat
+    assert first_number(CONSTITUTION_PATTERN, stat) == MOB_CONSTITUTION, stat
+    assert stat_value(POSITION_PATTERN, stat) == "Stunned", stat
+
+    hour = server.text_after_hours(implementor)
+    assert death_cry(DOOMED.short_description) not in hour, hour
+    stat = read_stat(implementor, f"mob {DOOMED.keyword}")
+    assert first_number(HIT_POINTS_AND_GAIN_PATTERN, stat) > 0, stat
+    assert stat_value(POSITION_PATTERN, stat) == "Standing", stat
+
+
+@pytest.mark.scripts_actions
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a script's hit write stops at 0, so the mob is only stunned",
+)
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR)
+@placed(DOOMED)
 def test_a_script_hit_write_far_below_zero_leaves_the_mob_dead_until_the_hourly_sweep(server) -> None:
-    """Pins a script hit write of -5000000 leaving its mob dead, and the next game hour killing it.
+    """Legacy pin: a script hit write of -5000000 leaves its mob dead, and the next game hour kills it.
 
     The write is clamped to -1000000 and update_pos sets POSITION_DEAD; point_update
     (limits.cpp) then finds the dead mob in its hourly sweep and calls die(), whose death cry

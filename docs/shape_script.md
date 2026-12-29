@@ -193,6 +193,11 @@ the first script goes on with its own `chx`, `obx`, `rmx` and `strx`. If one of
 them died, left or was removed meanwhile, that variable is empty. `int1`-`int3`
 are shared, so an answer can leave a number for the first script.
 
+Do not nest a `DO_WAIT` in such a circle of signals: when a mob's
+`ON_HEAR_SIGNAL` runs while its first script is still running, a `DO_WAIT` in it
+makes it lose its `str1`, and the first script can lose its variables or stop at
+its own next `DO_WAIT`. Put the `DO_WAIT` in the first script instead.
+
 **Oddity: `ASSIGN_STR obN.name`.** This has been in the code since the
 original 2017 upload (`get_text_param_writable`, `script.cpp`); no script in
 the world files checked on 2026-10-18 uses it. It does not change the object's
