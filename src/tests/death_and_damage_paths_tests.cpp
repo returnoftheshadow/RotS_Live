@@ -588,6 +588,32 @@ TEST_F(DeathAndDamagePathsTest, AWearerItsDamageScriptRemovesAsPoisonTakesHoldIs
     EXPECT_FALSE(is_in_game(wearer));
 }
 
+/* A script takes the poisonous ring off a mob too hurt to survive it (script.cpp, OBJ_TO_CHAR). The
+ * ring still goes to the player, and with a dead receiver it lies where the mob was. */
+TEST_F(DeathAndDamagePathsTest, AMobThatDiesAsAScriptTakesItsRingOffDoesNotKeepTheRing)
+{
+    for (const int receiver : { SCRIPT_PARAM_CH2, SCRIPT_PARAM_CH1 }) {
+        make_ring_and_sword_poisonous();
+        install_script(ON_HEAR_SAY,
+            { { SCRIPT_ASSIGN_EQ, nullptr, { SCRIPT_PARAM_CH1, SCRIPT_PARAM_OB1, WEAR_FINGER_R, SCRIPT_PARAM_INT1 } },
+                { SCRIPT_OBJ_TO_CHAR, nullptr, { SCRIPT_PARAM_OB1, receiver } } });
+        char_data* const wearer = make_mob("wearer", SCRIPT_VNUM);
+        obj_data* const ring = make_object(RING_VNUM, 0);
+        equip_char(wearer, ring, WEAR_FINGER_R);
+        wearer->tmpabilities.hit = FEWER_HIT_POINTS_THAN_THE_POISON;
+
+        run_command(do_say, "hello");
+
+        ASSERT_FALSE(is_in_game(wearer)) << "the test needs the wearer to die";
+        const bool has_ring = m_player.carrying == ring;
+        EXPECT_EQ(receiver == SCRIPT_PARAM_CH2, has_ring);
+        EXPECT_EQ(has_ring ? NOWHERE : 0, ring->in_room);
+        EXPECT_EQ(has_ring ? &m_player : nullptr, ring->carried_by);
+        EXPECT_EQ(nullptr, ring->in_obj);
+        extract_obj(ring);
+    }
+}
+
 /* A mob too hurt to survive the poison dies wielding a two-handed weapon: the wield does not go
  * on to take it in two hands. */
 TEST_F(DeathAndDamagePathsTest, AMobThePoisonKillsAsItWieldsIsLetGo)

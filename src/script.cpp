@@ -1771,6 +1771,68 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
+/* Whether <object> is in no room, on nobody and in no container. */
+static bool is_nowhere(const obj_data& object)
+{
+    return object.in_room == NOWHERE && !object.carried_by && !object.in_obj;
+}
+
+/* Takes <object> out of the room, inventory, equipment or container it is in, if any, so that it is
+ * nowhere. Taking a worn item off can kill the wearer, and a script that sets off can free the
+ * object or put it somewhere else. */
+static void take_object_out(obj_data& object)
+{
+    if (object.in_room != NOWHERE) {
+        obj_from_room(&object);
+    } else if (object.carried_by) {
+        obj_from_char(&object);
+    } else if (object.in_obj) {
+        const obj_data* outermost = object.in_obj;
+        while (outermost->in_obj) {
+            outermost = outermost->in_obj;
+        }
+        // Without a new save, a crash would give the owner the item back.
+        if (outermost->carried_by && !IS_NPC(outermost->carried_by)) {
+            SET_BIT(PLR_FLAGS(outermost->carried_by), PLR_CRASH);
+        }
+        obj_from_obj(&object);
+    }
+}
+
+/* OBJ_TO_ROOM: moves <object> from wherever it is to the room at <room> in world[]. */
+static void move_object_to_room(obj_data& object, int room)
+{
+    if (object.in_room == room) {
+        return;
+    }
+    freed_watch object_watch(&object);
+    take_object_out(object);
+    if (!object_watch.freed() && is_nowhere(object)) {
+        obj_to_room(&object, room);
+    }
+}
+
+/* OBJ_TO_CHAR: moves <object> from wherever it is to <receiver>'s inventory. A receiver who dies of
+ * having the object taken off leaves it in the room. */
+static void move_object_to_char(obj_data& object, char_data& receiver)
+{
+    if (object.carried_by == &receiver && is_on_content_list(receiver.carrying, &object)) {
+        return;
+    }
+    const int receivers_room = receiver.in_room;
+    freed_watch object_watch(&object);
+    freed_watch receiver_watch(&receiver);
+    take_object_out(object);
+    if (object_watch.freed() || !is_nowhere(object)) {
+        return;
+    }
+    if (!receiver_watch.freed()) {
+        obj_to_char(&object, &receiver);
+    } else if (receivers_room != NOWHERE) {
+        obj_to_room(&object, receivers_room);
+    }
+}
+
 // What the event does when its script is refused by MAX_SCRIPT_NESTING or
 // MAX_SCRIPT_RUNS_PER_EVENT.
 enum class RefusedScriptOutcome { EVENT_GOES_AHEAD, EVENT_STOPS };
@@ -2521,7 +2583,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpobj = get_obj_param(curr->param[0], info);
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpobj && tmpch)
-                    obj_to_char(tmpobj, tmpch);
+                    move_object_to_char(*tmpobj, *tmpch);
             }
             curr = curr->next;
             break;
@@ -2531,7 +2593,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpobj = get_obj_param(curr->param[0], info);
                 tmprm = get_room_param(curr->param[1], info);
                 if (tmpobj && tmprm)
-                    obj_to_room(tmpobj, real_room(tmprm->number));
+                    move_object_to_room(*tmpobj, real_room(tmprm->number));
             }
             curr = curr->next;
             break;

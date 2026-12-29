@@ -291,8 +291,8 @@ noted earlier.
 
 | Command | Description |
 |---------|-------------|
-| `OBJ_FROM_CHAR` / `OBJ_FROM_ROOM` | Remove an object from a character or room (no destination), only if it is carried by that character / lying in that room. Combine with `OBJ_TO_*` to teleport items. |
-| `OBJ_TO_CHAR` / `OBJ_TO_ROOM` | Place an object in inventory or the room contents. The object should be nowhere (just loaded, or removed with `OBJ_FROM_*`). |
+| `OBJ_FROM_CHAR` / `OBJ_FROM_ROOM` | Remove an object from a character or room (no destination), only if it is carried by that character / lying in that room. Not needed before `OBJ_TO_*`, which takes the object out of its old place itself. |
+| `OBJ_TO_CHAR` / `OBJ_TO_ROOM` | Move an object to an inventory or a room, from wherever it is: just loaded, in a room, carried, worn or in a container. An object is only ever in one place. Taking off a worn item has its usual effects on the wearer. |
 | `TELEPORT_CHAR`, `TELEPORT_CHAR_X`, `TELEPORT_CHAR_XL` | Move characters between rooms. All three take a typed room vnum or a room variable (`chN.room`); `_X` and `_XL` do the same thing. `TELEPORT_CHAR` also moves NPC followers in the same room. These commands do **not** send messages; scripts must narrate arrivals/departures. If the room is not set (an unset room variable, or the room of an unset character) it is reported and the line is skipped. |
 | `RAW_KILL` | Kill a character immediately (silent corpse). Ensure your script handles messaging and loot placement if needed. |
 | `GAIN_EXP` | Adjust experience (positive or negative). Handles level-up/level-loss automatically. |
