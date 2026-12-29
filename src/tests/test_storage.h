@@ -30,7 +30,11 @@ private:
 // object is installed, and tests change where it sends its work.
 class ForwardingStorage {
 public:
-    [[nodiscard]] StorageServices services() { return { forwarding_boards }; }
+    [[nodiscard]] StorageServices services()
+    {
+        const StorageServices current = current_files.services();
+        return { forwarding_boards, current.mail, current.kills, current.bans };
+    }
 
 private:
     friend class ScopedBoardRedirect;
@@ -44,6 +48,13 @@ inline ForwardingStorage& forwarding_storage()
 {
     static ForwardingStorage process_storage;
     return process_storage;
+}
+
+// The unit-test program's storage, except that <boards> keeps the boards.
+[[nodiscard]] inline StorageServices services_with_boards(BoardPersistence& boards)
+{
+    const StorageServices usual = forwarding_storage().services();
+    return { boards, usual.mail, usual.kills, usual.bans };
 }
 
 // Sends every board the game loads or saves to <destination> until the scope ends, then to where

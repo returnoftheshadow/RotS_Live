@@ -26,6 +26,7 @@ rots_component(
         weather.cpp
         zone.cpp
     HEADERS
+        ban_persistence.h
         big_brother.h
         board_persistence.h
         char_utils.h
@@ -35,6 +36,7 @@ rots_component(
         game_time_text.h
         handler.h
         log_once.h
+        mail_persistence.h
         mob_options.h
         object_skins.h
         object_text.h

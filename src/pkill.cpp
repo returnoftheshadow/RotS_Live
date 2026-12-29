@@ -69,7 +69,8 @@ int pkill_unindexed_reference(long idnum)
     return PKILL_UNINDEXED_BASE - static_cast<int>(idnum);
 }
 
-/* The idnum the file stores for a record's <reference>, or -1 if it names none. */
+} // namespace
+
 long pkill_reference_idnum(int reference)
 {
     if (reference >= 0 && reference <= top_of_p_table)
@@ -78,8 +79,6 @@ long pkill_reference_idnum(int reference)
         return PKILL_UNINDEXED_BASE - reference;
     return -1;
 }
-
-} // namespace
 
 // Returns 1 if race is a good race, 0 otherwise.
 // History: history/pkill.md#pkill-side-design-note

@@ -43,7 +43,10 @@ SOURCES := \
     battle_mage_handler.cpp \
     big_brother.cpp \
     boards.cpp \
+    current_ban_files.cpp \
     current_board_files.cpp \
+    current_kill_files.cpp \
+    current_mail_files.cpp \
     char_utils.cpp \
     char_utils_combat.cpp \
     class_menu.cpp \
