@@ -17,52 +17,23 @@
 #include <time.h>
 
 #include "rots/text_formatting/ascii.h"
+#include "ban_persistence.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
 #include "interpre.h"
+#include "storage_services.h"
 #include "structs.h"
 #include "utils.h"
 
 struct ban_list_element* ban_list = 0;
 extern char* ban_types[];
 
-// Loads banned sites from BAN_FILE into ban_list, overwriting the pointer without
+// Loads the banned sites into ban_list, overwriting the pointer without
 // freeing any existing entries.
-// Bug: site names are stored with their original casing from BAN_FILE, while isbanned
-// lowercases hostnames and uses case-sensitive strstr, so uppercase entries never match.
 void load_banned(void)
 {
-    FILE* fl;
-    int i, date;
-    char site_name[BANNED_SITE_LENGTH + 1], ban_type[100];
-    char name[MAX_NAME_LENGTH + 1];
-    struct ban_list_element* next_node;
-
-    ban_list = 0;
-
-    if (!(fl = fopen(BAN_FILE, "r"))) {
-        perror("Unable to open banfile");
-        return;
-    }
-
-    while (fscanf(fl, " %s %s %d %s ", ban_type, site_name, &date, name) == 4) {
-        CREATE(next_node, struct ban_list_element, 1);
-        strncpy(next_node->site, site_name, BANNED_SITE_LENGTH);
-        next_node->site[BANNED_SITE_LENGTH] = '\0';
-        strncpy(next_node->name, name, MAX_NAME_LENGTH);
-        next_node->name[MAX_NAME_LENGTH] = '\0';
-        next_node->date = date;
-
-        for (i = BAN_NOT; i <= BAN_ALL; i++)
-            if (!strcmp(ban_type, ban_types[i]))
-                next_node->type = i;
-
-        next_node->next = ban_list;
-        ban_list = next_node;
-    }
-
-    fclose(fl);
+    storage().bans.load(ban_list);
 }
 
 // Checks whether hostname matches any entry in ban_list (as a substring) and returns
@@ -90,30 +61,10 @@ int isbanned(char* hostname)
     return i;
 }
 
-// Recursively writes ban_list nodes from tail to head so load_banned (which prepends)
-// preserves list order across reloads.
-void _write_one_node(FILE* fp, const struct ban_list_element* node)
-{
-    if (node) {
-        _write_one_node(fp, node->next);
-        fprintf(fp, "%s %s %ld %s\n", ban_types[node->type],
-            node->site, node->date, node->name);
-    }
-}
-
-// Persists the current ban_list to BAN_FILE.
+// Saves the current ban_list.
 void write_ban_list(void)
 {
-    FILE* fl;
-
-    if (!(fl = fopen(BAN_FILE, "w"))) {
-        perror("write_ban_list");
-        return;
-    }
-
-    _write_one_node(fl, ban_list);
-    fclose(fl);
-    return;
+    storage().bans.save(ban_list);
 }
 
 /* The ban file is read back with fscanf("%s"), so whitespace inside a site

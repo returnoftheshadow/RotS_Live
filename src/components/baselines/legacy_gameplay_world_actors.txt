@@ -256,6 +256,11 @@ boards.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_dat
 boards.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
 boards.cpp -> legacy_session_and_transport symbol _Z9find_namePKc
 boards.cpp -> legacy_session_and_transport symbol descriptor_list
+current_ban_files.cpp -> legacy_session_and_transport include color.h # utils.h, which declares log(), includes it
+current_ban_files.cpp -> legacy_session_and_transport include interpre.h # db.h, which names the file, includes it
+current_ban_files.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
+current_ban_files.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
+current_ban_files.cpp -> legacy_session_and_transport include protocol.h # utils.h, which declares log(), includes it
 current_board_files.cpp -> legacy_session_and_transport include color.h # utils.h, which declares log(), includes it
 current_board_files.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
 current_board_files.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
