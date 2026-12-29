@@ -135,6 +135,7 @@ rots_component(
         tests/command_interpreter_parsing_tests.cpp
         tests/delayed_command_target_check_tests.cpp
         tests/perf_monitor_tests.cpp
+        tests/server_log_tests.cpp
         tests/string_value_tests.cpp
         tests/zone_loader_tests.cpp
         tests/signal_requests_tests.cpp
@@ -201,6 +202,8 @@ rots_component(
         account_domain
         storage_keys
         diagnostic_log
+        crash_report
+        log_writer
         legacy_archive
         outcome
         boot_options

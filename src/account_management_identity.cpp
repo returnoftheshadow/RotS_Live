@@ -222,6 +222,14 @@ namespace {
         if (!split_command_arguments(sendmail_command, &sendmail_arguments, error_message))
             return false;
 
+        // Built before the fork: the background log's thread may hold a lock on memory just then, so
+        // the child must not allocate any.
+        std::vector<char*> sendmail_argv;
+        sendmail_argv.reserve(sendmail_arguments.size() + 1);
+        for (std::string& argument : sendmail_arguments)
+            sendmail_argv.push_back(argument.data());
+        sendmail_argv.push_back(nullptr);
+
         int pipe_fds[2];
         if (pipe(pipe_fds) != 0) {
             set_error(error_message, "Failed to create an email-delivery pipe.");
@@ -242,12 +250,6 @@ namespace {
 
             close(pipe_fds[0]);
             close(pipe_fds[1]);
-            std::vector<char*> sendmail_argv;
-            sendmail_argv.reserve(sendmail_arguments.size() + 1);
-            for (std::string& argument : sendmail_arguments)
-                sendmail_argv.push_back(argument.data());
-            sendmail_argv.push_back(nullptr);
-
             execvp(sendmail_argv[0], sendmail_argv.data());
             _exit(127);
         }

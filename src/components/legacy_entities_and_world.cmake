@@ -19,6 +19,7 @@ rots_component(
         owned_character.cpp
         player_id_record.cpp
         room_exits.cpp
+        server_log.cpp
         skill_timer.cpp
         utility.cpp
         weather.cpp
@@ -42,6 +43,7 @@ rots_component(
         protos.h
         room_exits.h
         room_lists.h
+        server_log.h
         singleton.h
         skill_timer.h
         stopwatch.h
@@ -95,4 +97,6 @@ rots_component(
         json
         net
         pulse_timing
+        log_writer
+        crash_report
 )

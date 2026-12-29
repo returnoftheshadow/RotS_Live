@@ -2,6 +2,7 @@
 
 #include "checked_multiply.h"
 #include "rots/class_catalog/profession_coefficient.h"
+#include "rots/equipment_ratings/swing_speed.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -21,8 +22,8 @@ namespace {
     constexpr int CROSSBOW = 14;
 
     // The wielder every weapon is rated for: both hands, 20 strength and 20 dexterity.
-    constexpr std::int64_t RATED_STRENGTH = 2 * 20;
-    constexpr std::int64_t RATED_SPEED_LIMIT = 225;
+    constexpr int RATED_STRENGTH = 2 * 20;
+    constexpr int RATED_SPEED_LIMIT = 225;
 
     // Type-adjusted combat bonuses used when weighting a weapon's damage.
     struct Bonuses {
@@ -87,24 +88,8 @@ namespace {
     // be swung.
     int swing_energy(const WeaponStats& weapon)
     {
-        const std::int64_t resistance
-            = static_cast<std::int64_t>(weapon.weight) * (static_cast<std::int64_t>(weapon.bulk) + 3);
-        if (resistance == 0) {
-            return 0;
-        }
-
-        const std::int64_t swing_speed = RATED_STRENGTH * 2500000 / resistance;
-        if (swing_speed == 0) {
-            return 0;
-        }
-
-        // A negative swing speed can cancel the limit's term or outweigh it.
-        const std::int64_t slowness
-            = 1000000 / swing_speed + 1000000 / (RATED_SPEED_LIMIT * RATED_SPEED_LIMIT);
-        if (slowness <= 0) {
-            return 0;
-        }
-        const int speed = static_cast<int>(1000000 / slowness);
+        const int swing_speed = weapon_swing_speed(RATED_STRENGTH, weapon.weight, weapon.bulk);
+        const int speed = combined_swing_speed(swing_speed, RATED_SPEED_LIMIT);
         return class_catalog::doubled_square_root_coefficient(speed / 100) / 20;
     }
 

@@ -6,6 +6,7 @@
 #include "rots/dice/stdlib_random_source.h"
 
 #include "comm.h"
+#include "server_log.h"
 #include "utils.h"
 
 #include <signal.h>
@@ -83,7 +84,6 @@ void prepare_server_process(const StartupOptions& startup_options)
     log(buf);
 
     // Open command log
-    system("mv -f last_cmds crash_cmds");
-    fpCommand = fopen("last_cmds", "w");
+    open_last_commands();
     seed_and_log_random_numbers(startup_options.random_seed, rots::clocks::draw_clock_seed);
 }

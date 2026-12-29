@@ -131,6 +131,12 @@ later ones.
 - **`disk wait`** high points to the disk. A low one does not clear it: Linux averages it over the processors, so it
   reads low while others are busy.
 
+**With `gameoptions background_log 1`** the game no longer waits for its log, so a slow disk does not make a slow
+pulse there. It still shows: `log writes` on the `perf` screen and the `log_write_worst_ms` column in
+`lib/perf_history` count the log's own thread. On such a port, look there when another port paused. Its figures
+also include `lib/last_cmds`, and count a batch of lines as one write, so do not compare them with a port that has
+the option off.
+
 ### What is normal
 
 From the test port on 2026-12-22 and 23, with 0 or 1 playing. Live has not been measured yet.

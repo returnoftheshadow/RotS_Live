@@ -19,7 +19,7 @@ PORT ?= 3791
 ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
 ROTS_CPPFLAGS :=
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
-ROTS_LDFLAGS := -m32 -rdynamic
+ROTS_LDFLAGS := -m32 -rdynamic -pthread
 # The component libraries are optimized; the older server code is not. ROTS_LIBRARY_OPTIMIZATION in
 # src/CMakeLists.txt says why and must match.
 ROTS_LIBRARY_CXXFLAGS := -O2
@@ -120,6 +120,7 @@ SOURCES := \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
+    server_log.cpp \
     server_startup.cpp \
     shapemdl.cpp \
     shapemob.cpp \
@@ -150,6 +151,8 @@ include boot_options/component.mk
 include pulse_timing/component.mk
 include outcome/component.mk
 include diagnostic_log/component.mk
+include log_writer/component.mk
+include crash_report/component.mk
 include domain_ids/component.mk
 include text_formatting/component.mk
 include typed_commands/component.mk

@@ -37,8 +37,6 @@ extern struct player_index_element* player_table;
 extern struct char_data* character_list;
 extern struct descriptor_data* descriptor_list;
 extern struct room_data world;
-extern FILE* fpCommand;
-extern int iCommands;
 extern int r_mortal_start_room[];
 extern int top_of_p_table;
 extern int top_of_world;
@@ -222,30 +220,6 @@ public:
 
 private:
     char* m_previous_motd;
-};
-
-class ScopedCommandLog {
-public:
-    explicit ScopedCommandLog(const std::string& path)
-        : m_previous_command_file(fpCommand)
-        , m_previous_command_count(iCommands)
-    {
-        fpCommand = std::fopen(path.c_str(), "w");
-        EXPECT_NE(fpCommand, nullptr);
-        iCommands = 0;
-    }
-
-    ~ScopedCommandLog()
-    {
-        if (fpCommand != nullptr && fpCommand != m_previous_command_file)
-            std::fclose(fpCommand);
-        fpCommand = m_previous_command_file;
-        iCommands = m_previous_command_count;
-    }
-
-private:
-    FILE* m_previous_command_file;
-    int m_previous_command_count;
 };
 
 class ScopedEnvironmentVariable {
@@ -3574,7 +3548,6 @@ TEST(InterpreAccountMenu, LegacyLinkMalformedObjectMigrationFailureClearsPending
 TEST(InterpreAccountMenu, DeletePasswordInputIsHiddenFromSnoopers)
 {
     TemporaryDirectory temp_directory;
-    ScopedCommandLog command_log(temp_directory.path() + "/last_cmds");
 
     const SnoopProbeResult visible_result
         = snoop_output_for_input_state(CON_ACCTMENU, "visible-input");

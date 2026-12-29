@@ -3,6 +3,8 @@ outcome
 json
 boot_options
 diagnostic_log
+log_writer
+crash_report
 domain_ids
 pulse_timing
 text_formatting
