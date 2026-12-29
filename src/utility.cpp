@@ -44,6 +44,7 @@
 #include "interpre.h"
 #include "perf_monitor.h"
 #include "rots/net/rots_net.h"
+#include "server_log.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -52,8 +53,11 @@
 #include "char_utils.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <limits>
 #include <string>
@@ -825,22 +829,25 @@ int strn_cmp(const char* arg1, const char* arg2, int n)
     return (0);
 }
 
+// The time a log line starts with, such as "Thu Dec 24 14:19:06".
+static std::string log_time_text()
+{
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::array<char, 32> text { };
+    const std::size_t length = std::strftime(text.data(), text.size(), "%a %b %e %H:%M:%S", std::localtime(&now));
+    return std::string(text.data(), length);
+}
+
+// The end of a log line that says text, which may be null.
+static std::string log_line_end(const char* text)
+{
+    return std::string(" :: ") + (text != nullptr ? text : "(null)") + "\n";
+}
+
 /* writes a string to the log */
 void log(const char* str)
 {
-    // time_t ct(0);
-    // char* time_string = asctime(localtime(&ct));
-
-    //*(time_string + std::strlen(time_string) - 1) = '\0';
-    // fprintf(stderr, "%-19.19s :: %s\n", time_string, str);
-
-    long ct;
-    char* tmstr;
-    ct = time(0);
-    tmstr = asctime(localtime(&ct));
-    *(tmstr + strlen(tmstr) - 1) = '\0';
-    const PerfLogWriteScope timed_write;
-    fprintf(stderr, "%-19.19s :: %s\n", tmstr, str);
+    write_server_log(log_time_text() + log_line_end(str));
 }
 
 void mudlog(const char* str, char type, sh_int level, byte file)
@@ -848,18 +855,10 @@ void mudlog(const char* str, char type, sh_int level, byte file)
     char buf[8000];
     extern struct descriptor_data* descriptor_list;
     struct descriptor_data* i;
-    char* tmp;
-    long ct;
     char tp;
 
-    ct = time(0);
-    tmp = asctime(localtime(&ct));
-    // time_t ct(0);
-    // char* tmp = asctime(localtime(&ct));
-
     if (file) {
-        const PerfLogWriteScope timed_write;
-        fprintf(stderr, "%d, %-19.19s :: %s\n", type, tmp, str);
+        write_server_log(std::to_string(type) + ", " + log_time_text() + log_line_end(str));
     }
     if (level < 0)
         return;

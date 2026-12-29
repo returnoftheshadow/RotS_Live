@@ -19,6 +19,7 @@
 #include "interpre.h"
 #include "limits.h"
 #include "platdef.h"
+#include "server_log.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -1988,12 +1989,12 @@ ASPELL(spell_protection)
     char first_word[255], second_word[255];
     affected_type newaf{};
 
-    // Bug: calls strlen(arg) without a null check and prints debug output to stderr.
+    // Bug: calls strlen(arg) without a null check and prints debug output to the server log.
     if (strlen(arg) >= 255)
         arg[254] = 0;
 
     half_chop(arg, first_word, second_word);
-    fprintf(stderr, "protection: %s, %s\n", first_word, second_word);
+    write_server_log(std::string("protection: ") + first_word + ", " + second_word + "\n");
 
     res = search_block(first_word, protection_sphere, 0);
 

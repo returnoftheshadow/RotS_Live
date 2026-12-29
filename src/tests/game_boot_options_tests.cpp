@@ -158,7 +158,8 @@ TEST_F(BootOptions, EveryOtherSettingTakesEffectWhenSetAndIsInTheFile)
         { OptionId::SHAPE_COPY, 1 },
         { OptionId::PERF_TIMER, 0 },
     };
-    ASSERT_EQ(std::size(changes) + 1, static_cast<std::size_t>(OptionId::COUNT)) << "a new setting is not covered";
+    constexpr std::size_t WAITING_FOR_REBOOT = 2; // The reboot hour and the background log.
+    ASSERT_EQ(std::size(changes) + WAITING_FOR_REBOOT, static_cast<std::size_t>(OptionId::COUNT)) << "a new setting is not covered";
     const std::string path = m_temp_dir.file_path("options.json").string();
     game_boot_options.load(path.c_str());
     std::string error;
@@ -286,6 +287,7 @@ TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
         "daily_reboot_hour_utc     10       10  0-23      Reboot/fee hour (at reboot)\n"
         "shape_copy                 0        0  0-1       1 = shape copy/reset allowed\n"
         "perf_timer                 1        1  0-1       1 = time pulses (see perf)\n"
+        "background_log             0        0  0-1       1 = threaded log (at reboot)\n"
         "\n"
         "live_lib: (empty)\n"
         "  Live's lib directory, for object versions in shape copy and reset\n");

@@ -565,6 +565,21 @@ void close_minute(int64_t elapsed_us)
     }
 }
 
+// False while the timer is off, and before the first pulse, when there is nothing to add them to.
+bool counts_log_writes()
+{
+    return state.hour_known && game_boot_options.running(OptionId::PERF_TIMER) != 0;
+}
+
+// Adds writes to the game log to the hour and the minute being filled.
+void count_log_writes(int64_t total_us, int64_t longest_us)
+{
+    state.hour_use.log_us += total_us;
+    state.hour_use.log_worst_us = std::max(state.hour_use.log_worst_us, longest_us);
+    state.minute_log_us += total_us;
+    state.minute_log_worst_us = std::max(state.minute_log_worst_us, longest_us);
+}
+
 // Drops the readings and the minute being filled when the timer is switched off, so that what
 // happens until it is on again counts for nothing. Any other gap was a freeze, and counts.
 void forget_readings()
@@ -1105,8 +1120,7 @@ PerfActionScope::~PerfActionScope()
 PerfLogWriteScope::PerfLogWriteScope()
     : started_us(-1)
 {
-    // Before the first pulse there is nothing to charge the time to.
-    if (state.hour_known && game_boot_options.running(OptionId::PERF_TIMER) != 0) {
+    if (counts_log_writes()) {
         started_us = active_clock->steady_us();
     }
 }
@@ -1118,12 +1132,17 @@ PerfLogWriteScope::~PerfLogWriteScope()
         return;
     }
     const int64_t took_us = active_clock->steady_us() - started_us;
-    state.hour_use.log_us += took_us;
-    state.hour_use.log_worst_us = std::max(state.hour_use.log_worst_us, took_us);
-    state.minute_log_us += took_us;
-    state.minute_log_worst_us = std::max(state.minute_log_worst_us, took_us);
+    count_log_writes(took_us, took_us);
     if (state.pulse_open) {
         state.sample.log_us += took_us;
+    }
+}
+
+//============================================================================
+void perf_add_background_log_writes(int64_t total_us, int64_t longest_us)
+{
+    if (counts_log_writes()) {
+        count_log_writes(total_us, longest_us);
     }
 }
 
