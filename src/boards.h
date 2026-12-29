@@ -93,14 +93,15 @@ struct board_info_type {
     // Removes incomplete posts whose message body is still empty.
     void flush_board();
 
-    // Saves this board to disk and updates its HTML export.
+    // Saves this board through the installed storage.
     void save_board();
 
-    // Loads saved posts from disk, resetting the board if the file is corrupt.
+    // Loads this board's saved posts through the installed storage.
     void load_board();
 
-    // Clears all posts from this board and removes its backing file.
-    void reset_board();
+    // Empties this board and frees its posts' texts. last_message is kept, and saved posts are not
+    // touched.
+    void clear_posts();
 
     // Gets or sets msg_index[i].msg_num.
     virtual int msg_msgnum(int i) { return msg_index[i].msg_num; }
@@ -152,6 +153,13 @@ struct mail_info_type : board_info_type {
 #define MSG_POSTTIME(j) (msg_index[j].post_time)
 #define MSG_LEVEL(j) (msg_index[j].level)
 #define MSG_CURMSG(ch) (ch->specials.board_point[lnum])
+
+// The texts of every board's posts, shared by all boards. A post's slot_num is its place here.
+extern char* msg_storage[INDEX_SIZE];
+// Whether each place is reserved, even while its text is still missing.
+extern int msg_storage_taken[INDEX_SIZE];
+// Reserves a free place and returns its index, or -1 when none is left.
+int find_slot(void);
 
 /* One message body for the web export: '\n' becomes "<br>", '\r' is dropped. */
 void write_board_message_html(FILE* ht_fl, const char* text, int len);

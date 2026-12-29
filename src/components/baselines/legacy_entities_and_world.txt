@@ -312,6 +312,10 @@ skill_timer.cpp -> legacy_session_and_transport include color.h
 skill_timer.cpp -> legacy_session_and_transport include msdp_mode.h
 skill_timer.cpp -> legacy_session_and_transport include platdef.h
 skill_timer.cpp -> legacy_session_and_transport include protocol.h
+storage_services.cpp -> legacy_session_and_transport include color.h # utils.h, which declares log(), includes it
+storage_services.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
+storage_services.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
+storage_services.cpp -> legacy_session_and_transport include protocol.h # utils.h, which declares log(), includes it
 utility.cpp -> legacy_gameplay_combat_magic include spells.h
 utility.cpp -> legacy_gameplay_combat_magic include warrior_spec_handlers.h
 utility.cpp -> legacy_gameplay_combat_magic symbol _Z10see_hidingPK9char_data

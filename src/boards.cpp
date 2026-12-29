@@ -25,11 +25,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board_persistence.h"
 #include "boards.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
 #include "interpre.h"
+#include "storage_services.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -709,171 +711,22 @@ void board_info_type::flush_board()
     }
 }
 
-/* Expand the message straight into the file: '\n' -> "<br>", '\r' dropped.
- * Written a character at a time (stdio buffers it) so an arbitrarily long
- * post cannot overflow a fixed staging buffer -- a post with enough line
- * breaks used to crash the server here. */
-void write_board_message_html(FILE* ht_fl, const char* text, int len)
-{
-    for (int j = 0; j < len; j++) {
-        if (text[j] == '\r' || text[j] == '\0')
-            continue;
-        if (text[j] == '\n')
-            fputs("<br>", ht_fl);
-        else
-            putc(text[j], ht_fl);
-    }
-}
-
-// Writes the binary board file and companion HTML index/body files (or unlinks when empty).
-// Bug: if ind_fl failed to open (NULL) and ht_fl also fails to open, calls fclose(ind_fl) on NULL.
 void board_info_type::save_board()
 {
-    FILE* fl;
-    FILE *ht_fl, *ind_fl;
-    int i, no_html;
-    char *tmp1 = 0, *tmp2 = 0;
-    char ht_name[100];
-
-    if (!num_of_msgs) {
-        unlink(FILENAME);
-        return;
-    }
-
-    if (!(fl = fopen(FILENAME, "wb"))) {
-        perror("Error writing board");
-        return;
-    }
-    no_html = 0;
-
-    //   strcpy(ht_name, FILENAME);
-    sprintf(ht_name, "%s/%s.index", BOARD_HTML_DIR, short_name);
-    //   strcat(ht_name, ".index");
-
-    if (!(ind_fl = fopen(ht_name, "w+")))
-        no_html = 1;
-
-    //   strcpy(ht_name, FILENAME);
-    //   strcat(ht_name, ".html");
-    sprintf(ht_name, "%s/%s.html", BOARD_HTML_DIR, short_name);
-    if (!(ht_fl = fopen(ht_name, "w+"))) {
-        no_html = 1;
-        fclose(ind_fl);
-    }
-
-    fwrite(&(num_of_msgs), sizeof(int), 1, fl);
-    fwrite(&(last_message), sizeof(int), 1, fl);
-
-    if (!no_html) {
-        fprintf(ind_fl, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>%s</title></head><br>\n\r",
-            title);
-        fprintf(ht_fl, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>%s</title></head><br>\n\r<dt>%s</dt><br><hr><br>",
-            title, title);
-    }
-    for (i = 0; i < num_of_msgs; i++) {
-        if ((tmp1 = MSG_HEADING(i)))
-            msg_index[i].heading_len = strlen(tmp1) + 1;
-        else
-            msg_index[i].heading_len = 0;
-
-        if (MSG_SLOTNUM(i) < 0 || MSG_SLOTNUM(i) >= INDEX_SIZE || (!(tmp2 = msg_storage[MSG_SLOTNUM(i)])))
-            msg_index[i].message_len = 0;
-        else
-            msg_index[i].message_len = strlen(tmp2) + 1;
-
-        fwrite(&(msg_index[i]), sizeof(struct board_msginfo), 1, fl);
-
-        if (!no_html) {
-
-            fprintf(ind_fl, "<A HREF=\"%s.html#Message%d\">Message %3d, %s</a><br>\n\r",
-                short_name, msg_index[i].msg_num, msg_index[i].msg_num,
-                (tmp1) ? tmp1 : "No title");
-            fprintf(ht_fl, "<b><u><A NAME=\"Message%d\">Message %3d, %s</A></u></b><BR>", msg_index[i].msg_num, msg_index[i].msg_num,
-                (tmp1) ? tmp1 : "No title");
-
-            if (tmp2)
-                write_board_message_html(ht_fl, tmp2, msg_index[i].message_len);
-            fprintf(ht_fl, "<br><br>");
-        }
-
-        if (tmp1)
-            fwrite(tmp1, sizeof(char), msg_index[i].heading_len, fl);
-        if (tmp2)
-            fwrite(tmp2, sizeof(char), msg_index[i].message_len, fl);
-    }
-
-    fclose(fl);
-
-    if (!no_html) {
-        fclose(ind_fl);
-        fclose(ht_fl);
-    }
+    storage().boards.save(*this);
 }
 
-// Reads persisted posts from filename into msg_index and msg_storage, resetting on corruption.
-// Bug: error returns that call reset_board() exit without closing fl.
 void board_info_type::load_board()
 {
-    FILE* fl;
-    int i, len1 = 0, len2 = 0;
-    char *tmp1 = 0, *tmp2 = 0;
-
-    if (!(fl = fopen(FILENAME, "rb"))) {
-        perror("Error reading board");
-        return;
-    }
-    fread(&(num_of_msgs), sizeof(int), 1, fl);
-    fread(&(last_message), sizeof(int), 1, fl);
-    if (num_of_msgs < 1 || num_of_msgs > max_of_msgs) {
-        log("SYSERR: Board file corrupt (load).  Resetting.");
-        reset_board();
-        return;
-    }
-
-    for (i = 0; i < num_of_msgs; i++) {
-        fread(&(msg_index[i]), sizeof(struct board_msginfo), 1, fl);
-        if (!(len1 = msg_index[i].heading_len)) {
-            log("SYSERR: Board file corrupt!(load)  Resetting.");
-            reset_board();
-            return;
-        }
-        CREATE(tmp1, char, len1);
-        if (!tmp1) {
-            log("SYSERR: Error - malloc failed for board header");
-            exit(1);
-        }
-
-        fread(tmp1, sizeof(char), len1, fl);
-        MSG_HEADING(i) = tmp1;
-
-        // Bug: an entry saved with no body (message_len 0) keeps its on-disk slot_num without
-        // reserving it, so find_slot() can give that slot to another post; reading or removing
-        // this entry then shows or frees that post's text.
-        if ((len2 = msg_index[i].message_len)) {
-            if ((MSG_SLOTNUM(i) = find_slot()) == -1) {
-                log("SYSERR: Out of slots booting board!  Resetting..");
-                reset_board();
-                return;
-            }
-            CREATE(tmp2, char, len2);
-            if (!tmp2) {
-                log("SYSERR: malloc failed for board text");
-                exit(1);
-            }
-            fread(tmp2, sizeof(char), len2, fl);
-            msg_storage[MSG_SLOTNUM(i)] = tmp2;
-        }
-    }
-
-    fclose(fl);
+    storage().boards.load(*this);
 }
 
-// Frees all message headers and body slots for this board and deletes its backing file.
+// Frees all message headers and body slots for this board. last_message is kept.
 // Bug: indexes msg_storage[] and msg_storage_taken[] with every entry's slot_num, unchecked.
 // Never-used entries are zero-filled (slot 0), so a reset during load frees and unreserves slot
 // 0, which belongs to another board's first post; a corrupt entry's on-disk slot_num may be
 // negative or out of range.
-void board_info_type::reset_board()
+void board_info_type::clear_posts()
 {
     int i;
     // printf("Entering board reset.\n");
@@ -889,9 +742,8 @@ void board_info_type::reset_board()
         msg_index[i].slot_num = -1;
     }
     num_of_msgs = 0;
-    unlink(FILENAME);
 }
-// Initializes board metadata, allocates msg_index, and loads any saved posts from disk.
+// Initializes board metadata, allocates msg_index, and loads any saved posts through the installed storage.
 board_info_type::board_info_type(int objnum, int l_read, int l_write, int l_rem,
     int max_msg, const char* file, const char* titlename)
 {
@@ -939,7 +791,7 @@ board_info_type::board_info_type()
     CREATE1(msg_index, board_msginfo);
     filename[0] = 0;
 }
-// Constructs a mail_info_type board and loads saved mail entries from disk.
+// Constructs a mail_info_type board and loads saved mail through the installed storage.
 mail_info_type::mail_info_type(int objnum, int l_read, int l_write, int l_rem,
     int max_msg, const char* file, const char* titlename) /*:
   /  board_info_type::board_info_type/(objnum, l_read, l_write, l_rem, max_msg, file)*/

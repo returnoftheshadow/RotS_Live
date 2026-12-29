@@ -80,6 +80,7 @@ set(ROTS_LIB_DIR "${ROTS_REPO_ROOT}/lib")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/RotsGuards.cmake)
+include(cmake/server_symbols.cmake)
 add_library(rots_legacy_options INTERFACE)
 target_link_libraries(rots_legacy_options INTERFACE rots_codegen)
 if(ROTS_SUPPRESS_TEST_WARNINGS)
@@ -250,8 +251,19 @@ if(BUILD_TESTING)
     # The root test target only requests ageland and ageland_tests.
     get_property(header_targets GLOBAL PROPERTY ROTS_HEADER_TARGETS)
     add_dependencies(ageland_tests ageland_harness rotstool ${header_targets})
-    rots_check_symbols(ageland "run_the_game(" "harness::,rotstool::")
+    rots_check_symbols(ageland "${ROTS_SERVER_REQUIRED_SYMBOLS}" "${ROTS_SERVER_REFUSED_SYMBOLS}")
     rots_check_symbols(ageland_harness "run_the_game(,harness::" "rotstool::")
+
+    # A program that holds one of the names the server must not, to show that the check finds it.
+    add_executable(server_symbol_probe tests/server_symbol_probe.cpp)
+    target_link_libraries(server_symbol_probe PRIVATE rots_codegen)
+    rots_strict(server_symbol_probe)
+    add_dependencies(ageland_tests server_symbol_probe)
+    rots_check_symbols(server_symbol_probe
+        "rots::storage_fs::server_symbol_probe(" "${ROTS_SERVER_REFUSED_SYMBOLS}")
+    # CMake may wrap the message at any space.
+    set_tests_properties(server_symbol_probe_symbol_isolation PROPERTIES
+        PASS_REGULAR_EXPRESSION "contains[ \n]+forbidden[ \n]+symbol[ \n]+'rots::storage_fs::'")
 endif()
 
 rots_guard_binary(ageland "harness|tools/rotstool")

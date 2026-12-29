@@ -67,6 +67,7 @@ rots_component(
         color.h
         comm.h
         connection_entry_policy.h
+        current_file_storage.h
         exploits_json.h
         game_boot_options.h
         game_heartbeat.h

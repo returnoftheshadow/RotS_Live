@@ -12,6 +12,7 @@ rots_component(
         act_wiz.cpp
         ban.cpp
         boards.cpp
+        current_board_files.cpp
         graph.cpp
         mail.cpp
         mob_walker.cpp
@@ -30,6 +31,7 @@ rots_component(
     HEADERS
         act_move.h
         boards.h
+        current_board_files.h
         mail.h
         mob_progs/banker.h
         mob_progs/mage_prog.h
@@ -44,6 +46,7 @@ rots_component(
     TEST_SOURCES
         tests/legacy_ban_tests.cpp
         tests/legacy_board_tests.cpp
+        tests/board_persistence_tests.cpp
         tests/legacy_mail_tests.cpp
         tests/operational_test_root_tests.cpp
         tests/barter_vendor_tests.cpp
