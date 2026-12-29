@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -100,6 +101,27 @@ void expect_log(std::string_view messages, int category, const std::string& mess
         start = previous + 1;
     }
     EXPECT_EQ(messages.substr(start, 3), std::to_string(category) + ", ") << messages;
+}
+
+// Each log line as "category, message", without its timestamp.
+std::vector<std::string> logged_lines(const std::string& messages)
+{
+    constexpr std::string_view CATEGORY_END = ", ";
+    constexpr std::string_view TIMESTAMP_END = " :: ";
+    std::vector<std::string> lines;
+    std::istringstream input(messages);
+    std::string line;
+    while (std::getline(input, line)) {
+        const std::size_t category_end = line.find(CATEGORY_END);
+        const std::size_t timestamp_end = line.find(TIMESTAMP_END);
+        if (category_end < timestamp_end && timestamp_end != std::string::npos) {
+            const std::size_t timestamp_start = category_end + CATEGORY_END.size();
+            const std::size_t message_start = timestamp_end + TIMESTAMP_END.size();
+            line.erase(timestamp_start, message_start - timestamp_start);
+        }
+        lines.push_back(line);
+    }
+    return lines;
 }
 
 // Own the synthetic player index and kill history until the check returns, including in a child.
@@ -363,6 +385,138 @@ void check_lost_player_ids()
     }
 }
 
+// A player from the fixture's index, ready to kill or be killed.
+struct IndexedPlayer {
+    IndexedPlayer(int player_index, int level)
+    {
+        const player_index_element& entry = player_table[player_index];
+        character.player.name = entry.name;
+        character.player.race = entry.race;
+        character.player.level = level;
+        character.specials2.idnum = entry.idnum;
+    }
+
+    char_data character { }; // Borrows its name from the index.
+};
+
+// Let killer defeat victim, and return what the server logged.
+std::vector<std::string> log_of_kill(IndexedPlayer& killer, IndexedPlayer& victim)
+{
+    const ScopedGlobal<char_data*> target { killer.character.specials.fighting, &victim.character };
+    const ScopedGlobal<char_data*> fighters { combat_list, &killer.character };
+    testing::internal::CaptureStderr();
+    pkill_create(&victim.character);
+    const std::string messages = testing::internal::GetCapturedStderr();
+    return logged_lines(messages);
+}
+
+// Let two players kill each other in turn, and check the file after each kill.
+void check_two_kills()
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    IndexedPlayer reed(0, 30);
+    IndexedPlayer ash(1, 20);
+
+    const std::vector<std::string> first_log = log_of_kill(ash, reed);
+    const std::vector<std::string> expected_first_log {
+        "4, Creating pkill: ash killed reed.",
+        "4, Check expiration: killer 1, victim 0, days elapsed 0.",
+    };
+    EXPECT_EQ(first_log, expected_first_log);
+    ASSERT_EQ(pkill_get_total(), 1);
+    // The weight is 30 * 1000 / (20 * 20) = 75, so the kill is worth 1500 points.
+    const std::string first_row = timestamp(pkill_tab[0].kill_time)
+        + "\x2a\x00\x00\x00\x01\x02\x00\x00\x14\x1e\x00\x00\xdc\x05\x00\x00\x24\xfa\xff\xff"s;
+    ASSERT_NO_FATAL_FAILURE(check_history(first_row));
+
+    const std::vector<std::string> second_log = log_of_kill(reed, ash);
+    const std::vector<std::string> expected_second_log {
+        "4, Creating pkill: reed killed ash.",
+        "4, Check expiration: killer 0, victim 1, days elapsed 0.",
+    };
+    EXPECT_EQ(second_log, expected_second_log) << "Only the new kill is considered";
+    ASSERT_EQ(pkill_get_total(), 2);
+    // The weight is 20 * 1000 / (30 * 30) = 22, so the kill is worth 660 points.
+    const std::string second_row = timestamp(pkill_tab[1].kill_time)
+        + "\x01\x02\x00\x00\x2a\x00\x00\x00\x1e\x14\x00\x00\x94\x02\x00\x00\x6c\xfd\xff\xff"s;
+    check_history(first_row + second_row);
+    EXPECT_EQ(player_table[0].warpoints, 660 - 1500);
+    EXPECT_EQ(player_table[1].warpoints, 1500 - 660);
+}
+
+// Let a player kill a level 1 enemy, and check that the kill counts but is not saved.
+void check_kill_that_expires_at_once(int killer_level, int expected_points)
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    IndexedPlayer victim(0, 1);
+    IndexedPlayer killer(1, killer_level);
+
+    const std::vector<std::string> log = log_of_kill(killer, victim);
+    const std::vector<std::string> expected_log {
+        "4, Creating pkill: ash killed reed.",
+        "4, Check expiration: killer 1, victim 0, days elapsed 0.",
+    };
+    EXPECT_EQ(log, expected_log);
+    ASSERT_EQ(pkill_get_total(), 1);
+    EXPECT_EQ(pkill_tab[0].killer, 1);
+    EXPECT_EQ(pkill_tab[0].victim, 0);
+    EXPECT_EQ(pkill_tab[0].killer_level, killer_level);
+    EXPECT_EQ(pkill_tab[0].victim_level, 1);
+    EXPECT_EQ(pkill_tab[0].killer_points, expected_points);
+    EXPECT_EQ(pkill_tab[0].victim_points, -expected_points);
+    EXPECT_EQ(player_table[0].warpoints, -expected_points);
+    EXPECT_EQ(player_table[1].warpoints, expected_points);
+    EXPECT_EQ(player_table[1].rank, 0) << "The killer joins the ranking";
+    check_history("");
+}
+
+// The points round down to zero here: 1 * 1000 / (40 * 40).
+void check_level_40_killing_level_1()
+{
+    check_kill_that_expires_at_once(40, 0);
+}
+
+// The lowest killer level whose kill of a level 1 expires at once, and which still scores.
+void check_level_31_killing_level_1()
+{
+    check_kill_that_expires_at_once(31, 31);
+}
+
+// Boot from a current, an unusable and an expired row, and check the whole log.
+void check_boot_log_order()
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    // The middle of a day keeps the number of elapsed days steady while the test runs.
+    const std::time_t today = std::time(nullptr) - DAY / 2;
+    const std::string current = timestamp(today) + "\x01\x02\x00\x00\x2a\x00\x00\x00"
+                                                   "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"s;
+    // The killer's ID is too large to keep as a reference.
+    const std::string unusable = timestamp(today) + "\xfe\xff\xff\x7f\x2a\x00\x00\x00"
+                                                    "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"s;
+    // A level 0 killer's row lasts one day.
+    const std::string expired = timestamp(today - DAY) + "\x2a\x00\x00\x00\x01\x02\x00\x00"
+                                                         "\x00\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"s;
+    ASSERT_NO_FATAL_FAILURE(seed_history(current + unusable + expired));
+    testing::internal::CaptureStderr();
+    boot_pkills();
+    const std::string messages = testing::internal::GetCapturedStderr();
+    const std::vector<std::string> expected {
+        "1, Pkills read: 3",
+        "1, Updated player table with 3 pkills from file.",
+        "1, Pkill file deleted.",
+        "4, Check expiration: killer 0, victim 1, days elapsed 0.",
+        "1, SYSERR: pkill_update_file: dropping a pkill record with no idnum to write "
+        "(killer reference -1, victim reference 1).",
+        "4, Check expiration: killer 1, victim 0, days elapsed 1.",
+        "1, Pkills file updated with 1 records.",
+    };
+    EXPECT_EQ(logged_lines(messages), expected);
+    check_history(current);
+}
+
 // Resolve missing IDs and check the references that survive the next append.
 void check_missing_references()
 {
@@ -479,6 +633,56 @@ void check_rankings_across_boots()
     check_history(recent + zero_recent);
 }
 
+TEST(LegacyPkill, AKillWithNobodyToCreditCreatesAMissingHistoryAndLeavesAnExistingOneAlone)
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    IndexedPlayer victim(0, 30);
+    // An ordinary mob earns no credit for a kill.
+    char mob_name[] = "a wolf";
+    char_data mob { };
+    mob.player.short_descr = mob_name;
+    mob.player.level = 12;
+    mob.specials2.act = MOB_ISNPC;
+    mob.specials.fighting = &victim.character;
+    const ScopedGlobal<char_data*> fighters { combat_list, &mob };
+
+    testing::internal::CaptureStderr();
+    pkill_create(&victim.character);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+    ASSERT_NO_FATAL_FAILURE(check_history(""));
+
+    // An expired row, which any rewrite would drop.
+    const std::string expired = "\x00\x00\x00\x00\x2a\x00\x00\x00\x01\x02\x00\x00"
+                                "\x0c\x1e\x00\x00\xe0\x01\x00\x00\x20\xfe\xff\xff"s;
+    ASSERT_NO_FATAL_FAILURE(seed_history(expired));
+    testing::internal::CaptureStderr();
+    pkill_create(&victim.character);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+    check_history(expired);
+    EXPECT_EQ(pkill_get_total(), 0);
+    EXPECT_EQ(player_table[0].warpoints, 0);
+}
+
+TEST(LegacyPkill, BootWithoutAHistoryLogsEveryStepAndLeavesAnEmptyFile)
+{
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    testing::internal::CaptureStderr();
+    boot_pkills();
+    const std::string messages = testing::internal::GetCapturedStderr();
+    const std::vector<std::string> expected {
+        "1, read_pkill_file: pkill file 'misc/pklist' does not exist.",
+        "1, Pkills read: 0",
+        "1, Updated player table with 0 pkills from file.",
+        "1, Pkill file deleted.",
+        "1, Pkills file updated with 0 records.",
+    };
+    EXPECT_EQ(logged_lines(messages), expected);
+    EXPECT_EQ(pkill_get_total(), 0);
+    check_history("");
+}
+
 // Re-exec instead of forking with rankings and fractional side fame from earlier tests.
 TEST(LegacyPkill, AppendsRepresentableMissingIdsAndDropsClearedReferences)
 {
@@ -502,6 +706,30 @@ TEST(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurvivor
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     rots_tests::expect_world_fixture(check_rankings_across_boots);
+}
+
+TEST(LegacyPkill, ASecondKillAddsOnlyItsOwnRow)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_two_kills);
+}
+
+TEST(LegacyPkill, ALevel40KillingALevel1EntersTheTableButNotTheFile)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_level_40_killing_level_1);
+}
+
+TEST(LegacyPkill, ALevel31KillingALevel1ScoresPointsButIsNotSaved)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_level_31_killing_level_1);
+}
+
+TEST(LegacyPkill, BootLogsItsStepsAndEachRowInOrder)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_boot_log_order);
 }
 
 } // namespace

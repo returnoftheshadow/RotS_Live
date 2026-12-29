@@ -12,9 +12,11 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 extern mail_index_type* mail_index;
 extern position_list_type* free_list;
@@ -155,6 +157,23 @@ private:
     const int result = scan_file();
     const std::string messages = testing::internal::GetCapturedStderr();
     EXPECT_EQ(result, expected_result) << messages;
+    return messages;
+}
+
+// Each line's message. A line that does not start with a plain timestamp is kept whole.
+[[nodiscard]] std::vector<std::string> logged_messages(const std::string& log)
+{
+    constexpr std::size_t TIMESTAMP_LENGTH = std::string_view("Mon Dec 28 12:00:00").size();
+    constexpr std::string_view TIMESTAMP_END = " :: ";
+    std::vector<std::string> messages;
+    std::istringstream input(log);
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.find(TIMESTAMP_END) == TIMESTAMP_LENGTH) {
+            line.erase(0, TIMESTAMP_LENGTH + TIMESTAMP_END.size());
+        }
+        messages.push_back(line);
+    }
     return messages;
 }
 
@@ -479,6 +498,91 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     EXPECT_EQ(free_list, nullptr);
     const std::string unchanged_file = mail_bytes();
     EXPECT_TRUE(unchanged_file.empty());
+}
+
+TEST_F(LegacyMail, ScanLogsTheseLinesInThisOrder)
+{
+    const std::vector<std::string> missing = logged_messages(scan_log(1));
+    EXPECT_EQ(missing, std::vector<std::string>({ "Mail file non-existant... creating new file." }));
+
+    std::string bytes = expected_letter("active", 123456);
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+    const std::vector<std::string> whole = logged_messages(scan_log(1));
+    const std::vector<std::string> expected_whole {
+        "   100 bytes read.",
+        "   Mail file read -- 1 messages.",
+    };
+    EXPECT_EQ(whole, expected_whole);
+
+    forget_mail_state();
+    bytes += "tail";
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+    const std::vector<std::string> damaged = logged_messages(scan_log(0));
+    const std::vector<std::string> expected_damaged {
+        "   104 bytes read.",
+        "SYSERR: Error booting mail system -- Mail file corrupt!",
+        "SYSERR: Mail disabled!",
+    };
+    EXPECT_EQ(damaged, expected_damaged);
+}
+
+// Ask for a letter whose first block is damaged, and check that only the log and no_mail tell.
+void expect_unreadable_letter()
+{
+    testing::internal::CaptureStderr();
+    char* const delivered = read_delete("sam", "Sam", GOOD_ALIGNMENT);
+    const std::string log = testing::internal::GetCapturedStderr();
+    const std::unique_ptr<char, decltype(&std::free)> letter(delivered, &std::free);
+    EXPECT_EQ(letter, nullptr);
+    const std::vector<std::string> expected {
+        "SYSERR: Oh dear.",
+        "SYSERR: Mail system disabled!  -- Error #9.",
+    };
+    EXPECT_EQ(logged_messages(log), expected);
+    EXPECT_EQ(no_mail, 1);
+}
+
+TEST_F(LegacyMail, ALetterWhoseFirstBlockIsNotAHeaderStopsWaitingAndChangesNothingElse)
+{
+    constexpr int SENT_AT = 1'650'000'000;
+    const std::string letter = expected_letter("lost", SENT_AT);
+    std::string deleted(BLOCK_BYTES, '\0');
+    put_word(deleted, 0, DELETED_BLOCK);
+    std::string bytes = letter + deleted;
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+    ASSERT_EQ(scan_file(), 1);
+    ASSERT_TRUE(has_mail("sam"));
+    // The block is damaged after the scan has found the letter.
+    put_word(bytes, 0, LAST_BLOCK);
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+
+    ASSERT_NO_FATAL_FAILURE(expect_unreadable_letter());
+    EXPECT_FALSE(has_mail("sam"));
+    EXPECT_EQ(mail_index, nullptr);
+    EXPECT_EQ(mail_bytes(), bytes);
+    EXPECT_EQ(file_end_pos, 200);
+    ASSERT_NE(free_list, nullptr);
+    EXPECT_EQ(free_list->position, 100) << "The damaged block must not be reused";
+    EXPECT_EQ(free_list->next, nullptr);
+}
+
+TEST_F(LegacyMail, TheLetterBehindAnUnreadableOneIsStillDelivered)
+{
+    constexpr int SENT_AT = 1'650'000'000;
+    const std::string lost = expected_letter("lost", SENT_AT);
+    const std::string kept = expected_letter("kept", SENT_AT);
+    std::string bytes = lost + kept;
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+    ASSERT_EQ(scan_file(), 1);
+    put_word(bytes, 0, LAST_BLOCK);
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+
+    ASSERT_NO_FATAL_FAILURE(expect_unreadable_letter());
+    EXPECT_EQ(mail_bytes(), bytes);
+    EXPECT_EQ(free_list, nullptr);
+    EXPECT_TRUE(has_mail("sam"));
+    ASSERT_NO_FATAL_FAILURE(expect_delivery("kept", SENT_AT, GOOD_ALIGNMENT));
+    EXPECT_FALSE(has_mail("sam"));
 }
 
 } // namespace
