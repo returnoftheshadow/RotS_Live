@@ -9,12 +9,14 @@
  ************************************************************************ */
 
 #include "platdef.h"
+#include <chrono>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "perf_monitor.h"
 #include "rots_net.h"
+#include "server_log.h"
 #include "signal_requests.h"
 #include "signals.h"
 #include "structs.h"
@@ -136,7 +138,7 @@ public:
         save_everything_for_stop();
         perf_finish(); // After the saves, so nothing here can cost one.
         rots_net::close_socket(mother_desc);
-        exit(0);
+        end_program(0);
     }
 
     void reread_wizlists() override
@@ -173,6 +175,11 @@ SignalRequestSteps& game_signal_steps()
 // Bug: calls non-async-signal-safe functions (Emergency_save, exit) inside a signal handler.
 void diesig(int fake)
 {
+    // Far more time than saving takes, because ending the program while it writes a player's gear
+    // would cut the file short. Without a limit it could hang for ever: with a second thread,
+    // malloc() takes a lock, which the code this signal interrupted may hold.
+    limit_crash_time(std::chrono::minutes(5));
+    finish_background_log_in_signal_handler();
     Emergency_save();
-    exit(0);
+    end_program(0);
 }

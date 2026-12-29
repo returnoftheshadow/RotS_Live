@@ -8,6 +8,7 @@
 #include "../handler.h"
 #include "../interpre.h"
 #include "../perf_stats.h"
+#include "../server_log.h"
 #include "../structs.h"
 
 #include <algorithm>
@@ -24,8 +25,10 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -2090,6 +2093,58 @@ TEST_F(PerfMonitor, AStartIsLateFromExactlyTheLateMark)
     perf_note_wake(fake_time(fake_steady_us - 100 * MS));
     EXPECT_EQ(perf_since_boot().late(), 1u);
     testing::internal::GetCapturedStderr();
+}
+
+// A slow disk still shows in the timer's figures when the log has a thread of its own, but the
+// pulse did not wait for it.
+TEST_F(PerfMonitor, BackgroundLogWritesCountInTheHourButNotInThePulse)
+{
+    const std::string logged = slow_pulse_with(PerfStep::Zones, [] {
+        perf_add_background_log_writes(3000 * MS, 2900 * MS);
+        fake_steady_us += 150 * MS;
+    });
+    EXPECT_NE(logged.find("log writes 0ms;"), std::string::npos) << logged;
+
+    perf_finish();
+    EXPECT_EQ(column("log_write_ms", 1), "3000.000");
+    EXPECT_EQ(column("log_write_worst_ms", 1), "2900.000");
+}
+
+// A log whose every write takes a while, on a real clock.
+class SlowLog final : public log_writer::LogDestination {
+public:
+    void write(std::string_view) override { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+    void start_over() override { }
+};
+
+TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
+{
+    static SlowLog server_log;
+    static SlowLog last_commands;
+    run_pulse(PerfStep::Combat, 2 * MS);
+    start_background_log(server_log, last_commands);
+    // The game asks once a pulse. A stopped log reports nothing more, so ask until the write is done.
+    constexpr int MOST_PULSES = 1000;
+    write_server_log("one\n");
+    for (int pulse = 0; pulse < MOST_PULSES; ++pulse) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        report_background_log();
+    }
+    EXPECT_TRUE(stop_background_log());
+    perf_finish();
+
+    EXPECT_GE(std::stod(column("log_write_worst_ms", 1)), 20.0);
+}
+
+TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)
+{
+    run_pulse(PerfStep::Combat, 2 * MS);
+    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    perf_add_background_log_writes(30 * MS, 30 * MS);
+    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+    perf_finish();
+
+    EXPECT_EQ(column("log_write_ms", 1), "0.000");
 }
 
 TEST_F(PerfMonitor, LogWritesAreNotTimedWhileSwitchedOff)

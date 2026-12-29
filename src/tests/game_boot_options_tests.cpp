@@ -153,9 +153,9 @@ TEST_F(BootOptions, EveryOtherSettingTakesEffectWhenSet)
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
-    const int values[] = { 30, 2000, 0, 1, 0 };
+    const int values[] = { 30, 2000, 0, 1, 0, 0 };
     for (int index = 0; index < BOOT_OPTION_COUNT; ++index) {
-        if (index == BOOT_DAILY_REBOOT_HOUR_UTC)
+        if (index == BOOT_DAILY_REBOOT_HOUR_UTC || index == BOOT_BACKGROUND_LOG)
             continue;
         EXPECT_FALSE(BOOT_OPTION_DEFS[index].reboot) << BOOT_OPTION_DEFS[index].name;
         ASSERT_TRUE(boot_option_set(index, values[index], &error, path.c_str())) << error;
@@ -367,6 +367,7 @@ TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
         "daily_reboot_hour_utc     10       10  0-23      Reboot/fee hour (at reboot)\n"
         "shape_copy                 0        0  0-1       1 = shape copy/reset allowed\n"
         "perf_timer                 1        1  0-1       1 = time pulses (see perf)\n"
+        "background_log             0        0  0-1       1 = threaded log (at reboot)\n"
         "\n"
         "live_lib: (empty)\n"
         "  Live's lib directory, for object versions in shape copy and reset\n");

@@ -184,6 +184,9 @@ does; attune is currently disabled. A change to how that flag is kept must be ma
 | `bank_coin_limit_gold` | 1000 | 0-100000 |
 | `daily_reboot_hour_utc` | 10 | 0-23 |
 
+Settings of other systems share the file, such as `perf_timer` and `background_log`
+([Running the Game](../Running%20the%20Game.md#log-files)).
+
 A missing file or key uses the default. An out-of-range number uses that setting's default and
 logs a warning. A file that is not valid JSON, or holds a value that is not a number, uses every
 default and logs one warning; `gameoptions` then says so and refuses to change any setting until
