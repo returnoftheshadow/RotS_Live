@@ -6,6 +6,7 @@
 #include <vector>
 
 ACMD(do_say);
+ACMD(do_remove);
 ACMD(do_wear);
 int run_script(struct info_script* info, struct script_data* position);
 int trigger_room_event(int trigger_type, room_data* room, char_data* ch);
@@ -330,6 +331,83 @@ TEST_F(ScriptBelt, ItemsHungOnABeltComeOffWithItAsForRemove)
         }
         EXPECT_EQ(0, IS_CARRYING_W(&m_player)) << row.command_type;
     }
+}
+
+/* A script puts the hung items in the wearer's hands however full they are: nothing falls to the
+ * floor for others to take. */
+TEST_F(ScriptBelt, HungItemsStayWithAWearerWhoCanCarryNoMore)
+{
+    for (const belt_case& row : { belt_case { SCRIPT_OBJ_TO_ROOM, SECOND_ROOM_VNUM, 2 }, belt_case { SCRIPT_OBJ_TO_CHAR, SCRIPT_PARAM_CH1, 3 },
+             belt_case { SCRIPT_OBJ_FROM_CHAR, SCRIPT_PARAM_CH1, 2 } }) {
+        obj_data* const belt = wear_belt_with_rings();
+        const int most = CAN_CARRY_N(&m_player);
+        while (IS_CARRYING_N(&m_player) < most) {
+            obj_to_char(make_object(scripted_room::BREAD_VNUM, 0), &m_player);
+        }
+
+        run_row(row.command_type, belt, row.destination);
+
+        EXPECT_EQ(nullptr, world[0].contents) << row.command_type;
+        EXPECT_EQ(nullptr, m_player.equipment[WEAR_BELT_1]) << row.command_type;
+        EXPECT_EQ(most + row.carried, count_contents(m_player.carrying)) << row.command_type;
+        while (object_list != nullptr) {
+            extract_obj(object_list);
+        }
+    }
+}
+
+/* A mob LOAD_MOB made and no row has placed has no floor to drop anything on. */
+TEST_F(ScriptBelt, HungItemsStayWithAMobInNoRoom)
+{
+    char_data* const mob = make_mob("mob", 0);
+    obj_data* const belt = make_object(scripted_room::STONE_VNUM, 0);
+    obj_data* const ring = make_object(scripted_room::RING_VNUM, 0);
+    equip_char(mob, belt, WEAR_WAISTE);
+    equip_char(mob, ring, WEAR_BELT_1);
+    while (IS_CARRYING_N(mob) < CAN_CARRY_N(mob)) {
+        obj_to_char(make_object(scripted_room::BREAD_VNUM, 0), mob);
+    }
+    char_from_room(mob);
+    mob->in_room = NOWHERE;
+    clear_output();
+
+    run_row(SCRIPT_OBJ_TO_ROOM, belt, SECOND_ROOM_VNUM);
+
+    EXPECT_EQ(mob, ring->carried_by);
+    EXPECT_EQ(NOWHERE, ring->in_room);
+    EXPECT_EQ(nullptr, mob->equipment[WEAR_BELT_1]);
+    EXPECT_EQ(nullptr, world[0].contents);
+    EXPECT_EQ("", output()) << "nobody in the first room sees it";
+    char_to_room(mob, 0);
+}
+
+/* The remove command still leaves everything on someone who can carry no more. */
+TEST_F(ScriptBelt, RemoveStillRefusesABeltWhenTheInventoryIsFull)
+{
+    obj_data* const belt = wear_belt_with_rings();
+    while (IS_CARRYING_N(&m_player) < CAN_CARRY_N(&m_player)) {
+        obj_to_char(make_object(scripted_room::BREAD_VNUM, 0), &m_player);
+    }
+
+    run_command(do_remove, "stone");
+
+    EXPECT_EQ(belt, m_player.equipment[WEAR_WAISTE]);
+    EXPECT_NE(nullptr, m_player.equipment[WEAR_BELT_1]);
+    EXPECT_NE(nullptr, m_player.equipment[WEAR_BELT_2]);
+}
+
+/* With room for one more, remove takes the belt off and drops what hung on it, as it always has. */
+TEST_F(ScriptBelt, RemoveStillDropsHungItemsThereIsNoRoomFor)
+{
+    wear_belt_with_rings();
+    while (IS_CARRYING_N(&m_player) < CAN_CARRY_N(&m_player) - 1) {
+        obj_to_char(make_object(scripted_room::BREAD_VNUM, 0), &m_player);
+    }
+
+    run_command(do_remove, "stone");
+
+    EXPECT_EQ(nullptr, m_player.equipment[WEAR_WAISTE]);
+    EXPECT_EQ(2, count_contents(world[0].contents));
 }
 
 /* The other worn items, and a belt that is only carried, take nothing with them. */

@@ -54,7 +54,7 @@ int perform_drop(struct char_data* ch, struct obj_data* obj, sh_int RDR);
 bool perform_remove(struct char_data* ch, int pos);
 int find_eq_pos(const struct char_data* ch, const struct obj_data* obj, char* arg);
 bool perform_wear(struct char_data* ch, struct obj_data* obj, int where, bool wearall = false);
-bool take_off_items_on_belt(char_data* wearer);
+bool take_off_items_on_belt(char_data* wearer, bool excess_falls);
 int find_action(const char* arg);
 extern struct index_data* obj_index;
 extern char* get_param_text(int); /* shapescript.cpp */
@@ -1952,15 +1952,15 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
-/* Takes <object> from whoever carries or wears it. A worn belt brings what hangs on it off too, into
- * the wearer's inventory, as the remove command does. */
+/* Takes <object> from whoever carries or wears it. A worn belt brings what hangs on it off too, as for
+ * the remove command, but always into the wearer's inventory, however full it is. */
 static void take_object_from_carrier(obj_data& object)
 {
     char_data& carrier = *object.carried_by;
     const bool is_worn_belt = carrier.equipment[WEAR_WAISTE] == &object;
     obj_from_char(&object);
     if (is_worn_belt) {
-        take_off_items_on_belt(&carrier);
+        take_off_items_on_belt(&carrier, false);
     }
 }
 
