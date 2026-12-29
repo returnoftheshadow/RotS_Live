@@ -40,6 +40,11 @@ clerics.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_d
 clerics.cpp -> legacy_session_and_transport symbol _Z7specialP9char_dataiPciP12waiting_typei
 clerics.cpp -> legacy_session_and_transport symbol _ZN11target_data13set_characterEP9char_data
 clerics.cpp -> legacy_session_and_transport symbol _ZN11target_data7cleanupEv
+current_kill_files.cpp -> legacy_session_and_transport include color.h # utils.h, which declares log(), includes it
+current_kill_files.cpp -> legacy_session_and_transport include interpre.h # db.h, which names the file, includes it
+current_kill_files.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
+current_kill_files.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
+current_kill_files.cpp -> legacy_session_and_transport include protocol.h # utils.h, which declares log(), includes it
 damage_meters.cpp -> legacy_session_and_transport include color.h
 damage_meters.cpp -> legacy_session_and_transport include msdp_mode.h
 damage_meters.cpp -> legacy_session_and_transport include platdef.h
