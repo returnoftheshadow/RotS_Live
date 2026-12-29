@@ -18,6 +18,7 @@
 #include "protos.h"
 #include "script.h"
 #include "structs.h"
+#include "unsuitable_status.h"
 #include "utils.h"
 #include "zone.h"
 
@@ -1210,18 +1211,21 @@ void shape_center_proto(struct char_data* ch, char* arg)
                     ->editflag
                     = proto_chain[5];
             break;
-        case 6:
+        case 6: {
+            const long old_statuses = mob->specials.affected_by;
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE))
                 send_to_char("   1 INFRA          9 INVIS         18 FLYING\n\r"
                              "   2 SNEAK         10 MOONVISION    25 EVASION\n\r"
                              "   8 TWO-HANDED    13 BREATHE       29 CONCENTR\n\r\n\r",
                     ch);
             DIGITCHANGEL("AFFECTS: pN sets bit N, mN clears it, e.g. p1 p7 m2", mob->specials.affected_by);
+            send_to_char(unsuitable_status::mob_warning(old_statuses, mob->specials.affected_by).c_str(), ch);
             if (IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_CHAIN))
                 SHAPE_PROTO(ch)
                     ->editflag
                     = proto_chain[6];
             break;
+        }
         case 7:
             DIGITCHANGE("ALIGNMENT -1000 to 1000 (good >= 100, evil <= -100)\n\r  (-N sets negative)", mob->specials2.alignment)
             string_to_negative_value(arg, &mob->specials2.alignment);

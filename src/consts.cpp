@@ -1955,7 +1955,8 @@ char* exit_bits[] = { "DOOR", "CLOSED", "LOCKED", "NOFLEE", "LOCKED", "NOPICK",
 //     "\n"
 //  };
 
-// const
+// const. The AFF_ statuses by number (structs.h); unsuitable_status.h lists those builders should not
+// set, and must be updated with this.
 char* affected_bits[] = { "SENSE",
     "INFRA",
     "SNEAK",

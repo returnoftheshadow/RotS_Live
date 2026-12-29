@@ -238,14 +238,14 @@ Copy values from similar objects with `/50` when in doubt.
 - `/19` takes at most **two** `(location modifier)` pairs. `location` is an
   `APPLY_*` code from the table below.
 - For `APPLY_BITVECTOR` (location `28`), `modifier` is the bit number from the
-  affect-bit table (e.g. `0` detect hidden, `7` sanctuary).
+  affect-bit table (e.g. `4` detect magic, `23` swim).
 - For `APPLY_SPELL` (location `27`), `modifier & 255` is the spell number
   (numbers of 128 and above are ignored). The old `256 * level + spell` form
   still parses, but the level part is never used.
 - Locations `30` (resistance) and `31` (vulnerability) take a bit number
   documented in `MAN SHAPE MOB 36`.
 - Test unusual combinations before shipping them, and ask an implementor
-  before granting powerful affects like sanctuary.
+  before granting powerful affects.
 
 The affect-bit reference:
 
@@ -254,35 +254,17 @@ The affect-bit reference:
 | 0 | AFF_DETECT_HIDDEN |
 | 1 | AFF_INFRARED |
 | 2 | AFF_SNEAK |
-| 3 | AFF_HIDE |
 | 4 | AFF_DETECT_MAGIC |
-| 5 | AFF_CHARM |
-| 6 | AFF_CURSE |
-| 7 | AFF_SANCTUARY |
-| 8 | AFF_TWOHANDED |
 | 9 | AFF_INVISIBLE |
 | 10 | AFF_MOONVISION |
-| 11 | AFF_POISON |
-| 12 | AFF_SHIELD |
 | 13 | BREATHE |
-| 14 | GROUP (unused) |
-| 15 | AFF_CONFUSE |
-| 16 | AFF_SLEEP |
-| 17 | AFF_BASH |
 | 18 | AFF_FLYING |
 | 19 | AFF_DETECT_INVISIBLE |
-| 20 | AFF_FEAR |
 | 21 | AFF_BLIND |
-| 22 | AFF_FOLLOW |
 | 23 | AFF_SWIM |
-| 24 | AFF_HUNT |
 | 25 | AFF_EVASION |
-| 26 | AFF_WAITING |
-| 27 | AFF_WAITWHEEL |
-| 28 | (unused) |
 | 29 | AFF_CONCENTRATION |
 | 30 | AFF_HAZE |
-| 31 | AFF_HALLUCINATE |
 
 Use the following `APPLY_*` codes when filling the `(location modifier)` pairs:
 
