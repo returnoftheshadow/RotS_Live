@@ -260,6 +260,11 @@ current_board_files.cpp -> legacy_session_and_transport include color.h # utils.
 current_board_files.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
 current_board_files.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
 current_board_files.cpp -> legacy_session_and_transport include protocol.h # utils.h, which declares log(), includes it
+current_mail_files.cpp -> legacy_session_and_transport include color.h # utils.h, which declares log(), includes it
+current_mail_files.cpp -> legacy_session_and_transport include interpre.h # db.h, which names the file, includes it
+current_mail_files.cpp -> legacy_session_and_transport include msdp_mode.h # utils.h, which declares log(), includes it
+current_mail_files.cpp -> legacy_session_and_transport include platdef.h # utils.h, which declares log(), includes it
+current_mail_files.cpp -> legacy_session_and_transport include protocol.h # utils.h, which declares log(), includes it
 graph.cpp -> legacy_gameplay_combat_magic include spells.h
 graph.cpp -> legacy_session_and_transport include color.h
 graph.cpp -> legacy_session_and_transport include comm.h
