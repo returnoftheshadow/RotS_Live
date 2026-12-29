@@ -14,6 +14,8 @@
 
 #include "structs.h" /* For the char_data structure */
 
+#include <string>
+
 // defines: 1-9: flow control, 10-29: triggers, 29- script commands
 
 inline constexpr int SCRIPT_BEGIN = 1; //  Marks the beginning of a block
@@ -165,6 +167,33 @@ inline constexpr int SCRIPT_PARAM_CH3_RANK = 314;
 inline constexpr int SCRIPT_PARAM_OB1_VNUM = 402;
 inline constexpr int SCRIPT_PARAM_OB2_VNUM = 502;
 inline constexpr int SCRIPT_PARAM_OB3_VNUM = 602;
+
+/* A number typed into a field that also takes a variable (the IF_INT_EQUAL, _LESS and _GREATER
+ * fields, and the two numbers of the SET_INT_ math commands) is stored plus SCRIPT_NUMBER_BASE, so that 110 is never read as ch1.level and 0 is never read
+ * as an empty field. In a world file a typed 31 is 1000000031. The limit keeps the stored value,
+ * and the span between any two typed ends of a SET_INT_RANDOM, inside an int. */
+inline constexpr int SCRIPT_NUMBER_BASE = 1000000000;
+inline constexpr int SCRIPT_NUMBER_LIMIT = 900000000;
+
+// Whether <param> is a stored typed number.
+constexpr bool is_script_typed_number(int param)
+{
+    return param >= SCRIPT_NUMBER_BASE - SCRIPT_NUMBER_LIMIT && param <= SCRIPT_NUMBER_BASE + SCRIPT_NUMBER_LIMIT;
+}
+// How <number>, from -SCRIPT_NUMBER_LIMIT to SCRIPT_NUMBER_LIMIT, is stored in a row.
+constexpr int script_typed_number(int number) { return SCRIPT_NUMBER_BASE + number; }
+
+// Whether <param> is a variable that holds a number: int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum.
+bool is_script_number_variable(int param);
+// Whether <param> is a variable that holds a room: rm1-3, chN.room.
+bool is_script_room_variable(int param);
+/* Whether <param> is a room vnum typed into a room field, which is stored as it is. The numbers
+ * that stand for a variable (102 is ch1.room) are never a typed room. */
+bool is_script_typed_room(int param);
+// The room field of a command that acts on a room, as an index into param[]; -1 for the others.
+int script_room_field(int command_type);
+// 1 if a script may write to this number variable, 0 if it is read only (chN.level, obN.vnum...).
+int is_int_param_writable(int param);
 
 // Returns the 0-based table index for script vnum `number`, or -1 if not found.
 int find_script_by_number(int number);

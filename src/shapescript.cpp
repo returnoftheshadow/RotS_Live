@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #include "ascii.h"
 #include "comm.h"
@@ -564,6 +565,27 @@ bool implement_script(struct char_data* ch)
     return true;
 }
 
+/* How a list line shows a number field: the variable's name or the typed number. "(null)" marks one
+ * that holds neither, where the script stops or the line does nothing. */
+static std::string number_field_text(int param)
+{
+    if (is_script_typed_number(param)) {
+        return std::to_string(param - SCRIPT_NUMBER_BASE);
+    }
+    const char* const name = get_param_text(param);
+    return name ? name : "(null)";
+}
+
+/* The same for a room field: the variable's name or the typed vnum. */
+static std::string room_field_text(int param)
+{
+    if (is_script_typed_room(param)) {
+        return std::to_string(param);
+    }
+    const char* const name = get_param_text(param);
+    return name ? name : "(null)";
+}
+
 /* Writes one command's listing line into the global buf. */
 static void format_command(const script_data* script)
 {
@@ -638,7 +660,7 @@ static void format_command(const script_data* script)
 
     case SCRIPT_ASSIGN_ROOM:
         sprintf(buf, "[%d] SYS ASSIGN_ROOM      vnum: %d assign to: %s, room: %s, int result: %s\n\r",
-            script->number, script->param[0], get_param_text(script->param[1]), get_param_text(script->param[2]), get_param_text(script->param[3]));
+            script->number, script->param[0], get_param_text(script->param[1]), room_field_text(script->param[2]).c_str(), get_param_text(script->param[3]));
         break;
 
     case SCRIPT_ASSIGN_STR:
@@ -651,8 +673,8 @@ static void format_command(const script_data* script)
         break;
 
     case SCRIPT_CHANGE_EXIT_TO:
-        sprintf(buf, "[%d] SYS CHANGE_EXIT_TO   room: %s, direction: %d, room to: %d (%s)\n\r", script->number,
-            get_param_text(script->param[0]), script->param[1], script->param[2], script->text);
+        sprintf(buf, "[%d] SYS CHANGE_EXIT_TO   room: %s, direction: %d, room to: %s (%s)\n\r", script->number,
+            room_field_text(script->param[0]).c_str(), script->param[1], room_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_COMMAND_NONE:
@@ -776,17 +798,17 @@ static void format_command(const script_data* script)
 
     case SCRIPT_IF_INT_EQUAL:
         sprintf(buf, "[%d] IF_INT_EQUAL:        compare: %s with %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            number_field_text(script->param[0]).c_str(), number_field_text(script->param[1]).c_str(), script->text);
         break;
 
     case SCRIPT_IF_INT_LESS:
         sprintf(buf, "[%d] IF_INT_LESS:         is %s less than %s? (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            number_field_text(script->param[0]).c_str(), number_field_text(script->param[1]).c_str(), script->text);
         break;
 
     case SCRIPT_IF_INT_GREATER:
         sprintf(buf, "[%d] IF_INT_GREATER:      is %s greater than %s? (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            number_field_text(script->param[0]).c_str(), number_field_text(script->param[1]).c_str(), script->text);
         break;
 
     case SCRIPT_IF_INT_TRUE:
@@ -806,7 +828,7 @@ static void format_command(const script_data* script)
 
     case SCRIPT_IF_ROOM_SUNLIT:
         sprintf(buf, "[%d] IF_ROOM_SUNLIT:      does %s have sun? (%s)\n\r", script->number,
-            get_param_text(script->param[0]), script->text);
+            room_field_text(script->param[0]).c_str(), script->text);
         break;
 
     case SCRIPT_IF_STR_CONTAINS:
@@ -847,7 +869,7 @@ static void format_command(const script_data* script)
 
     case SCRIPT_OBJ_FROM_ROOM:
         sprintf(buf, "[%d] SYS OBJ_FROM_ROOM    object: %s, room: %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            get_param_text(script->param[0]), room_field_text(script->param[1]).c_str(), script->text);
         break;
 
     case SCRIPT_OBJ_TO_CHAR:
@@ -857,7 +879,7 @@ static void format_command(const script_data* script)
 
     case SCRIPT_OBJ_TO_ROOM:
         sprintf(buf, "[%d] SYS OBJ_TO_ROOM      object: %s, room: %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            get_param_text(script->param[0]), room_field_text(script->param[1]).c_str(), script->text);
         break;
 
     case SCRIPT_PAGE_ZONE_MAP:
@@ -887,7 +909,7 @@ static void format_command(const script_data* script)
                      "%s"
                      " (%s)(%s)\n\r",
             script->number, script->text,
-            get_param_text(script->param[0]), get_param_text(script->param[1]));
+            room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]));
         break;
 
     case SCRIPT_SEND_TO_ROOM_X:
@@ -895,42 +917,42 @@ static void format_command(const script_data* script)
                      "%s"
                      " (%s, %s)\n\r",
             script->number, script->text,
-            get_param_text(script->param[0]), get_param_text(script->param[1]));
+            room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]));
         break;
 
     case SCRIPT_SET_EXIT_STATE:
         sprintf(buf, "[%d] SYS SET_EXIT_STATE   room: %s, direction: %d, state: %d\n\r", script->number,
-            get_param_text(script->param[2]), script->param[0], script->param[1]);
+            room_field_text(script->param[2]).c_str(), script->param[0], script->param[1]);
         break;
 
     case SCRIPT_SET_INT_DIV:
         sprintf(buf, "[%d] SYS SET_INT_DIV      %s = %s divided by %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]),
-            get_param_text(script->param[2]), script->text);
+            get_param_text(script->param[0]), number_field_text(script->param[1]).c_str(),
+            number_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_SET_INT_MULT:
         sprintf(buf, "[%d] SYS SET_INT_MULT     %s = %s multiplied by %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]),
-            get_param_text(script->param[2]), script->text);
+            get_param_text(script->param[0]), number_field_text(script->param[1]).c_str(),
+            number_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_SET_INT_RANDOM:
         sprintf(buf, "[%d] SYS SET_INT_RANDOM   %s = random number between %s and %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]),
-            get_param_text(script->param[2]), script->text);
+            get_param_text(script->param[0]), number_field_text(script->param[1]).c_str(),
+            number_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_SET_INT_SUB:
         sprintf(buf, "[%d] SYS SET_INT_SUB      %s = %s minus %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]),
-            get_param_text(script->param[2]), script->text);
+            get_param_text(script->param[0]), number_field_text(script->param[1]).c_str(),
+            number_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_SET_INT_SUM:
         sprintf(buf, "[%d] SYS SET_INT_SUM      %s = %s plus %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]),
-            get_param_text(script->param[2]), script->text);
+            get_param_text(script->param[0]), number_field_text(script->param[1]).c_str(),
+            number_field_text(script->param[2]).c_str(), script->text);
         break;
 
     case SCRIPT_SET_INT_WAR_STATUS:
@@ -943,18 +965,18 @@ static void format_command(const script_data* script)
         break;
 
     case SCRIPT_TELEPORT_CHAR:
-        sprintf(buf, "[%d] SYS TELEPORT_CHAR    to room: %d, character: %s (%s)\n\r", script->number,
-            script->param[0], get_param_text(script->param[1]), script->text);
+        sprintf(buf, "[%d] SYS TELEPORT_CHAR    to room: %s, character: %s (%s)\n\r", script->number,
+            room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]), script->text);
         break;
 
     case SCRIPT_TELEPORT_CHAR_X:
-        sprintf(buf, "[%d] SYS TELEPORT_CHAR_X  to room: %d, character: %s (%s)\n\r", script->number,
-            script->param[0], get_param_text(script->param[1]), script->text);
+        sprintf(buf, "[%d] SYS TELEPORT_CHAR_X  to room: %s, character: %s (%s)\n\r", script->number,
+            room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]), script->text);
         break;
 
     case SCRIPT_TELEPORT_CHAR_XL:
         sprintf(buf, "[%d] SYS TELEPORT_CHAR_XL room of: %s, character: %s (%s)\n\r", script->number,
-            get_param_text(script->param[0]), get_param_text(script->param[1]), script->text);
+            room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]), script->text);
         break;
 
     default:
@@ -1445,7 +1467,9 @@ static bool script_message_percent_ok(const char* text)
 /* Parameter prompts.  kinds has one letter per value, stored from
  * param[first]: 'v' a variable (ch1, ob2, int1, ch1.room...), 's' a writable
  * text variable (str1-3, obN.name), 'n' a typed number (vnum, slot, pulses),
- * 'o' an object variable (ob1-3), 'i' a typed vnum, int1-3 or obN.vnum. */
+ * 'o' an object variable (ob1-3), 'i' a typed vnum, int1-3 or obN.vnum, 'm' a typed number or a
+ * number variable (int1-3, ch1.level...), 'w' the result of a math command (int1-3, chN.hit),
+ * 'r' a typed room vnum or a room variable (rm1, ch1.room). */
 static void script_show_params(const struct char_data* ch, const char* label, int first, const char* kinds)
 {
     char buf[1200], *p;
@@ -1455,6 +1479,14 @@ static void script_show_params(const struct char_data* ch, const char* label, in
     p = buf + sprintf(buf, "Enter %s\n\rCurrent:", label);
     for (i = 0; kinds[i]; i++) {
         v = SHAPE_SCRIPT(ch)->script->param[first + i];
+        if (kinds[i] == 'm' && is_script_typed_number(v)) {
+            p += sprintf(p, " %d", v - SCRIPT_NUMBER_BASE);
+            continue;
+        }
+        if (kinds[i] == 'm' && !v) {
+            p += sprintf(p, " (unset)"); /* a typed 0 shows as 0 */
+            continue;
+        }
         name = (kinds[i] != 'n') ? get_param_text(v) : 0;
         if (name)
             p += sprintf(p, " %s", name);
@@ -1474,6 +1506,58 @@ static bool script_is_number_word(const char* w)
     for (; *w; w++)
         if (!isdigit(*w))
             return false;
+    return true;
+}
+
+/* Reads one word of an answer for a field of kind 'm', 'w' or 'r' into <out_value>, as the row
+ * stores it. False, with the builder told why, when the field does not take it. */
+static bool script_read_operand(const struct char_data* ch, char kind, const char* word, int variable, int& out_value)
+{
+    out_value = variable;
+    if (kind == 'm') {
+        if (is_script_number_variable(variable)) {
+            return true;
+        }
+        if (variable || !script_is_number_word(word)) {
+            send_to_char("Must be a number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                         "obN.vnum. dropped.\n\r",
+                ch);
+            return false;
+        }
+        const long number = strtol(word, nullptr, 10); /* an answer too long for a long stops at its end */
+        if (number < -SCRIPT_NUMBER_LIMIT || number > SCRIPT_NUMBER_LIMIT) {
+            send_to_char("Numbers go from -900000000 to 900000000. dropped.\n\r", ch);
+            return false;
+        }
+        out_value = script_typed_number(static_cast<int>(number));
+        return true;
+    }
+    if (kind == 'w') {
+        if (is_script_number_variable(variable) && is_int_param_writable(variable)) {
+            return true;
+        }
+        send_to_char("The result must be int1-3 or chN.hit. dropped.\n\r", ch);
+        return false;
+    }
+    if (is_script_room_variable(variable)) {
+        return true;
+    }
+    if (variable || !script_is_number_word(word)) {
+        send_to_char("Must be a room vnum, rm1 or chN.room. dropped.\n\r", ch);
+        return false;
+    }
+    const long room = strtol(word, nullptr, 10);
+    if (room < 0 || room > SCRIPT_NUMBER_LIMIT) {
+        send_to_char("Must be a room vnum, rm1 or chN.room. dropped.\n\r", ch);
+        return false;
+    }
+    if (const char* const name = get_param_text(static_cast<int>(room))) {
+        char refusal[120];
+        snprintf(refusal, sizeof(refusal), "Room %ld cannot be used: that number means %s. dropped.\n\r", room, name);
+        send_to_char(refusal, ch);
+        return false;
+    }
+    out_value = static_cast<int>(room); /* 0 empties the field */
     return true;
 }
 
@@ -1500,7 +1584,11 @@ static int script_read_params(const struct char_data* ch, char* arg, int first, 
         word[len] = 0;
         strcpy(lookup, word); /* get_parameter uppercases what it is given */
         v = get_parameter(lookup);
-        if (kinds[i] == 'n') {
+        if (kinds[i] == 'm' || kinds[i] == 'w' || kinds[i] == 'r') {
+            if (!script_read_operand(ch, kinds[i], word, v, v)) {
+                return -1;
+            }
+        } else if (kinds[i] == 'n') {
             if (!script_is_number_word(word)) {
                 sprintf(buf, "Not a number: %s - dropped.\n\r", word);
                 send_to_char(buf, ch);
@@ -1827,8 +1915,9 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_ASSIGN_ROOM:
                 SCRIPTPARAMS("ASSIGN_ROOM: obj-vnum object-var room count  e.g. 5400 ob1 ch1.room int1\n\r"
-                             "  (count = int1-3: how many lie there)",
-                    0, "nvvv");
+                             "  (room = a room vnum, rm1 or chN.room;\n\r"
+                             "   count = int1-3: how many lie there)",
+                    0, "nvrv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 0;
@@ -1848,9 +1937,10 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_CHANGE_EXIT_TO:
-                SCRIPTPARAMS("CHANGE_EXIT_TO: room direction destination-vnum  e.g. ch1.room 0 1120\n\r"
-                             "  (0 n, 1 e, 2 s, 3 w, 4 u, 5 d; the exit must already exist)",
-                    0, "vnn");
+                SCRIPTPARAMS("CHANGE_EXIT_TO: room direction destination  e.g. ch1.room 0 1120\n\r"
+                             "  (0 n, 1 e, 2 s, 3 w, 4 u, 5 d; the exit must already exist;\n\r"
+                             "   each room = a room vnum, rm1 or chN.room)",
+                    0, "rnr");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2017,39 +2107,39 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_IF_INT_EQUAL:
-                SCRIPTPARAMS("IF_INT_EQUAL: left right (is left = right?)  e.g. int1 ch1.level\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
-                             "   the result must be int1-3 or chN.hit)"
+                SCRIPTPARAMS("IF_INT_EQUAL: left right (is left = right?)  e.g. int1 31\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "   obN.vnum)"
                              "\n\r"
                              "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
-                    0, "vv");
+                    0, "mm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_IF_INT_LESS:
-                SCRIPTPARAMS("IF_INT_LESS: left right (is left < right?)  e.g. int1 ch1.level\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
-                             "   the result must be int1-3 or chN.hit)"
+                SCRIPTPARAMS("IF_INT_LESS: left right (is left < right?)  e.g. ch1.level 31\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "   obN.vnum)"
                              "\n\r"
                              "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
-                    0, "vv");
+                    0, "mm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_IF_INT_GREATER:
-                SCRIPTPARAMS("IF_INT_GREATER: left right (is left > right?)  e.g. int1 ch1.level\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
-                             "   the result must be int1-3 or chN.hit)"
+                SCRIPTPARAMS("IF_INT_GREATER: left right (is left > right?)  e.g. ch1.level 30\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "   obN.vnum)"
                              "\n\r"
                              "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
-                    0, "vv");
+                    0, "mm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2091,9 +2181,9 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_IF_ROOM_SUNLIT:
-                SCRIPTPARAMS("IF_ROOM_SUNLIT: room  e.g. ch1.room\n\r"
+                SCRIPTPARAMS("IF_ROOM_SUNLIT: room  e.g. ch1.room or 1120\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
-                    0, "v");
+                    0, "r");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2148,7 +2238,7 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_OBJ_FROM_ROOM:
-                SCRIPTPARAMS("OBJ_FROM_ROOM: object room  e.g. ob1 ch1.room", 0, "vv");
+                SCRIPTPARAMS("OBJ_FROM_ROOM: object room  e.g. ob1 ch1.room or ob1 1120", 0, "vr");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2162,7 +2252,7 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_OBJ_TO_ROOM:
-                SCRIPTPARAMS("OBJ_TO_ROOM: object room  e.g. ob1 ch1.room", 0, "vv");
+                SCRIPTPARAMS("OBJ_TO_ROOM: object room  e.g. ob1 ch1.room or ob1 1120", 0, "vr");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2199,8 +2289,8 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SEND_TO_ROOM:
                 SCRIPTPARAMS("SEND_TO_ROOM: room text-value(optional)  e.g. ch1.room ch1.name\n\r"
-                             "  (the message itself is asked for next)",
-                    0, "vv");
+                             "  (room = a room vnum, rm1 or chN.room; the message is asked for next)",
+                    0, "rv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2208,15 +2298,16 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SEND_TO_ROOM_X:
                 SCRIPTPARAMS("SEND_TO_ROOM_X: room hidden-from text-value(optional)\n\r"
-                             "  e.g. ch1.room ch1 ch1.name (the message itself is asked for next)",
-                    0, "vvv");
+                             "  e.g. ch1.room ch1 ch1.name\n\r"
+                             "  (room = a room vnum, rm1 or chN.room; the message is asked for next)",
+                    0, "rvv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_SET_EXIT_STATE:
-                SCRIPTPARAMS("SET_EXIT_STATE: room  e.g. ch1.room", 2, "v");
+                SCRIPTPARAMS("SET_EXIT_STATE: room  e.g. ch1.room or 1120", 2, "r");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 43;
@@ -2224,9 +2315,10 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_DIV:
                 SCRIPTPARAMS("SET_INT_DIV: result first second (result = first / second)\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  e.g. int1 ch1.hit 2\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
-                    0, "vvv");
+                    0, "wmm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2234,9 +2326,10 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_MULT:
                 SCRIPTPARAMS("SET_INT_MULT: result first second (result = first x second)\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  e.g. int1 int1 2\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
-                    0, "vvv");
+                    0, "wmm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2244,9 +2337,10 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_RANDOM:
                 SCRIPTPARAMS("SET_INT_RANDOM: result low high (a random number from low to high)\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  e.g. int3 1 100\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
-                    0, "vvv");
+                    0, "wmm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2254,19 +2348,20 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_SUB:
                 SCRIPTPARAMS("SET_INT_SUB: result first second (result = first - second)\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  e.g. ch1.hit ch1.hit 40\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
-                    0, "vvv");
+                    0, "wmm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_SET_INT_SUM:
-                SCRIPTPARAMS("SET_INT_SUM: result first second  e.g. int1 int2 ch1.level\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                SCRIPTPARAMS("SET_INT_SUM: result first second  e.g. int1 ch1.level 5\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
-                    0, "vvv");
+                    0, "wmm");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2290,23 +2385,24 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case SCRIPT_TELEPORT_CHAR:
-                SCRIPTPARAMS("TELEPORT_CHAR: room-vnum character  e.g. 1120 ch1\n\r"
-                             "  (room is a typed number; also moves NPC followers in the room)",
-                    0, "nv");
+                SCRIPTPARAMS("TELEPORT_CHAR: room character  e.g. 1120 ch1 or ch2.room ch1\n\r"
+                             "  (room = a room vnum, rm1 or chN.room;\n\r"
+                             "   also moves NPC followers in the room)",
+                    0, "rv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_TELEPORT_CHAR_X:
-                SCRIPTPARAMS("TELEPORT_CHAR_X: room-vnum character  e.g. 1120 ch1 (a typed number)", 0, "nv");
+                SCRIPTPARAMS("TELEPORT_CHAR_X: room character  e.g. 1120 ch1 or ch2.room ch1", 0, "rv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
                 break;
 
             case SCRIPT_TELEPORT_CHAR_XL:
-                SCRIPTPARAMS("TELEPORT_CHAR_XL: room character  e.g. ch2.room ch1", 0, "vv");
+                SCRIPTPARAMS("TELEPORT_CHAR_XL: room character  e.g. ch2.room ch1 or 1120 ch1", 0, "rv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;

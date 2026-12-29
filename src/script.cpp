@@ -10,6 +10,7 @@
 #include <cassert>
 #include <ctype.h>
 #include <fcntl.h>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,10 +103,20 @@ static const char* script_cmd_name(int command)
         return "equip char";
     case SCRIPT_LOAD_MOB:
         return "load mob";
+    case SCRIPT_IF_ROOM_SUNLIT:
+        return "if room sunlit";
     case SCRIPT_LOAD_OBJ:
         return "load obj";
+    case SCRIPT_OBJ_FROM_ROOM:
+        return "obj from room";
+    case SCRIPT_OBJ_TO_ROOM:
+        return "obj to room";
     case SCRIPT_RESTYLE_OBJ:
         return "restyle obj";
+    case SCRIPT_SEND_TO_ROOM:
+        return "send to room";
+    case SCRIPT_SEND_TO_ROOM_X:
+        return "send to room x";
     case SCRIPT_SET_EXIT_STATE:
         return "set exit state";
     case SCRIPT_TELEPORT_CHAR:
@@ -232,6 +243,10 @@ void check_script_vnums(int script_index, char_data* to)
 
     for (cmd = script_table[script_index].script; cmd; cmd = cmd->next) {
         check_script_ranges(script_index, cmd, to);
+        const int room_field = script_room_field(cmd->command_type);
+        if (room_field >= 0 && is_script_typed_room(cmd->param[room_field]) && real_room(cmd->param[room_field]) < 0) {
+            report_script_vnum(script_index, cmd, SREF_ROOM, cmd->param[room_field], to);
+        }
         switch (cmd->command_type) {
         case SCRIPT_LOAD_MOB:
             first = last = 0;
@@ -270,6 +285,9 @@ void check_script_vnums(int script_index, char_data* to)
         for (p = first; p <= last; p++) {
             if (!(v = cmd->param[p]))
                 continue;
+            if (kind == SREF_ROOM && is_script_room_variable(v)) {
+                continue; /* read when the line runs */
+            }
             found = (kind == SREF_MOB) ? real_mobile(v)
                 : (kind == SREF_OBJ)   ? real_object(v)
                                        : real_room(v);
@@ -730,6 +748,76 @@ bool is_restyle_target_param(int param)
     return false;
 }
 
+bool is_script_number_variable(int param)
+{
+    switch (param) {
+    case SCRIPT_PARAM_INT1:
+    case SCRIPT_PARAM_INT2:
+    case SCRIPT_PARAM_INT3:
+    case SCRIPT_PARAM_CH1_HIT:
+    case SCRIPT_PARAM_CH2_HIT:
+    case SCRIPT_PARAM_CH3_HIT:
+    case SCRIPT_PARAM_CH1_LEVEL:
+    case SCRIPT_PARAM_CH2_LEVEL:
+    case SCRIPT_PARAM_CH3_LEVEL:
+    case SCRIPT_PARAM_CH1_RACE:
+    case SCRIPT_PARAM_CH2_RACE:
+    case SCRIPT_PARAM_CH3_RACE:
+    case SCRIPT_PARAM_CH1_EXP:
+    case SCRIPT_PARAM_CH2_EXP:
+    case SCRIPT_PARAM_CH3_EXP:
+    case SCRIPT_PARAM_CH1_RANK:
+    case SCRIPT_PARAM_CH2_RANK:
+    case SCRIPT_PARAM_CH3_RANK:
+    case SCRIPT_PARAM_OB1_VNUM:
+    case SCRIPT_PARAM_OB2_VNUM:
+    case SCRIPT_PARAM_OB3_VNUM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool is_script_room_variable(int param)
+{
+    switch (param) {
+    case SCRIPT_PARAM_RM1:
+    case SCRIPT_PARAM_RM2:
+    case SCRIPT_PARAM_RM3:
+    case SCRIPT_PARAM_CH1_ROOM:
+    case SCRIPT_PARAM_CH2_ROOM:
+    case SCRIPT_PARAM_CH3_ROOM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool is_script_typed_room(int param)
+{
+    return param > 0 && !get_param_text(param);
+}
+
+int script_room_field(int command_type)
+{
+    switch (command_type) {
+    case SCRIPT_SEND_TO_ROOM:
+    case SCRIPT_SEND_TO_ROOM_X:
+    case SCRIPT_CHANGE_EXIT_TO:
+    case SCRIPT_IF_ROOM_SUNLIT:
+    case SCRIPT_TELEPORT_CHAR_XL:
+        return 0;
+    case SCRIPT_OBJ_TO_ROOM:
+    case SCRIPT_OBJ_FROM_ROOM:
+        return 1;
+    case SCRIPT_ASSIGN_ROOM:
+    case SCRIPT_SET_EXIT_STATE:
+        return 2;
+    default:
+        return -1;
+    }
+}
+
 /*
  * Return 0 if the script is not allowed to write to the
  * integer param.  For writable integer params, return 1.
@@ -832,28 +920,28 @@ void op_error(const struct info_script* info, int command)
 
 /*
  * Return the value of the binary operation denoted by
- * command on a and b.  I.e., if command is MULT, then
- * return a * b.
+ * command on first and second.  I.e., if command is MULT, then
+ * return first * second.
  */
-int int_binary_op(const struct info_script* info, int command, const int* a, const int* b)
+static int int_binary_op(const struct info_script* info, int command, int first, int second)
 {
     switch (command) {
     case SCRIPT_SET_INT_SUM:
-        return *a + *b;
+        return first + second;
     case SCRIPT_SET_INT_SUB:
-        return *a - *b;
+        return first - second;
     case SCRIPT_SET_INT_MULT:
-        return *a * *b;
+        return first * second;
     case SCRIPT_SET_INT_DIV:
-        if (*b != 0)
-            return *a / *b;
+        if (second != 0)
+            return first / second;
         else {
             vmudlog(BRF, "Script #%d tried to divide by 0.",
                 script_table[info->index].number);
             return 0;
         }
     case SCRIPT_SET_INT_RANDOM:
-        return number(*a, *b);
+        return number(first, second);
     default:
         op_error(info, command);
     }
@@ -1013,6 +1101,21 @@ int* get_int_param(int param, info_script* info)
     return NULL;
 }
 
+/* The number a field that takes a variable or a typed number stands for; nothing when the field is
+ * empty, or its variable is not a number or belongs to a character or object that is not set. Only
+ * for reading: a result is written with set_int_value, which knows no typed numbers. */
+static std::optional<int> read_script_number(int param, info_script* info)
+{
+    if (is_script_typed_number(param)) {
+        return param - SCRIPT_NUMBER_BASE;
+    }
+    const int* const variable = get_int_param(param, info);
+    if (!variable) {
+        return std::nullopt;
+    }
+    return *variable;
+}
+
 // Stores obj into info->ob[0..2] according to param (SCRIPT_PARAM_OB1..OB3).
 void assign_obj_param(int param, info_script* info, obj_data* obj)
 {
@@ -1059,7 +1162,8 @@ char_data* get_char_param(int param, const info_script* info)
     }
 }
 
-// Resolves a room parameter (rm1-3 or ch1-3.room) from info, or nullptr if unset/invalid.
+// Resolves a room parameter (rm1-3, ch1-3.room or a typed room vnum) from info, or nullptr if
+// unset/invalid. A typed vnum that names no room is reported with the line that is running.
 // Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking
 // in_room >= 0; world[NOWHERE] logs and falls back to room 0.
 room_data* get_room_param(int param, const info_script* info)
@@ -1088,8 +1192,37 @@ room_data* get_room_param(int param, const info_script* info)
         else
             return 0;
     default:
+        if (is_script_typed_room(param)) {
+            const int room = real_room(param);
+            if (room >= 0) {
+                return &world[room];
+            }
+            if (running_script_cmd) {
+                report_script_vnum(running_script_index, running_script_cmd, SREF_ROOM, param, 0);
+            }
+        }
         return 0;
     }
+}
+
+/* The place in world[] of the room a line moves someone, or leads an exit, to: a typed vnum or a
+ * room variable. NOWHERE, with the line reported, when there is no such room. */
+static int script_destination_room(int param, const info_script* info, const script_data* cmd)
+{
+    if (is_script_room_variable(param)) {
+        const room_data* const room = get_room_param(param, info);
+        if (!room) {
+            report_script_no_room(info->index, cmd);
+            return NOWHERE;
+        }
+        return real_room(room->number);
+    }
+    const int room = real_room(param);
+    if (room < 0) {
+        report_script_vnum(info->index, cmd, SREF_ROOM, param, 0);
+        return NOWHERE;
+    }
+    return room;
 }
 
 // Returns info->ob[0..2] for SCRIPT_PARAM_OB1..OB3, or nullptr otherwise.
@@ -1502,8 +1635,6 @@ static int run_script(struct info_script* info, struct script_data* position,
     int exit = FALSE;
     int x;
     int* ptrint;
-    int* ptrint2;
-    int* ptrint3;
     script_data* curr;
     char** wtxt = NULL;
     char* txt1 = 0;
@@ -1687,9 +1818,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_CHANGE_EXIT_TO:
             if (curr->param[0] && curr->param[2]) {
                 tmprm = get_room_param(curr->param[0], info);
-                tmpint = real_room(curr->param[2]);
-                if (tmpint == NOWHERE)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[2], 0);
+                tmpint = script_destination_room(curr->param[2], info, curr);
                 if (tmprm && (tmpint != NOWHERE)) {
                     /* The old check (-1 < dir < 6) was always true, and a
                      * missing exit is a null pointer: either one crashed. */
@@ -1946,12 +2075,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_EQUAL:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint == *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left == *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -1971,12 +2098,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_LESS:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint < *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left < *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -1996,12 +2121,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_GREATER:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint > *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left > *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -2177,8 +2300,6 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_LOAD_MOB:
             if (curr->param[0] && curr->param[1]) {
-                /* Its own variable: tmpint is read by later commands (see
-                 * TELEPORT_CHAR_XL), so the report must not change it. */
                 int rnum = real_mobile(curr->param[0]);
                 if (rnum < 0) {
                     // Reported here, the line loads nothing and the script goes on.
@@ -2195,7 +2316,6 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_LOAD_OBJ:
             if (curr->param[0] && curr->param[1]) {
-                /* Its own variable, for the same reason as SCRIPT_LOAD_MOB. */
                 int rnum = real_object(curr->param[0]);
                 if (rnum < 0)
                     report_script_vnum(info->index, curr, SREF_OBJ, curr->param[0], 0);
@@ -2353,11 +2473,11 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_SET_INT_SUB:
         case SCRIPT_SET_INT_MULT:
         case SCRIPT_SET_INT_DIV:
-        case SCRIPT_SET_INT_RANDOM:
-            ptrint2 = get_int_param(curr->param[1], info);
-            ptrint3 = get_int_param(curr->param[2], info);
-            if (ptrint2 != NULL && ptrint3 != NULL) {
-                x = int_binary_op(info, curr->command_type, ptrint2, ptrint3);
+        case SCRIPT_SET_INT_RANDOM: {
+            const std::optional<int> first = read_script_number(curr->param[1], info);
+            const std::optional<int> second = read_script_number(curr->param[2], info);
+            if (first && second) {
+                x = int_binary_op(info, curr->command_type, *first, *second);
                 set_int_value(info, curr->param[0], x);
             } else
                 vmudlog(BRF, "Two arguments required for binary integer "
@@ -2366,6 +2486,7 @@ static int run_script(struct info_script* info, struct script_data* position,
 
             curr = curr->next;
             break;
+        }
 
         /*
          * This is technically a unary op--however, it sets the
@@ -2391,9 +2512,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmpint = real_room(curr->param[0]);
-                if (tmpint < 0)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[0], 0);
+                tmpint = script_destination_room(curr->param[0], info, curr);
                 if ((tmpch) && (tmpint > -1)) {
                     if (IS_RIDING(tmpch))
                         stop_riding(tmpch);
@@ -2416,9 +2535,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR_X:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmpint = real_room(curr->param[0]);
-                if (tmpint < 0)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[0], 0);
+                tmpint = script_destination_room(curr->param[0], info, curr);
                 if ((tmpch) && (tmpint > -1)) {
                     if (IS_RIDING(tmpch))
                         stop_riding(tmpch);
@@ -2432,15 +2549,14 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR_XL:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmprm = get_room_param(curr->param[0], info);
-                // Bug: tests (tmpint > -1) without setting tmpint in this case, reading an
-                // uninitialized or stale value.
-                if ((tmpch) && (tmpint > -1)) {
-                    /* Crash guard only: a missing room was a null pointer.
-                     * The tmpint test above is left exactly as it was. */
-                    if (!tmprm)
-                        report_script_no_room(info->index, curr);
-                    else {
+                if (tmpch) {
+                    tmprm = get_room_param(curr->param[0], info);
+                    if (!tmprm) {
+                        /* get_room_param has reported a typed room itself. */
+                        if (!is_script_typed_room(curr->param[0])) {
+                            report_script_no_room(info->index, curr);
+                        }
+                    } else {
                         if (IS_RIDING(tmpch)) {
                             stop_riding(tmpch);
                         }

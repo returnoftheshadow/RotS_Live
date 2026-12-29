@@ -92,6 +92,13 @@ Current: ch1 ch2 ob1   (blank = keep)
 - Positions that take a typed number (a vnum, an equipment slot, a direction,
   a pulse count, a zone number) refuse variable words: `Not a number: rm1 -
   dropped.` (Typing `rm1` there used to store its code, 700, as the number.)
+- The two fields of `IF_INT_EQUAL`, `IF_INT_LESS` and `IF_INT_GREATER`, and the
+  two numbers of the `SET_INT_*` math commands, take a typed number (from
+  -900000000 to 900000000) or a number variable. Anything else is refused. The
+  result of a math command must be `int1`-`int3` or `chN.hit`.
+- Room fields take a typed room vnum or a room variable (`chN.room`, `rm1`). The
+  numbers that stand for a variable cannot be typed as a room: `Room 102 cannot
+  be used: that number means ch1.room. dropped.`
 - `ASSIGN_STR` only accepts `str1`-`str3` or `obN.name`
   (`Must be str1-3 or obN.name. dropped.`).
 - `RESTYLE_OBJ` only accepts `ob1`-`ob3` as the object (`Must be ob1, ob2
@@ -118,6 +125,12 @@ Each entry in a `.scr` file looks like:
 ```
 
 `999` marks the end of one script; `#99999` marks the end of the file.
+
+A number typed in place of a number variable (in the `IF_INT_*` comparisons and
+the `SET_INT_*` math commands) is saved plus 1000000000, so 31 is `1000000031`
+and -1 is `999999999`. That way a typed 110 is not taken for `ch1.level`, whose
+code is 110, nor a typed 0 for an empty field. Typed vnums, and the value of
+`SET_INT_VALUE`, are saved as they are.
 
 ## Attaching scripts to mobiles
 
@@ -193,10 +206,10 @@ noted earlier.
 |---------|-------------|
 | `BEGIN` / `END` | Mark blocks controlled by IF commands. |
 | `END_ELSE_BEGIN` | Chain an `else` block after a `BEGIN` block. (Do not nest due to known bug.) |
-| `IF_INT_EQUAL`, `IF_INT_LESS`, `IF_INT_GREATER`, `IF_INT_TRUE`, `IF_INT_FALSE` | Compare integer variables and execute the next block only if conditions match. |
+| `IF_INT_EQUAL`, `IF_INT_LESS`, `IF_INT_GREATER`, `IF_INT_TRUE`, `IF_INT_FALSE` | Compare integers and execute the next block only if conditions match. `EQUAL`, `LESS` and `GREATER` take two values, each a typed number or a variable (`ch1.level 31`); `TRUE` and `FALSE` take one variable. |
 | `IF_STR_EQUAL`, `IF_STR_CONTAINS` | Compare a text variable with text typed in the row. `IF_STR_EQUAL` ignores case. `IF_STR_CONTAINS` uppercases the variable first, so type the text in CAPITALS. |
 | `IF_IS_NPC` | Check whether a character variable refers to an NPC. |
-| `IF_ROOM_SUNLIT` | Test whether a room (e.g. `ch1.room`) is currently lit by the sun. |
+| `IF_ROOM_SUNLIT` | Test whether a room (a vnum or e.g. `ch1.room`) is currently lit by the sun. |
 | `ABORT` | Stop execution and return `TRUE`. |
 | `RETURN_FALSE` | Stop execution and return `FALSE`. Used to suppress default behaviour (e.g., block entry, cancel damage). |
 | `DO_WAIT` | `ch1` waits N pulses (4 pulses = 1 second), then the script goes on from the next row. When it resumes only `ch1` is set again; every other variable is empty, so refetch anything you need. In object scripts `ch1` (the player) waits and the rest of the script does not run. |
@@ -233,7 +246,7 @@ noted earlier.
 | `ASSIGN_INV` / `ASSIGN_ROOM` | Locate an object by vnum in a character’s inventory or a room. `ASSIGN_INV` also looks inside the first carried container. The result integer (`int1`-`int3`) gets the **count** of top-level copies, not 1/0, so an item found only inside a container is assigned but counts 0. |
 | `ASSIGN_EQ` | Fetch an object from a specific equipment slot (see Equipment table below). |
 | `SET_INT_VALUE` | Set a variable (`int1`-`int3` or `chN.hit`) to a typed number. |
-| `SET_INT_SUM`, `SET_INT_SUB`, `SET_INT_MULT`, `SET_INT_DIV`, `SET_INT_RANDOM` | `result = first op second`. The two operands must be integer variables (`int1`-`int3`, `chN.level/.hit/.race/.exp/.rank`, `obN.vnum`); a typed number does not work. The result must be `int1`-`int3` or `chN.hit`. Dividing by 0 gives 0. Use with caution when targeting live character stats. |
+| `SET_INT_SUM`, `SET_INT_SUB`, `SET_INT_MULT`, `SET_INT_DIV`, `SET_INT_RANDOM` | `result = first op second`. Each operand is a typed number or an integer variable (`int1`-`int3`, `chN.level/.hit/.race/.exp/.rank`, `obN.vnum`): `SET_INT_RANDOM int3 1 100`. The result must be `int1`-`int3` or `chN.hit`. Dividing by 0 gives 0. Use with caution when targeting live character stats. |
 | `SET_INT_WAR_STATUS` | Store fame-war state in an integer (1 if whities lead, -1 darkies lead, 0 tie). |
 | `SET_EXIT_STATE` | Open/close/lock a door (state 0=open, 1=closed, 2=closed+locked). Automatically mirrors to the reverse exit and sends default messages. Any direction 0-5 works, including north (0). |
 | `CHANGE_EXIT_TO` | Change an exit’s destination room. The exit must already exist; a room with no exit in that direction is reported and the line is skipped. |
@@ -244,7 +257,7 @@ noted earlier.
 |---------|-------------|
 | `OBJ_FROM_CHAR` / `OBJ_FROM_ROOM` | Remove an object from a character or room (no destination), only if it is carried by that character / lying in that room. Combine with `OBJ_TO_*` to teleport items. |
 | `OBJ_TO_CHAR` / `OBJ_TO_ROOM` | Place an object in inventory or the room contents. The object should be nowhere (just loaded, or removed with `OBJ_FROM_*`). |
-| `TELEPORT_CHAR`, `TELEPORT_CHAR_X`, `TELEPORT_CHAR_XL` | Move characters between rooms. `TELEPORT_CHAR` and `_X` take a typed room vnum; `TELEPORT_CHAR_XL` takes a room variable (`chN.room`). `TELEPORT_CHAR` also moves NPC followers in the same room. These commands do **not** send messages; scripts must narrate arrivals/departures. If the `TELEPORT_CHAR_XL` room is not set (an unset room variable, or the room of an unset character) it is reported and the line is skipped. |
+| `TELEPORT_CHAR`, `TELEPORT_CHAR_X`, `TELEPORT_CHAR_XL` | Move characters between rooms. All three take a typed room vnum or a room variable (`chN.room`); `_X` and `_XL` do the same thing. `TELEPORT_CHAR` also moves NPC followers in the same room. These commands do **not** send messages; scripts must narrate arrivals/departures. If the room is not set (an unset room variable, or the room of an unset character) it is reported and the line is skipped. |
 | `RAW_KILL` | Kill a character immediately (silent corpse). Ensure your script handles messaging and loot placement if needed. |
 | `GAIN_EXP` | Adjust experience (positive or negative). Handles level-up/level-loss automatically. |
 | `PAGE_ZONE_MAP` | Show the shaped zone map to a character (handy for maze hints). The zone is a number (room vnum / 100). |
@@ -306,7 +319,7 @@ SCRIPT ERROR: script #2212, line 14 (load mob): mobile vnum 31099 not found
 ```
 
 - **Vnum not found** (`load mob`, `load obj`, `equip char`, `assign inv`,
-  `assign room`, `teleport`, `teleport x`, `change exit to`): reported at boot,
+  `assign room`, and a typed room in any command that takes one): reported at boot,
   on `/implement` (shown to the builder directly as well), and every time the
   line runs. The line still runs as it always did -- the message only tells
   you it is wrong.
@@ -316,8 +329,8 @@ SCRIPT ERROR: script #2212, line 14 (load mob): mobile vnum 31099 not found
   the line is skipped.
 - **`(change exit to): room R has no exit D`**: the room has no exit in that
   direction (or the direction is not 0-5). The line is skipped.
-- **`(teleport xl): room not found`**: the room parameter is not set. The line
-  is skipped.
+- **`(teleport): room not found`** (also `teleport x`, `teleport xl`, `change exit
+  to`): the room variable is not set. The line is skipped.
 - **`line N: negative room lookup`**: something the line set off looked up a
   room that does not exist.
 
@@ -393,8 +406,7 @@ exists in-world, then gifts it to the visitor.
 
 ```
 TRIGGER: ON_BEFORE_ENTER ()
-SET_INT_VALUE int1 11          ; RACE_URUK
-IF_INT_EQUAL ch2.race int1
+IF_INT_EQUAL ch2.race 11       ; RACE_URUK
 BEGIN
     SEND_TO_CHAR `Orcs are not welcome in here.` ch2
     RETURN_FALSE                 ; block entry
@@ -411,8 +423,7 @@ unless a condition passes.
 
 ```
 TRIGGER: ON_DAMAGE ()
-SET_INT_VALUE int2 50
-IF_INT_LESS ch2.level int2
+IF_INT_LESS ch2.level 50
 BEGIN
     SEND_TO_CHAR `The blade fizzles before it harms you.` ch1
     SEND_TO_ROOM_X `The cursed sword fizzles.` ch1.room ch1
@@ -550,16 +561,14 @@ Breakdown:
 
 ```
 TRIGGER: ON_DAMAGE ()        ; on the boss: ch1 = the boss (being hit), ch2 = attacker
-SET_INT_VALUE int1 200
-IF_INT_LESS ch1.hit int1                   ; boss below 200 hit points
+IF_INT_LESS ch1.hit 200                    ; boss below 200 hit points
 BEGIN
     SEND_TO_ROOM `The shaman screams for aid!` ch1.room
     LOAD_MOB 14012 -> ch3                  ; summon an add
     TELEPORT_CHAR_XL ch1.room ch3
     DO_SAY `Protect the master!` (ch3)(null)
 END
-SET_INT_VALUE int1 50
-IF_INT_LESS ch1.hit int1
+IF_INT_LESS ch1.hit 50
 BEGIN
     SEND_TO_ROOM `Dark flames erupt from the shaman.` ch1.room
     SET_INT_VALUE ch2.hit 1                ; drop the attacker to 1 HP
@@ -567,8 +576,7 @@ END
 ```
 
 Breakdown:
-1. Comparisons need two integer variables, so the threshold goes into `int1`
-   first (`IF_INT_LESS ch1.hit 200` would stop the script).
+1. Each threshold is typed straight into its comparison.
 2. Below 200 hit points the boss summons a helper mob into its room. Nothing
    remembers that it already did so — scripts keep no state between runs, and
    there is no `maxhit` field or `int4` — so it summons on every hit while

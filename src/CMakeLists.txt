@@ -258,6 +258,7 @@ set(ROTS_TEST_SOURCES
     tests/sprintbit_tests.cpp
     tests/script_flow_tests.cpp
     tests/script_command_tests.cpp
+    tests/script_operand_tests.cpp
     tests/object_trigger_extract_tests.cpp
     tests/character_trigger_extract_tests.cpp
     tests/freed_watch_tests.cpp

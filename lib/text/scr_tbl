@@ -624,7 +624,8 @@ Argument 1:
 Argument 2:
     An obx variable to store the object in, if it is found.
 Argument 3:
-    The room to search: rm1 or a chx.room (e.g. ch1.room).
+    The room to search: a room vnum, rm1 or a chx.room
+    (e.g. 1120 or ch1.room).
 Argument 4:
     An intx variable.  It is set to how many copies lie in
     the room (0 if none).
@@ -646,8 +647,8 @@ SEE ALSO: COMMANDS "COMMAND LIST"
 #
 CHANGE_EXIT_TO
 
-Change the room which an exit leads to.  The room is a
-variable (e.g. ch1.room), the exit is an integer.  See MAN
+Change the room which an exit leads to.  Each room is a typed
+vnum or a variable (e.g. ch1.room), the exit is an integer.  See MAN
 SCRIPT EXITS to see which integers correspond to which
 exits.  The exit must already exist.
 
@@ -656,7 +657,7 @@ Argument 1:
 Argument 2:
     The direction of the exit as an integer.
 Argument 3:
-    The vnum of the room the exit should lead to.
+    The room the exit should lead to.
 
 SEE ALSO: COMMANDS "COMMAND LIST" EXITS
 #
@@ -877,8 +878,8 @@ IF_INT_EQUAL - compares one integer with another. If they are equal the next
 command is executed, if not it is skipped. Use BEGIN as the next command to
 mark the beginning of a block of commands and END to mark their end. The
 script will skip the whole block if the integers are not equal.
-- Parameters: two integer VARIABLES (eg int1, ch1.hit, ch1.race...).
-  A typed number stops the script: put it in an intx with SET_INT_VALUE.
+- Parameters: two integers, each a typed number or a variable (eg int1,
+  ch1.hit, ch1.race...).  For example, ch1.level 31.
 
 
 IF_INT_LESS - compares two integers to see if one is less than the other.
@@ -900,7 +901,7 @@ IF_IS_NPC - if the character is an npc the next command is executed
 
 
 IF_ROOM_SUNLIT - if the room is lit by the sun the next command is executed
-- Parameters: room (ch1.room)
+- Parameters: a room vnum or a room variable (e.g. 1120 or ch1.room)
 
 
 IF_STR_CONTAINS - if a text variable contains the specified text the
@@ -939,7 +940,7 @@ OBJ_FROM_ROOM - removes an object from the contents of a room and puts it into
 obj_to_room or obj_to_char to move an object from a room into a character's
 inventory or into another room).
 - Parameters: ob1, ob2, ob3 - object to remove
-the room it is in (rm1 or chx.room); nothing happens if the object
+the room it is in (a vnum, rm1 or chx.room); nothing happens if the object
 is not in that room
 
 
@@ -951,7 +952,7 @@ ch1, ch2, ch3 - which inventory to move to
 
 OBJ_TO_ROOM - as obj_to_char except the object is placed in a room's contents
 - Parameters: ob1, ob2, ob3
-the room (rm1 or chx.room)
+the room (a vnum, rm1 or chx.room)
 
 
 PAGE_ZONE_MAP - sends a zone map (as shaped by an immortal) to a character
@@ -983,12 +984,12 @@ Any text field to be inserted via %s (optional)
 
 
 SEND_TO_ROOM - send text to room (MESSAGE as for SEND_TO_CHAR)
-- Parameters: the room to send the text to (rm1 or chx.room)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
 Any text field to be inserted via %s (optional)
 
 
 SEND_TO_ROOM_X - send text to room except ch
-- Parameters: the room to send the text to (rm1 or chx.room)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character who is not to receive the text; required)
 Any text field to be inserted via %s (optional)
 
@@ -996,17 +997,19 @@ Any text field to be inserted via %s (optional)
 SET_EXIT_STATE - change exits (open, closed, locked) This command sends
 messages to the room(s) concerned and also deals with the "other side" of the
 door as in zone files.
-- Parameters: the room with the exits (rm1 or chx.room), then
+- Parameters: the room with the exits (a vnum, rm1 or chx.room), then
 exit direction (0-5) and exit state (0 open, 1 closed, 2 locked)
 
 SET_INT_SUM - assigns the sum of two integers to an integer. For example, entering as values: ch1.hit ch1.hit int1 will add the value of int1 to ch1.hit; entering ch1.hit ch2.hit ch3.hit will make ch1's hit points equal to the sum of ch2 and ch3 (not very useful... ).
 - Parameters: integers: the int to assign to, and the two integers to sum.
-All three must be variables; a typed number does not work.  The result
-must be int1-3 or chx.hit.
+The two integers can be typed numbers or variables: int1 int1 5 adds 5
+to int1.  The result must be int1-3 or chx.hit.
 
 SET_INT_DIV - as above, except the 2nd integer is divided by the 3rd
 
-SET_INT_RANDOM - as above, except the 1st integer is set to a random number between the 2nd and 3rd
+SET_INT_RANDOM - as above, except the 1st integer is set to a random number
+between the 2nd and 3rd.  For example, int3 1 100 sets int3 to a number from
+1 to 100.
 
 SET_INT_SUB - as above, except the 3rd integer is subtracted from the 2nd
 
@@ -1024,16 +1027,17 @@ SET_INT_WAR_STATUS - set an integer to the state of the fame war:
 TELEPORT_CHAR - take a character and its npc followers in the same room and
 move them to another room. NB no messages are sent to the rooms - the script
 must handle messages.
-- Parameters: vnum of room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 
 TELEPORT_CHAR_X - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: vnum of room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 TELEPORT_CHAR_XL - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: chX.room as room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room); the same as
+  TELEPORT_CHAR_X
 ch1, ch2, ch3 (the character to move)
 #
 RESTYLE_OBJ
