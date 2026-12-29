@@ -462,7 +462,8 @@ protected:
         }
         std::vector<std::string> lines;
         for (std::size_t start = 0; start < text.size();) {
-            const std::size_t end = text.find('\n', start);
+            // A worker that dies while writing leaves a last line without its end.
+            const std::size_t end = std::min(text.find('\n', start), text.size());
             lines.push_back(text.substr(start, end - start));
             start = end + 1;
         }

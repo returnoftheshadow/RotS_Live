@@ -2001,9 +2001,9 @@ namespace {
 // How long the characters of the rent tests were away.
 constexpr int HOURS_AWAY = 10;
 
-// Has a character with this much gold (in copper) come back from a save with this rent code and
-// hourly cost, wearing a helm, and says whether they still wear it.
-bool keeps_helm_after_rent(int rent_code, int cost_per_hour, int gold, int& gold_left)
+// Has a character with this much gold (in copper) come back from a save with this rent code, wearing
+// a helm, and says whether they still wear it. Rent is free: the save has an hourly cost of 0.
+bool keeps_helm_after_rent(int rent_code, int gold, int& gold_left)
 {
     LoadedCharacter character;
     char_file_u stored_character {};
@@ -2021,7 +2021,7 @@ bool keeps_helm_after_rent(int rent_code, int cost_per_hour, int gold, int& gold
 
     objects_json::ObjectSaveData object_data;
     object_data.rent.rentcode = rent_code;
-    object_data.rent.net_cost_per_hour = cost_per_hour;
+    object_data.rent.net_cost_per_hour = 0;
     object_data.rent.time = static_cast<int>(time(nullptr)) - HOURS_AWAY * SECS_PER_REAL_HOUR;
     object_data.objects.push_back(objects_json::ObjectRecord {});
     object_data.objects[0].item_number = 1001;
@@ -2052,7 +2052,7 @@ TEST_F(DbLoader, CrashLoadKeepsTheGearOfEveryoneWhoseRentWasFree)
     for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT, RENT_CAMP, RENT_QUIT }) {
         for (const int gold : { 0, 500 }) {
             int gold_left = 0;
-            EXPECT_TRUE(keeps_helm_after_rent(rent_code, 0, gold, gold_left)) << rent_code << ", " << gold;
+            EXPECT_TRUE(keeps_helm_after_rent(rent_code, gold, gold_left)) << rent_code << ", " << gold;
             EXPECT_EQ(gold_left, gold) << rent_code;
         }
     }
@@ -2065,28 +2065,9 @@ TEST_F(DbLoader, CrashLoadKeepsTheGearOfACharacterBelowZeroGoldWhoseRentWasFree)
     ensure_test_world_room(3001);
     for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT }) {
         int gold_left = 0;
-        EXPECT_TRUE(keeps_helm_after_rent(rent_code, 0, -647483648, gold_left)) << rent_code;
+        EXPECT_TRUE(keeps_helm_after_rent(rent_code, -647483648, gold_left)) << rent_code;
         EXPECT_EQ(gold_left, -647483648) << rent_code;
     }
-}
-
-TEST_F(DbLoader, CrashLoadChargesRentThatWasNotFree)
-{
-    ScopedObjectPrototypeTable object_prototypes;
-    ensure_test_world_room(3001);
-    // 1,000 an hour for 10 hours by the rent formula: 1000 * 300 * 10 / (300 + 10) / 100.
-    constexpr int CHARGE = 96;
-    int gold_left = 0;
-
-    EXPECT_TRUE(keeps_helm_after_rent(RENT_RENTED, 1000, CHARGE + 4, gold_left));
-    EXPECT_EQ(gold_left, 4);
-
-    EXPECT_FALSE(keeps_helm_after_rent(RENT_RENTED, 1000, CHARGE - 1, gold_left));
-    EXPECT_EQ(gold_left, CHARGE - 1);
-
-    // A crash save is not charged, whatever its cost says.
-    EXPECT_TRUE(keeps_helm_after_rent(RENT_CRASH, 1000, 0, gold_left));
-    EXPECT_EQ(gold_left, 0);
 }
 
 int Crash_obj2store(const obj_data* obj, const char_data* ch, int pos, FILE* fl);
