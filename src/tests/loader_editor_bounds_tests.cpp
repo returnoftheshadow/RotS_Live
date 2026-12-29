@@ -40,9 +40,13 @@ int pkill_update_file(const char* file_name, PKILL pkills[], int pkill_count);
 void list_zone(const struct char_data* character);
 ACMD(do_fame);
 ACMD(do_say);
+ACMD(do_help);
 int append_object(struct char_data* character, char* argument);
 ACMD(do_emote);
 extern PKILL* pkill_tab;
+extern struct help_index_summary help_content[];
+struct help_index_element* build_help_index(FILE* file, int* top_entry,
+    struct help_index_element** index);
 extern int pkill_tab_len;
 
 namespace {
@@ -1248,5 +1252,115 @@ TEST(Pager, ShowsAShortPageAsBefore)
 
     EXPECT_EQ(descriptor.output(), "first line\n\rsecond line\n\r");
     EXPECT_EQ(descriptor.get()->showstr_point, nullptr);
+}
+
+/* ---------------------------------------------------------------- help */
+
+// The manual chapter the help tests replace: the one the help command reads.
+constexpr int GENERAL_CHAPTER = 0;
+// do_help's subcommand for the help command; man's is 1.
+constexpr int CALLED_AS_HELP = 0;
+
+// Help files written by a test, read in place of the general chapter, which is put back after it.
+class HelpPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        m_saved_chapter = help_content[GENERAL_CHAPTER];
+        clear_char(&m_reader, 0);
+        m_reader.desc = m_descriptor.get();
+    }
+
+    void TearDown() override
+    {
+        help_index_summary& chapter = help_content[GENERAL_CHAPTER];
+        for (int entry = 0; chapter.index && entry <= chapter.top_of_helpt; ++entry) {
+            free(chapter.index[entry].keyword);
+        }
+        free(chapter.index);
+        fclose(chapter.file);
+        chapter = m_saved_chapter;
+        free(m_descriptor.get()->showstr_head);
+        m_descriptor.get()->showstr_head = nullptr;
+        m_reader.desc = nullptr;
+        release_cleared_character(&m_reader);
+    }
+
+    // Makes <text> the general chapter's file and indexes it as boot does.
+    void install_help_file(const std::string& text)
+    {
+        help_index_summary& chapter = help_content[GENERAL_CHAPTER];
+        chapter.file = tmpfile();
+        ASSERT_NE(nullptr, chapter.file);
+        fwrite(text.data(), 1, text.size(), chapter.file);
+        rewind(chapter.file);
+        chapter.index = nullptr;
+        chapter.top_of_helpt = -1;
+        build_help_index(chapter.file, &chapter.top_of_helpt, &chapter.index);
+    }
+
+    // Types "help <keyword>" and returns the whole page, every part of it.
+    std::string page_for(std::string keyword)
+    {
+        do_help(&m_reader, &keyword[0], nullptr, 0, CALLED_AS_HELP);
+        const char* whole_page = m_descriptor.get()->showstr_head;
+        if (whole_page) {
+            return whole_page;
+        }
+        return m_descriptor.output();
+    }
+
+    CapturingDescriptor m_descriptor;
+    char_data m_reader {};
+    help_index_summary m_saved_chapter {};
+};
+
+// A help page of <line_count> lines, its keyword line included.
+std::string help_page(const std::string& keyword, int line_count)
+{
+    std::string page = keyword + "\n";
+    for (int line = 1; line < line_count; ++line) {
+        page += "line " + std::to_string(line) + " of the page on " + keyword + "\n";
+    }
+    return page;
+}
+
+// Lines that make a page several times longer than the game's shared text buffers.
+constexpr int VERY_LONG_PAGE_LINES = 1500;
+constexpr int SHORT_PAGE_LINES = 4;
+
+TEST_F(HelpPageTest, APageLongerThanTheSharedBufferIsShownWhole)
+{
+    const std::string long_page = help_page("LONG", VERY_LONG_PAGE_LINES);
+    ASSERT_GT(long_page.size(), static_cast<size_t>(MAX_STRING_LENGTH));
+    install_help_file(long_page + "#\n" + help_page("SHORT", SHORT_PAGE_LINES) + "#~\n");
+
+    EXPECT_EQ(long_page, page_for("long"));
+}
+
+TEST_F(HelpPageTest, AShortPageIsShownWithoutItsNeighbours)
+{
+    const std::string short_page = help_page("SHORT", SHORT_PAGE_LINES);
+    install_help_file(help_page("FIRST", SHORT_PAGE_LINES) + "#\n" + short_page + "#\n"
+        + help_page("THIRD", SHORT_PAGE_LINES) + "#~\n");
+
+    EXPECT_EQ(short_page, page_for("short"));
+}
+
+TEST_F(HelpPageTest, AFileWithoutItsClosingMarkIsIndexedAndShownToItsEnd)
+{
+    const std::string last_page = help_page("LAST", SHORT_PAGE_LINES);
+    install_help_file(help_page("FIRST", SHORT_PAGE_LINES) + "#\n" + last_page);
+    ASSERT_EQ(1, help_content[GENERAL_CHAPTER].top_of_helpt) << "two pages, one keyword each";
+
+    EXPECT_EQ(last_page, page_for("last"));
+}
+
+TEST_F(HelpPageTest, AnEmptyFileHasNoPages)
+{
+    install_help_file("");
+
+    EXPECT_EQ(-1, help_content[GENERAL_CHAPTER].top_of_helpt);
+    EXPECT_EQ("No such help available.\n\r", page_for("anything"));
 }
 } // namespace
