@@ -1142,6 +1142,22 @@ static bool take_off_item(char_data* wearer, int slot, bool to_floor)
     return true;
 }
 
+/* Takes what hangs on <wearer>'s belt off, for a belt that has come off: into the inventory, or onto
+ * the floor when there is no room for more. Returns false when that freed the wearer, as
+ * take_off_item. */
+bool take_off_items_on_belt(char_data* wearer)
+{
+    for (const int belt_slot : { WEAR_BELT_1, WEAR_BELT_2, WEAR_BELT_3 }) {
+        if (wearer->equipment[belt_slot]) {
+            const bool to_floor = IS_CARRYING_N(wearer) >= CAN_CARRY_N(wearer);
+            if (!take_off_item(wearer, belt_slot, to_floor)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* Takes off what <ch> wears in <pos> for the remove command; a belt takes what hangs on it with it.
  * Returns false when taking something off freed ch, which must then not be touched again. */
 bool perform_remove(struct char_data* ch, int pos)
@@ -1165,16 +1181,8 @@ bool perform_remove(struct char_data* ch, int pos)
         // well.  If there's no room for the removed items, they fall to the
         // ground.
 
-        if (pos == WEAR_WAISTE) {
-            static const int BELT_SLOTS[] = { WEAR_BELT_1, WEAR_BELT_2, WEAR_BELT_3 };
-            for (const int belt_slot : BELT_SLOTS) {
-                if (ch->equipment[belt_slot]) {
-                    const bool to_floor = IS_CARRYING_N(ch) >= CAN_CARRY_N(ch);
-                    if (!take_off_item(ch, belt_slot, to_floor)) {
-                        return false;
-                    }
-                }
-            }
+        if (pos == WEAR_WAISTE && !take_off_items_on_belt(ch)) {
+            return false;
         }
 
         //      if (obj->obj_flags.type_flag == ITEM_LIGHT)

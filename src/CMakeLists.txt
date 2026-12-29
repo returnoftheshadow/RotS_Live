@@ -260,6 +260,7 @@ set(ROTS_TEST_SOURCES
     tests/script_command_tests.cpp
     tests/script_object_move_tests.cpp
     tests/script_operand_tests.cpp
+    tests/script_room_walk_tests.cpp
     tests/script_signal_tests.cpp
     tests/unsuitable_status_tests.cpp
     tests/object_trigger_extract_tests.cpp

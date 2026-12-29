@@ -54,6 +54,7 @@ int perform_drop(struct char_data* ch, struct obj_data* obj, sh_int RDR);
 bool perform_remove(struct char_data* ch, int pos);
 int find_eq_pos(const struct char_data* ch, const struct obj_data* obj, char* arg);
 bool perform_wear(struct char_data* ch, struct obj_data* obj, int where, bool wearall = false);
+bool take_off_items_on_belt(char_data* wearer);
 int find_action(const char* arg);
 extern struct index_data* obj_index;
 extern char* get_param_text(int); /* shapescript.cpp */
@@ -1616,6 +1617,49 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
     return nullptr;
 }
 
+/* Remembers who has had their turn in a walk over a room's people, so that nobody has two: a
+ * script can send someone who has run to the end of the list, and mobs that do so to each other
+ * once kept the walk going for ever. For each person, ask has_run, make a turn, set off the
+ * trigger, and let the turn go out of scope. */
+class people_turns {
+public:
+    /* Notes that <person> has run, and forgets whoever is freed until the turn ends: someone made
+     * later at the same address has not run. */
+    class turn {
+    public:
+        turn(people_turns& turns, const char_data* person)
+            : m_turns(turns)
+        {
+            m_turns.m_have_run.push_back(person);
+        }
+
+        ~turn()
+        {
+            std::vector<const char_data*>& have_run = m_turns.m_have_run;
+            have_run.erase(std::remove_if(have_run.begin(), have_run.end(),
+                               [this](const char_data* person) { return m_freed.contains(person); }),
+                have_run.end());
+        }
+
+        turn(const turn&) = delete;
+        turn& operator=(const turn&) = delete;
+
+    private:
+        people_turns& m_turns;
+        // What the trigger frees.
+        freed_log m_freed;
+    };
+
+    bool has_run(const char_data* person) const
+    {
+        return std::find(m_have_run.begin(), m_have_run.end(), person) != m_have_run.end();
+    }
+
+private:
+    // Compared by address, never read.
+    std::vector<const char_data*> m_have_run;
+};
+
 /* Sets off ON_HEAR_SIGNAL once on each mob that is in <room> now, but <sender>, as long as it is
  * still there when its turn comes: a script before it may have moved or freed it. */
 static void trigger_room_signal(room_data& room, char_data* sender, char* text)
@@ -1628,9 +1672,11 @@ static void trigger_room_signal(room_data& room, char_data* sender, char* text)
     }
 
     freed_watch sender_watch(sender);
+    // A mob made since then can have the address of one that was here.
+    freed_log freed_since;
     for (char_data* const listener : listeners) {
         // Only compared, never read, until it is found in the room.
-        if (!is_on_people_list(room.people, listener)) {
+        if (freed_since.contains(listener) || !is_on_people_list(room.people, listener)) {
             continue;
         }
         call_trigger(ON_HEAR_SIGNAL, listener, sender_watch.freed() ? nullptr : sender, text);
@@ -1647,14 +1693,16 @@ void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, ch
     freed_watch speaker_watch(speaker);
     // Only compared, never read, once the speaker is freed.
     const char_data* const speaker_address = speaker;
+    people_turns turns;
     char_data* listener = room.people;
     while (listener) {
         char_data* const following = listener->next_in_room;
-        if (!IS_NPC(listener) || listener == speaker_address) {
+        if (!IS_NPC(listener) || listener == speaker_address || turns.has_run(listener)) {
             listener = following;
             continue;
         }
 
+        const people_turns::turn listener_turn(turns, listener);
         freed_watch listener_watch(listener);
         call_trigger(trigger_type, listener, speaker, text);
         /* A listener's script can remove the speaker: the rest still hear the words, from
@@ -1672,14 +1720,16 @@ void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, ch
 static int trigger_room_people(int trigger_type, room_data& room, char_data* entering,
     const freed_watch& entering_watch)
 {
+    people_turns turns;
     char_data* person = room.people;
     while (person) {
         char_data* following = person->next_in_room;
-        if (person == entering) {
+        if (person == entering || turns.has_run(person)) {
             person = following;
             continue;
         }
 
+        const people_turns::turn person_turn(turns, person);
         freed_watch person_watch(person);
         int script_result;
         if (trigger_type == ON_BEFORE_ENTER) {
@@ -1715,9 +1765,11 @@ static int trigger_room_contents(room_data& room, char_data* entering,
             scripted_objects.push_back(object);
         }
     }
+    // An object made since then can have the address of one that was here.
+    freed_log freed_since;
     for (obj_data* const object : scripted_objects) {
         // Only compared, never read, until it is found in the room.
-        if (!is_on_content_list(room.contents, object)) {
+        if (freed_since.contains(object) || !is_on_content_list(room.contents, object)) {
             continue;
         }
         bool object_freed = false;
@@ -1900,6 +1952,18 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
+/* Takes <object> from whoever carries or wears it. A worn belt brings what hangs on it off too, into
+ * the wearer's inventory, as the remove command does. */
+static void take_object_from_carrier(obj_data& object)
+{
+    char_data& carrier = *object.carried_by;
+    const bool is_worn_belt = carrier.equipment[WEAR_WAISTE] == &object;
+    obj_from_char(&object);
+    if (is_worn_belt) {
+        take_off_items_on_belt(&carrier);
+    }
+}
+
 /* Takes <object> out of the room, inventory, equipment or container it is in, if any, so that it is
  * nowhere. */
 static void take_object_out(obj_data& object)
@@ -1907,7 +1971,7 @@ static void take_object_out(obj_data& object)
     if (object.in_room != NOWHERE) {
         obj_from_room(&object);
     } else if (object.carried_by) {
-        obj_from_char(&object);
+        take_object_from_carrier(object);
     } else if (object.in_obj) {
         const obj_data* outermost = object.in_obj;
         while (outermost->in_obj) {
@@ -2667,7 +2731,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpobj && tmpch)
                     if (tmpobj->carried_by == tmpch)
-                        obj_from_char(tmpobj);
+                        take_object_from_carrier(*tmpobj);
             }
             curr = curr->next;
             break;
