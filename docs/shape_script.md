@@ -272,7 +272,7 @@ noted earlier.
 
 | Command | Description |
 |---------|-------------|
-| `LOAD_MOB` / `LOAD_OBJ` | Create a new mob/object by vnum and assign it to a `chx` or `obx`. Scripts are responsible for placing the object (use `OBJ_TO_CHAR`/`OBJ_TO_ROOM`). |
+| `LOAD_MOB` / `LOAD_OBJ` | Create a new mob/object by vnum and assign it to a `chx` or `obx`. Scripts are responsible for placing the object (use `OBJ_TO_CHAR`/`OBJ_TO_ROOM`) or the mob (use `TELEPORT_CHAR`). Until then the mob is in no room: `/implement` warns when a row uses its `chx.room` too early, and a teleport, `CHANGE_EXIT_TO` or `SIGNAL_ROOM` to it is skipped and reported. |
 | `LOAD_OBJ_X` | Load another copy of the object in `ob1` (always `ob1`; the first value is unused) into the given object variable. If `ob1` is not set, the row is skipped. |
 | `EQUIP_CHAR` | Load up to five vnums on a character and auto-wear them. Leave unused slots as `0`. |
 | `EXTRACT_CHAR` | Remove a mobile from the game (inventory drops in room). Never use on PCs. |

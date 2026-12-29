@@ -343,6 +343,67 @@ bool report_script_negative_room(void)
     return true;
 }
 
+/* The field that names the room of a teleport or of any other row that has a room, or -1. */
+static int any_room_field(int command_type)
+{
+    if (command_type == SCRIPT_TELEPORT_CHAR || command_type == SCRIPT_TELEPORT_CHAR_X) {
+        return 0;
+    }
+    return script_room_field(command_type);
+}
+
+static bool is_script_trigger(int command_type)
+{
+    return command_type >= ON_ENTER && command_type <= ON_HEAR_SIGNAL;
+}
+
+void warn_of_unplaced_mob_rooms(int script_index, const char_data* to)
+{
+    /* What the rows read so far say about chN. */
+    struct loaded_mob {
+        // LOAD_MOB made it and no row has placed it since.
+        bool is_unplaced = false;
+        // How many blocks deep the LOAD_MOB row is; the end of its block ends what is known.
+        int depth = 0;
+    };
+    constexpr int CHARACTER_COUNT = 3;
+    constexpr int CHARACTER_CODES[CHARACTER_COUNT] = { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2, SCRIPT_PARAM_CH3 };
+    constexpr int ROOM_CODES[CHARACTER_COUNT] = { SCRIPT_PARAM_CH1_ROOM, SCRIPT_PARAM_CH2_ROOM, SCRIPT_PARAM_CH3_ROOM };
+    loaded_mob mobs[CHARACTER_COUNT];
+    int depth = 0;
+
+    for (const script_data* cmd = script_table[script_index].script; cmd; cmd = cmd->next) {
+        const int command = cmd->command_type;
+        const int room_field = any_room_field(command);
+        const bool is_teleport = command == SCRIPT_TELEPORT_CHAR || command == SCRIPT_TELEPORT_CHAR_X
+            || command == SCRIPT_TELEPORT_CHAR_XL;
+        const bool ends_block = command == SCRIPT_END || command == SCRIPT_END_ELSE_BEGIN;
+        for (int character = 0; character < CHARACTER_COUNT; ++character) {
+            loaded_mob& mob = mobs[character];
+            if (mob.is_unplaced && room_field >= 0 && cmd->param[room_field] == ROOM_CODES[character]) {
+                vsend_to_char(to,
+                    "Warning: script #%d, line %d uses ch%d.room, but no line before it has\n\r"
+                    "put the mob loaded into ch%d in a room.\n\r",
+                    script_table[script_index].number, cmd->number, character + 1, character + 1);
+                mob.is_unplaced = false;
+            }
+            if (is_script_trigger(command) || (ends_block && mob.depth == depth)
+                || (is_teleport && cmd->param[1] == CHARACTER_CODES[character])) {
+                mob.is_unplaced = false;
+            }
+            if (command == SCRIPT_LOAD_MOB && cmd->param[1] == CHARACTER_CODES[character]) {
+                mob.is_unplaced = true;
+                mob.depth = depth;
+            }
+        }
+        if (command == SCRIPT_BEGIN) {
+            ++depth;
+        } else if (command == SCRIPT_END && depth > 0) {
+            --depth;
+        }
+    }
+}
+
 // Runs check_script_vnums() across every script loaded in script_table.
 void check_script_table(void)
 {
@@ -1331,12 +1392,37 @@ room_data* get_room_param(int param, const info_script* info)
     }
 }
 
+/* The room at <param>, as get_room_param, but null too for the room of a character who is in none,
+ * such as a mob LOAD_MOB made that no row has placed yet: get_room_param gives the first room in
+ * the world for it. */
+static room_data* get_existing_room_param(int param, const info_script* info)
+{
+    const char_data* character = nullptr;
+    switch (param) {
+    case SCRIPT_PARAM_CH1_ROOM:
+        character = info->ch[0];
+        break;
+    case SCRIPT_PARAM_CH2_ROOM:
+        character = info->ch[1];
+        break;
+    case SCRIPT_PARAM_CH3_ROOM:
+        character = info->ch[2];
+        break;
+    default:
+        break;
+    }
+    if (character && character->in_room == NOWHERE) {
+        return nullptr;
+    }
+    return get_room_param(param, info);
+}
+
 /* The place in world[] of the room a line moves someone, or leads an exit, to: a typed vnum or a
  * room variable. NOWHERE, with the line reported, when there is no such room. */
 static int script_destination_room(int param, const info_script* info, const script_data* cmd)
 {
     if (is_script_room_variable(param)) {
-        const room_data* const room = get_room_param(param, info);
+        const room_data* const room = get_existing_room_param(param, info);
         if (!room) {
             report_script_no_room(info->index, cmd);
             return NOWHERE;
@@ -1808,15 +1894,8 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
-/* Whether <object> is in no room, on nobody and in no container. */
-static bool is_nowhere(const obj_data& object)
-{
-    return object.in_room == NOWHERE && !object.carried_by && !object.in_obj;
-}
-
 /* Takes <object> out of the room, inventory, equipment or container it is in, if any, so that it is
- * nowhere. Taking a worn item off can kill the wearer, and a script that sets off can free the
- * object or put it somewhere else. */
+ * nowhere. */
 static void take_object_out(obj_data& object)
 {
     if (object.in_room != NOWHERE) {
@@ -1842,32 +1921,18 @@ static void move_object_to_room(obj_data& object, int room)
     if (object.in_room == room) {
         return;
     }
-    freed_watch object_watch(&object);
     take_object_out(object);
-    if (!object_watch.freed() && is_nowhere(object)) {
-        obj_to_room(&object, room);
-    }
+    obj_to_room(&object, room);
 }
 
-/* OBJ_TO_CHAR: moves <object> from wherever it is to <receiver>'s inventory. A receiver who dies of
- * having the object taken off leaves it in the room. */
+/* OBJ_TO_CHAR: moves <object> from wherever it is to <receiver>'s inventory. */
 static void move_object_to_char(obj_data& object, char_data& receiver)
 {
     if (object.carried_by == &receiver && is_on_content_list(receiver.carrying, &object)) {
         return;
     }
-    const int receivers_room = receiver.in_room;
-    freed_watch object_watch(&object);
-    freed_watch receiver_watch(&receiver);
     take_object_out(object);
-    if (object_watch.freed() || !is_nowhere(object)) {
-        return;
-    }
-    if (!receiver_watch.freed()) {
-        obj_to_char(&object, &receiver);
-    } else if (receivers_room != NOWHERE) {
-        obj_to_room(&object, receivers_room);
-    }
+    obj_to_char(&object, &receiver);
 }
 
 // What the event does when its script is refused by MAX_SCRIPT_NESTING or
@@ -2711,8 +2776,11 @@ static int run_script(struct info_script* info, struct script_data* position,
                 char_data* const sender = get_char_param(curr->param[0], info);
                 if (sender && *signal_text) {
                     if (curr->command_type == SCRIPT_SIGNAL_ROOM) {
-                        if (room_data* const room = get_room_param(curr->param[1], info)) {
+                        if (room_data* const room = get_existing_room_param(curr->param[1], info)) {
                             trigger_room_hear(ON_HEAR_SIGNAL, *room, sender, signal_text);
+                        } else if (!is_script_typed_room(curr->param[1])) {
+                            // get_room_param has reported a typed room itself.
+                            report_script_no_room(info->index, curr);
                         }
                     } else {
                         char_data* const target = get_char_param(curr->param[1], info);
@@ -2824,7 +2892,7 @@ static int run_script(struct info_script* info, struct script_data* position,
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpch) {
-                    tmprm = get_room_param(curr->param[0], info);
+                    tmprm = get_existing_room_param(curr->param[0], info);
                     if (!tmprm) {
                         /* get_room_param has reported a typed room itself. */
                         if (!is_script_typed_room(curr->param[0])) {

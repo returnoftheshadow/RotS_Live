@@ -294,6 +294,10 @@ void continue_char_script(char_data* ch);
 
 /* Report script lines whose vnums name nothing -- informational only. */
 void check_script_vnums(int script_index, struct char_data* to);
+/* Tells <to>, the builder implementing the script, about each row that uses chN.room for a mob that
+ * LOAD_MOB made and no row before it has placed, once for each LOAD_MOB. It reads the rows from top
+ * to bottom, so a mob placed in only one branch of an IF counts as placed. */
+void warn_of_unplaced_mob_rooms(int script_index, const struct char_data* to);
 bool is_restyle_target_param(int param); /* int1-3 or obN.vnum */
 // Validates vnums and index ranges across all loaded scripts at boot, logging mismatches
 // without modifying any script.

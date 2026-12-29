@@ -562,6 +562,7 @@ bool implement_script(struct char_data* ch)
 
     /* Tell the builder about any vnum in the script that names nothing. */
     check_script_vnums(SHAPE_SCRIPT(ch)->index_pos, ch);
+    warn_of_unplaced_mob_rooms(SHAPE_SCRIPT(ch)->index_pos, ch);
     return true;
 }
 

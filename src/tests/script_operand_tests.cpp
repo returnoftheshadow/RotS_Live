@@ -653,6 +653,108 @@ TEST_F(ScriptRoom, VariableThatHoldsNoRoomReachesNone)
     }
 }
 
+/* The room of a mob LOAD_MOB made and no row has placed yet. Such a room was once the first in the
+ * world: these rows are skipped and reported, and the script goes on. */
+TEST_F(ScriptRoom, TheRoomOfSomeoneInNoRoomIsNoRoomToGoToOrToSignal)
+{
+    char_data* const unplaced = make_mob("unplaced", 0, 0);
+    char_from_room(unplaced);
+    unplaced->in_room = NOWHERE;
+    m_info.ch[2] = unplaced;
+    char_from_room(m_mob);
+    char_to_room(m_mob, SECOND_ROOM);
+    install_script(ON_HEAR_SIGNAL, { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
+    char_data* const listener = make_mob("listener", scripted_room::SCRIPT_VNUM, 0);
+    const int exit_before = world[SECOND_ROOM].dir_option[SOUTH]->to_room;
+    world[SECOND_ROOM].dir_option[SOUTH]->to_room = SECOND_ROOM;
+    const std::vector<script_row> rows = {
+        { SCRIPT_TELEPORT_CHAR, { SCRIPT_PARAM_CH3_ROOM, SCRIPT_PARAM_CH2 }, "" },
+        { SCRIPT_TELEPORT_CHAR_X, { SCRIPT_PARAM_CH3_ROOM, SCRIPT_PARAM_CH2 }, "" },
+        { SCRIPT_TELEPORT_CHAR_XL, { SCRIPT_PARAM_CH3_ROOM, SCRIPT_PARAM_CH2 }, "" },
+        { SCRIPT_CHANGE_EXIT_TO, { SECOND_ROOM_VNUM, SOUTH, SCRIPT_PARAM_CH3_ROOM }, "" },
+        { SCRIPT_SIGNAL_ROOM, { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH3_ROOM }, "COME" },
+    };
+    for (const script_row& row : rows) {
+        m_info.ints[2] = 0;
+        testing::internal::CaptureStderr();
+        run({ row, { SCRIPT_SET_INT_VALUE, { 9, SCRIPT_PARAM_INT3 }, "" } });
+        const std::string logged = testing::internal::GetCapturedStderr();
+
+        EXPECT_NE(std::string::npos, logged.find("room not found")) << row.command_type << logged;
+        EXPECT_EQ(std::string::npos, logged.find("negative room")) << row.command_type << logged;
+        EXPECT_EQ(9, m_info.ints[2]) << "the script goes on after " << row.command_type;
+        EXPECT_EQ(SECOND_ROOM, m_mob->in_room) << row.command_type;
+        EXPECT_EQ(SECOND_ROOM, world[SECOND_ROOM].dir_option[SOUTH]->to_room) << row.command_type;
+        EXPECT_TRUE(is_in_game(listener)) << row.command_type;
+    }
+    world[SECOND_ROOM].dir_option[SOUTH]->to_room = exit_before;
+    char_to_room(unplaced, 0);
+}
+
+/* What /implement tells the builder about rows that use the room of an unplaced mob. */
+class UnplacedMobRoom : public ScriptRoom {
+protected:
+    /* The lines the builder is warned about. */
+    std::vector<int> warned_lines(const std::vector<scripted_room::body_line>& body)
+    {
+        install_script(ON_ENTER, body);
+        clear_output();
+        warn_of_unplaced_mob_rooms(0, &m_player);
+        std::vector<int> lines;
+        const std::string text = output();
+        for (std::size_t at = text.find(", line "); at != std::string::npos; at = text.find(", line ", at + 1)) {
+            // Rows are counted from the first inside the trigger's BEGIN.
+            lines.push_back(std::stoi(text.substr(at + 7)) - 2);
+        }
+        return lines;
+    }
+
+    static scripted_room::body_line load(int character) { return { SCRIPT_LOAD_MOB, nullptr, { 1100, character } }; }
+    static scripted_room::body_line tell(int room) { return { SCRIPT_SEND_TO_ROOM, "Hello.", { room } }; }
+    static scripted_room::body_line teleport(int room, int character) { return { SCRIPT_TELEPORT_CHAR, nullptr, { room, character } }; }
+    static scripted_room::body_line row(int command_type) { return { command_type, nullptr, {} }; }
+};
+
+using line_list = std::vector<int>;
+
+TEST_F(UnplacedMobRoom, IsReportedOnceForEachLoad)
+{
+    EXPECT_EQ((line_list { 2 }), warned_lines({ load(SCRIPT_PARAM_CH3), tell(SCRIPT_PARAM_CH3_ROOM), tell(SCRIPT_PARAM_CH3_ROOM) }));
+    EXPECT_TRUE(output_has("Warning: script #9950, line 4 uses ch3.room, but no line before it has")) << output();
+    EXPECT_EQ((line_list { 2, 4 }),
+        warned_lines({ load(SCRIPT_PARAM_CH3), tell(SCRIPT_PARAM_CH3_ROOM), load(SCRIPT_PARAM_CH3), tell(SCRIPT_PARAM_CH3_ROOM) }));
+    EXPECT_EQ((line_list { 2 }),
+        warned_lines({ load(SCRIPT_PARAM_CH2), teleport(SCRIPT_PARAM_CH2_ROOM, SCRIPT_PARAM_CH2) }))
+        << "to its own room";
+    EXPECT_EQ((line_list { 2 }),
+        warned_lines({ load(SCRIPT_PARAM_CH3), { SCRIPT_ASSIGN_ROOM, nullptr, { 5, SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH3_ROOM } } }));
+}
+
+/* As live script 2101: the teleport names a room but nobody to move. */
+TEST_F(UnplacedMobRoom, IsReportedAfterATeleportThatNamesNobody)
+{
+    EXPECT_EQ((line_list { 3 }),
+        warned_lines({ load(SCRIPT_PARAM_CH2), teleport(SCRIPT_PARAM_CH1_ROOM, 0), tell(SCRIPT_PARAM_CH2_ROOM) }));
+}
+
+TEST_F(UnplacedMobRoom, IsNotReportedForAMobThatWasPlaced)
+{
+    EXPECT_EQ(line_list {}, warned_lines({ load(SCRIPT_PARAM_CH3), teleport(5100, SCRIPT_PARAM_CH3), tell(SCRIPT_PARAM_CH3_ROOM) }));
+    EXPECT_EQ(line_list {}, warned_lines({ load(SCRIPT_PARAM_CH3), tell(SCRIPT_PARAM_CH1_ROOM), tell(302 + 1000) })) << "other rooms";
+    EXPECT_EQ(line_list {}, warned_lines({ tell(SCRIPT_PARAM_CH3_ROOM) })) << "nothing loaded";
+}
+
+/* Loaded in one branch, used in the other or after the block: ch3 may be someone else there. */
+TEST_F(UnplacedMobRoom, IsNotReportedOutsideTheBlockThatLoadsTheMob)
+{
+    EXPECT_EQ(line_list {},
+        warned_lines({ row(SCRIPT_BEGIN), load(SCRIPT_PARAM_CH3), row(SCRIPT_END_ELSE_BEGIN), tell(SCRIPT_PARAM_CH3_ROOM), row(SCRIPT_END) }));
+    EXPECT_EQ(line_list {}, warned_lines({ row(SCRIPT_BEGIN), load(SCRIPT_PARAM_CH3), row(SCRIPT_END), tell(SCRIPT_PARAM_CH3_ROOM) }));
+    EXPECT_EQ((line_list { 3 }),
+        warned_lines({ load(SCRIPT_PARAM_CH3), row(SCRIPT_BEGIN), tell(SCRIPT_PARAM_CH3_ROOM), row(SCRIPT_END) }))
+        << "inside a later block";
+}
+
 /* TELEPORT_CHAR_XL used to test a number that an earlier row had left behind, and stayed put when
  * that row had found no room or no place to wear an object. */
 TEST_F(ScriptRoom, TeleportXlIsNotStoppedByWhatAnEarlierRowDidNotFind)
