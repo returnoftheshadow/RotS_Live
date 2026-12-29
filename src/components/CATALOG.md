@@ -73,6 +73,10 @@ dependencies.
   board list each have a copy in a component. Change the server and the copy together, until
   [the step that removes one](#copied-game-rules) is done. A new skill also needs its saved name in
   `persistence_codec`.
+- **Logging:** a component reports a problem through the `diagnostic_log::DiagnosticLogger` it is
+  given, and never knows where the line goes. Server code calls `log()` or `mudlog()`, which write
+  through `server_log.h`. `log_writer` only gets those lines to the disk, so call it from
+  `server_log.cpp` alone. `crash_report` is for signal handlers, which may not use any of the others.
 - **Commands:** a new command needs its name in `typed_commands/input_command_list.h` and its
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a

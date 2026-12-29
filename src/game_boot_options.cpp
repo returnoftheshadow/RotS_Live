@@ -19,7 +19,7 @@ using rots::boot_options::OptionId;
 using rots::boot_options::TextOptionId;
 
 namespace {
-// Keeps the server's log-line limit and synchronous delivery.
+// Sends boot option warnings to the server log, cut to its old line limit.
 class BootLogger final : public rots::diagnostic_log::DiagnosticLogger {
 public:
     // Forward a boot warning while the borrowed text is valid.
