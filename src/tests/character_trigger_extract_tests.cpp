@@ -1071,6 +1071,338 @@ TEST_F(CharacterTriggerTest, AProgramDelayOnAPausedMobRunsTheRestOfItsScriptAtOn
     EXPECT_EQ(1, count_in_output("The mob fades."));
 }
 
+// What a mob's script tells the room before, between and after its waits.
+constexpr const char* FIRST_LINE = "The mob wakes.";
+constexpr const char* SECOND_LINE = "The mob yawns.";
+constexpr const char* THIRD_LINE = "The mob nods.";
+// Passes over the waiting list, more than any script below needs to end.
+constexpr int PASSES_TO_THE_END = 6;
+
+// Runs the waiting list until every script below has ended.
+static void let_paused_scripts_end()
+{
+    for (int pass = 0; pass < PASSES_TO_THE_END; ++pass) {
+        process_waiting_list();
+    }
+}
+
+// Cuts the END row install_script adds, so that the last wait of script <script> is its last row, as
+// it can be in a world file.
+static void end_script_at_its_last_wait(script_head& script)
+{
+    script_data* last_wait = nullptr;
+    for (script_data* row = script.script; row; row = row->next) {
+        if (row->command_type == SCRIPT_DO_WAIT) {
+            last_wait = row;
+        }
+    }
+    ASSERT_NE(nullptr, last_wait);
+    last_wait->next = nullptr;
+}
+
+// A script that says FIRST_LINE, waits, says SECOND_LINE, and waits again as its last row ends
+// with that wait: it does not go back to the row after the first one.
+TEST_F(CharacterTriggerTest, AScriptWhoseLastRowIsAWaitEndsWithThatWait)
+{
+    install_script(ON_HEAR_SAY,
+        { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+            { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } } });
+    end_script_at_its_last_wait(script_table[0]);
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+
+    run_command(do_say, "hello");
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(FIRST_LINE));
+    EXPECT_EQ(1, count_in_output(SECOND_LINE));
+    EXPECT_EQ(nullptr, waiting_list) << "nothing is left waiting";
+    EXPECT_FALSE(IS_AFFECTED(mob, AFF_WAITING));
+}
+
+// A script with a row after each of its waits runs every row once, on every trigger.
+TEST_F(CharacterTriggerTest, AScriptWithSeveralWaitsRunsEachRowOncePerTrigger)
+{
+    install_script(ON_HEAR_SAY,
+        { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+            { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+            { SCRIPT_SEND_TO_ROOM, THIRD_LINE, { SCRIPT_PARAM_CH1_ROOM } } });
+    make_mob("mob", SCRIPT_VNUM);
+
+    for (int trigger = 1; trigger <= 2; ++trigger) {
+        run_command(do_say, "hello");
+        let_paused_scripts_end();
+
+        EXPECT_EQ(trigger, count_in_output(FIRST_LINE));
+        EXPECT_EQ(trigger, count_in_output(SECOND_LINE));
+        EXPECT_EQ(trigger, count_in_output(THIRD_LINE));
+    }
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// What the object of the tests below tells the room before its wait and, wrongly, after it.
+constexpr const char* OBJECT_LINE = "The box hums.";
+constexpr const char* OBJECT_LATE_LINE = "The box clicks.";
+
+// Script SCRIPT_VNUM is a mob's: on hearing speech it says FIRST_LINE, waits for <mob_pulses> and
+// says SECOND_LINE. Script OTHER_SCRIPT_VNUM is an object's: it freezes whoever enters its room.
+static std::vector<script_spec> talking_mob_and_freezing_object_scripts(int mob_pulses)
+{
+    return { { SCRIPT_VNUM,
+                 { { ON_HEAR_SAY,
+                     { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                         { SCRIPT_DO_WAIT, nullptr, { mob_pulses } },
+                         { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_ENTER,
+                { { SCRIPT_SEND_TO_ROOM, OBJECT_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                    { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                    { SCRIPT_SEND_TO_ROOM, OBJECT_LATE_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } } };
+}
+
+// An object's DO_WAIT freezes a mob whose own script has paused before: when the freeze ends the
+// mob does not run the end of its own script again, and its next trigger runs as always.
+TEST_F(CharacterTriggerTest, AMobFrozenByAnObjectDoesNotRepeatTheEndOfItsOwnScript)
+{
+    install_scripts(talking_mob_and_freezing_object_scripts(PAUSE_PULSES));
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_room(make_object(STONE_VNUM, OTHER_SCRIPT_VNUM), 0);
+    run_command(do_say, "hello");
+    let_paused_scripts_end();
+    ASSERT_EQ(1, count_in_output(SECOND_LINE)) << "the mob's own script has paused and ended";
+
+    call_trigger(ON_ENTER, &world[0], mob, 0);
+    EXPECT_EQ(1, count_in_output(OBJECT_LINE));
+    EXPECT_EQ(mob, waiting_list) << "the object still freezes the mob";
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(SECOND_LINE)) << "the mob's own script did not run again";
+    EXPECT_EQ(0, count_in_output(OBJECT_LATE_LINE)) << "nor did the rest of the object's";
+    EXPECT_EQ(nullptr, waiting_list);
+
+    run_command(do_say, "hello");
+    let_paused_scripts_end();
+    EXPECT_EQ(2, count_in_output(FIRST_LINE));
+    EXPECT_EQ(2, count_in_output(SECOND_LINE));
+}
+
+// An object's DO_WAIT on a mob that is already paused in its own script changes nothing: the mob
+// still finishes its script, once.
+TEST_F(CharacterTriggerTest, AnObjectsWaitDoesNotCutShortAMobPausedInItsOwnScript)
+{
+    install_scripts(talking_mob_and_freezing_object_scripts(LONGER_WAIT_PULSES));
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_room(make_object(STONE_VNUM, OTHER_SCRIPT_VNUM), 0);
+    run_command(do_say, "hello");
+    ASSERT_EQ(CMD_SCRIPT, mob->delay.cmd);
+
+    call_trigger(ON_ENTER, &world[0], mob, 0);
+    EXPECT_EQ(1, count_in_output(OBJECT_LINE));
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(SECOND_LINE));
+    EXPECT_EQ(0, count_in_output(OBJECT_LATE_LINE));
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// The rows with which a mob's script puts on the ring it carries.
+static const body_line FIND_THE_RING { SCRIPT_ASSIGN_INV, nullptr,
+    { RING_VNUM, SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH1, SCRIPT_PARAM_INT1 } };
+static const body_line WEAR_THE_RING { SCRIPT_DO_WEAR, nullptr, { SCRIPT_PARAM_CH1, SCRIPT_PARAM_OB1 } };
+
+// A ring's script: it freezes whoever puts it on.
+static script_spec freezing_ring_script()
+{
+    return { OTHER_SCRIPT_VNUM,
+        { { ON_WEAR,
+            { { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                { SCRIPT_SEND_TO_ROOM, OBJECT_LATE_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } };
+}
+
+// A row of the mob's own script sets off an object that freezes the mob, and the script then comes
+// to a wait of its own: it goes on from there when the freeze ends, and no row runs twice.
+TEST_F(CharacterTriggerTest, AMobFrozenByWhatItsScriptMakesItWearStillFinishesTheScript)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SAY,
+                              { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                                  FIND_THE_RING, WEAR_THE_RING,
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, THIRD_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } },
+        freezing_ring_script() });
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_char(make_object(RING_VNUM, OTHER_SCRIPT_VNUM), mob);
+
+    run_command(do_say, "hello");
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(FIRST_LINE));
+    EXPECT_EQ(1, count_in_output(SECOND_LINE));
+    EXPECT_EQ(1, count_in_output(THIRD_LINE));
+    EXPECT_EQ(0, count_in_output(OBJECT_LATE_LINE));
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// The same when the script comes to no wait of its own: it runs on to its end at once, and nothing
+// runs when the freeze ends.
+TEST_F(CharacterTriggerTest, AScriptWithoutAWaitRunsOnPastTheFreezeItSetsOff)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SAY,
+                              { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                                  FIND_THE_RING, WEAR_THE_RING,
+                                  { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } },
+        freezing_ring_script() });
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_char(make_object(RING_VNUM, OTHER_SCRIPT_VNUM), mob);
+
+    run_command(do_say, "hello");
+    EXPECT_EQ(mob, waiting_list) << "the ring freezes its wearer";
+    EXPECT_EQ(1, count_in_output(SECOND_LINE));
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(FIRST_LINE));
+    EXPECT_EQ(1, count_in_output(SECOND_LINE));
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// A blow on a mob an object has frozen runs its ON_DAMAGE script as far as the script's wait, as
+// always: the rest does not run when the freeze ends.
+TEST_F(CharacterTriggerTest, AFrozenMobsDamageScriptStillEndsAtItsWait)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_DAMAGE,
+                              { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } },
+        { OTHER_SCRIPT_VNUM, { { ON_ENTER, { { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } } } } } } });
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_room(make_object(STONE_VNUM, OTHER_SCRIPT_VNUM), 0);
+    call_trigger(ON_ENTER, &world[0], mob, 0);
+    ASSERT_EQ(mob, waiting_list) << "the object freezes the mob";
+
+    call_trigger(ON_DAMAGE, mob, &m_player, 0);
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(FIRST_LINE));
+    EXPECT_EQ(0, count_in_output(SECOND_LINE));
+    EXPECT_EQ(nullptr, waiting_list);
+}
+
+// The vnum of the mob the script below loads.
+constexpr int LOADED_MOB_VNUM = 800;
+
+// While it lives, LOADED_MOB_VNUM is the only mob a script can load.
+class LoadableMob {
+public:
+    LoadableMob()
+    {
+        clear_char(&m_prototype, MOB_ISNPC);
+        SET_BIT(MOB_FLAGS(&m_prototype), MOB_ISNPC);
+        m_prototype.player.name = m_name;
+        m_prototype.player.short_descr = m_name;
+        m_prototype.abilities.hit = MOB_HIT_POINTS;
+        m_prototype.tmpabilities.hit = MOB_HIT_POINTS;
+        m_index[0].virt = LOADED_MOB_VNUM;
+        mob_proto = &m_prototype;
+        mob_index = m_index;
+        top_of_mobt = 0;
+    }
+    ~LoadableMob()
+    {
+        mob_proto = m_saved_mob_proto;
+        mob_index = m_saved_mob_index;
+        top_of_mobt = m_saved_top_of_mobt;
+        RELEASE(m_prototype.profs);
+    }
+    LoadableMob(const LoadableMob&) = delete;
+    LoadableMob& operator=(const LoadableMob&) = delete;
+
+private:
+    char m_name[7] = "loaded";
+    char_data m_prototype {};
+    index_data m_index[1] {};
+    char_data* m_saved_mob_proto = mob_proto;
+    index_data* m_saved_mob_index = mob_index;
+    int m_saved_top_of_mobt = top_of_mobt;
+};
+
+// While a mob is paused, its ON_DAMAGE script loads a mob into ch1 and makes that one wait: the
+// paused mob still goes on from where its own script stopped, whether or not that wait is the
+// ON_DAMAGE script's last row.
+TEST_F(CharacterTriggerTest, AWaitGivenToALoadedMobLeavesThePausedMobsPlaceAlone)
+{
+    LoadableMob loadable_mob;
+
+    for (const bool wait_is_last_row : { false, true }) {
+        SCOPED_TRACE(wait_is_last_row ? "the wait is the last row" : "a row follows the wait");
+        const int second_lines_before = count_in_output(SECOND_LINE);
+        install_scripts({ { SCRIPT_VNUM,
+            { { ON_HEAR_SAY,
+                  { { SCRIPT_DO_WAIT, nullptr, { LONGER_WAIT_PULSES } },
+                      { SCRIPT_SEND_TO_ROOM, SECOND_LINE, { SCRIPT_PARAM_CH1_ROOM } } } },
+                { ON_DAMAGE,
+                    { { SCRIPT_LOAD_MOB, nullptr, { LOADED_MOB_VNUM, SCRIPT_PARAM_CH1 } },
+                        { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                        { SCRIPT_SEND_TO_ROOM, THIRD_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } } });
+        if (wait_is_last_row) {
+            end_script_at_its_last_wait(script_table[0]);
+        }
+        char_data* mob = make_mob("mob", SCRIPT_VNUM);
+        run_command(do_say, "hello");
+        ASSERT_EQ(mob, waiting_list);
+
+        call_trigger(ON_DAMAGE, mob, &m_player, 0);
+        char_data* loaded = mob->delay.next;
+        ASSERT_NE(nullptr, loaded) << "the loaded mob waits too";
+        let_paused_scripts_end();
+
+        EXPECT_EQ(second_lines_before + 1, count_in_output(SECOND_LINE));
+        EXPECT_EQ(0, count_in_output(THIRD_LINE));
+        EXPECT_EQ(nullptr, waiting_list);
+        extract_char(loaded);
+        extract_char(mob);
+    }
+}
+
+// A mob's script puts a freezing ring on the mob, then loads a mob into ch1, which puts on another
+// and freezes too: the script ends at its wait, and nothing runs when either freeze ends.
+TEST_F(CharacterTriggerTest, AFrozenLoadedMobsWaitGivesTheFrozenScriptMobNoPlaceToResume)
+{
+    LoadableMob loadable_mob;
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SAY,
+                              { { SCRIPT_SEND_TO_ROOM, FIRST_LINE, { SCRIPT_PARAM_CH1_ROOM } },
+                                  FIND_THE_RING, WEAR_THE_RING, FIND_THE_RING,
+                                  { SCRIPT_OBJ_FROM_CHAR, nullptr, { SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH1 } },
+                                  { SCRIPT_LOAD_MOB, nullptr, { LOADED_MOB_VNUM, SCRIPT_PARAM_CH1 } },
+                                  { SCRIPT_OBJ_TO_CHAR, nullptr, { SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH1 } },
+                                  WEAR_THE_RING,
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, THIRD_LINE, { SCRIPT_PARAM_CH1_ROOM } } } } } },
+        freezing_ring_script() });
+    char_data* mob = make_mob("mob", SCRIPT_VNUM);
+    obj_to_char(make_object(RING_VNUM, OTHER_SCRIPT_VNUM), mob);
+    obj_to_char(make_object(RING_VNUM, OTHER_SCRIPT_VNUM), mob);
+
+    run_command(do_say, "hello");
+    ASSERT_TRUE(IS_AFFECTED(mob, AFF_WAITING)) << "the first ring freezes the script's mob";
+    char_data* loaded = waiting_list == mob ? mob->delay.next : waiting_list;
+    ASSERT_NE(nullptr, loaded) << "the second ring freezes the loaded mob";
+    ASSERT_NE(mob, loaded);
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output(FIRST_LINE));
+    EXPECT_EQ(0, count_in_output(THIRD_LINE));
+    EXPECT_EQ(nullptr, waiting_list);
+    extract_char(loaded);
+}
+
 // The level of the mage that casts its prepared spell, high enough for the spell.
 constexpr int PREPARED_MAGE_LEVEL = 80;
 // A finished preparation's delay, as do_prepare leaves it: no pulses left, at its priority.
@@ -1278,6 +1610,41 @@ TEST_F(CharacterTriggerTest, ANestedRunThatPausesResumesFromTheWaitingList)
     process_waiting_list();
 
     EXPECT_EQ(1, count_in_output("Resumed."));
+}
+
+// As above, but the outer run comes to a wait of its own after the nested one paused: the mob goes
+// on from the nested run's wait, and the rest of the outer run is dropped.
+TEST_F(CharacterTriggerTest, AnOuterRunsWaitLeavesThePlaceOfThePausedNestedRunAlone)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SAY,
+                              { { SCRIPT_IF_STR_CONTAINS, "HELLO", { SCRIPT_PARAM_STR1 } },
+                                  { SCRIPT_BEGIN, nullptr, {} },
+                                  { SCRIPT_DO_SAY, "ping", { SCRIPT_PARAM_CH1 } },
+                                  { SCRIPT_SEND_TO_ROOM, "Outer waits.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, "Outer resumed.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_ABORT, nullptr, {} },
+                                  { SCRIPT_END, nullptr, {} },
+                                  { SCRIPT_IF_STR_CONTAINS, "PONG", { SCRIPT_PARAM_STR1 } },
+                                  { SCRIPT_BEGIN, nullptr, {} },
+                                  { SCRIPT_DO_WAIT, nullptr, { PAUSE_PULSES } },
+                                  { SCRIPT_SEND_TO_ROOM, "Nested resumed.", { SCRIPT_PARAM_CH1_ROOM } },
+                                  { SCRIPT_END, nullptr, {} } } } } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_HEAR_SAY,
+                { { SCRIPT_IF_STR_CONTAINS, "PING", { SCRIPT_PARAM_STR1 } },
+                    { SCRIPT_DO_SAY, "pong", { SCRIPT_PARAM_CH1 } } } } } } });
+    make_mob("asker", SCRIPT_VNUM);
+    make_mob("answerer", OTHER_SCRIPT_VNUM);
+    run_command(do_say, "hello");
+    ASSERT_EQ(1, count_in_output("Outer waits."));
+
+    let_paused_scripts_end();
+
+    EXPECT_EQ(1, count_in_output("Nested resumed."));
+    EXPECT_EQ(0, count_in_output("Outer resumed."));
+    EXPECT_EQ(nullptr, waiting_list);
 }
 
 // Two mobs that answer whatever they hear would answer each other for ever: past
