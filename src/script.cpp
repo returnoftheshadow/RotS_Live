@@ -857,16 +857,21 @@ int is_int_param_writable(int param)
     }
 }
 
-/*
- * A script may write directly into a character's hit points via
- * SET_INT_VALUE (chX.hit), bypassing update_pos()/normal death
- * processing entirely.  Clamp to a range far beyond any real
- * character's hit points but well inside int range, so downstream
- * code that scales GET_HIT() (e.g. report_char_health(), add_prompt())
- * can't be handed a pathological value.
- */
-static const int MIN_SCRIPT_HIT_VALUE = -1000000;
-static const int MAX_SCRIPT_HIT_VALUE = 1000000;
+/* The most hit points a script may write: far beyond any real character's but well inside int
+ * range, so code that scales GET_HIT() (report_char_health(), add_prompt()) never gets a
+ * pathological value. */
+static constexpr int MAX_SCRIPT_HIT_VALUE = 1000000;
+
+/* <hit>, kept to what a script may write as <character>'s hit points. A script's write skips the
+ * game's own death, so it must not kill: it stops at 0, which only stuns, or at 1 for someone
+ * whose constitution is so low that update_pos() counts 0 as dying. A character already below that
+ * is not healed up to it, but goes no lower. RAW_KILL is how a script kills. */
+static int allowed_script_hit(const char_data& character, int hit)
+{
+    const bool is_dying_at_zero = 0 <= -GET_CON(&character) / 4;
+    const int lowest_hit = is_dying_at_zero ? 1 : 0;
+    return std::clamp(hit, std::min(GET_HIT(&character), lowest_hit), MAX_SCRIPT_HIT_VALUE);
+}
 
 /*
  * Set dest to val if dest is a valid destination.  dest
@@ -888,21 +893,21 @@ void set_int_value(struct info_script* info, int param, int val)
 
         switch (param) {
         case SCRIPT_PARAM_CH1_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[0];
             break;
         case SCRIPT_PARAM_CH2_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[1];
             break;
         case SCRIPT_PARAM_CH3_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[2];
             break;
         default:
             break;
         }
 
+        if (affected_ch) {
+            val = allowed_script_hit(*affected_ch, val);
+        }
         *x = val;
 
         // Resync position only when hit drops to <= 0 or when healing a character stuck in

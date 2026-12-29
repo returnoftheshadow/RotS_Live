@@ -378,6 +378,7 @@ protected:
         m_target->abilities.hit = 100;
         GET_HIT(m_target) = 100;
         GET_POS(m_target) = POSITION_STANDING;
+        m_target->tmpabilities.con = 20;
     }
 
     // The character whose hit points the rows write, and the variable that names them.
@@ -426,21 +427,71 @@ TEST_P(ScriptHitPoints, VariableMathToExactlyZeroStuns)
     EXPECT_EQ(POSITION_STUNNED, GET_POS(m_target));
 }
 
-TEST_P(ScriptHitPoints, VariableMathBelowZeroSetsThePositionToMatch)
+/* A script could once take a character below 0, to dying or dead without a death: with constitution
+ * 20, dying from -5 and dead from -10. It now stops at 0, which stuns. */
+TEST_P(ScriptHitPoints, ScriptsNoLongerTakeACharacterBelowZero)
 {
-    struct expectation {
-        int taken;
-        int position;
-    };
-    // Constitution 20: dying from -5, dead from -10.
-    for (const expectation& expected : std::vector<expectation> {
-             { 104, POSITION_STUNNED }, { 105, POSITION_INCAP }, { 110, POSITION_DEAD } }) {
+    for (const int taken : { 101, 104, 105, 110, 1000000 }) {
         GET_HIT(m_target) = 100;
         GET_POS(m_target) = POSITION_STANDING;
-        m_info.ints[0] = expected.taken;
-        run({ { SCRIPT_SET_INT_SUB, { m_hit, m_hit, SCRIPT_PARAM_INT1 }, "" } });
-        EXPECT_EQ(100 - expected.taken, GET_HIT(m_target));
-        EXPECT_EQ(expected.position, GET_POS(m_target)) << "after losing " << expected.taken;
+        run({ { SCRIPT_SET_INT_SUB, { m_hit, m_hit, script_typed_number(taken) }, "" } });
+        EXPECT_EQ(0, GET_HIT(m_target)) << "after losing " << taken;
+        EXPECT_EQ(POSITION_STUNNED, GET_POS(m_target)) << "after losing " << taken;
+    }
+}
+
+TEST_P(ScriptHitPoints, EveryRowThatWritesHitPointsStopsAtZero)
+{
+    const std::vector<script_row> rows_below_zero = {
+        { SCRIPT_SET_INT_VALUE, { -50, m_hit }, "" },
+        { SCRIPT_SET_INT_SUM, { m_hit, m_hit, script_typed_number(-150) }, "" },
+        { SCRIPT_SET_INT_SUB, { m_hit, m_hit, script_typed_number(150) }, "" },
+        { SCRIPT_SET_INT_MULT, { m_hit, m_hit, script_typed_number(-1) }, "" },
+        { SCRIPT_SET_INT_DIV, { m_hit, m_hit, script_typed_number(-2) }, "" },
+        { SCRIPT_SET_INT_RANDOM, { m_hit, script_typed_number(-20), script_typed_number(-10) }, "" }
+    };
+    for (const script_row& row : rows_below_zero) {
+        GET_HIT(m_target) = 100;
+        GET_POS(m_target) = POSITION_STANDING;
+        run({ row });
+        EXPECT_EQ(0, GET_HIT(m_target)) << "command " << row.command_type;
+        EXPECT_EQ(POSITION_STUNNED, GET_POS(m_target)) << "command " << row.command_type;
+    }
+}
+
+/* Someone a fight has already taken below 0 is neither lifted to 0 nor taken further down. */
+TEST_P(ScriptHitPoints, ACharacterAlreadyBelowZeroIsLeftWhereItIs)
+{
+    struct expectation {
+        int written;
+        int result;
+    };
+    for (const expectation& expected : std::vector<expectation> { { -9, -6 }, { -6, -6 }, { -3, -3 }, { 0, 0 }, { 10, 10 } }) {
+        GET_HIT(m_target) = -6;
+        GET_POS(m_target) = POSITION_INCAP;
+        run({ { SCRIPT_SET_INT_VALUE, { expected.written, m_hit }, "" } });
+        EXPECT_EQ(expected.result, GET_HIT(m_target)) << "writing " << expected.written << " to someone at -6";
+    }
+}
+
+/* With constitution below 4 the game counts 0 as dying (below 2, as dead), so 1 is the lowest. */
+TEST_P(ScriptHitPoints, ACharacterWhoWouldBeDyingAtZeroStopsAtOne)
+{
+    struct expectation {
+        int constitution;
+        int lowest;
+        int position;
+    };
+    for (const expectation& expected : std::vector<expectation> { { 1, 1, POSITION_STANDING }, { 3, 1, POSITION_STANDING },
+             { 4, 0, POSITION_STUNNED }, { 20, 0, POSITION_STUNNED } }) {
+        for (const int written : { 0, -30 }) {
+            m_target->tmpabilities.con = expected.constitution;
+            GET_HIT(m_target) = 100;
+            GET_POS(m_target) = POSITION_STANDING;
+            run({ { SCRIPT_SET_INT_VALUE, { written, m_hit }, "" } });
+            EXPECT_EQ(expected.lowest, GET_HIT(m_target)) << "constitution " << expected.constitution << ", writing " << written;
+            EXPECT_EQ(expected.position, GET_POS(m_target)) << "constitution " << expected.constitution << ", writing " << written;
+        }
     }
 }
 

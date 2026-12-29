@@ -226,6 +226,8 @@ characters.  The chx variables have the following fields:
     chx.room    (Room) The room the character is in.
     chx.level   (READ ONLY Integer) Character's level.
     chx.hit     (Integer) Character's current hit points.
+                A script cannot take anyone below 0, which stuns:
+                they wake up within about a minute.
     chx.race    (READ ONLY Integer) For example, 11 is Uruk-hai.
     chx.exp     (READ ONLY Integer) Character's total exp.
     chx.rank    (READ ONLY Integer) Character's rank.
@@ -1067,6 +1069,12 @@ Since it can set a character's hit points, great care must be exercised
 when using this command.
 - Parameters: integer variable (int1, int2, int3 or chx.hit; the other
 fields are read only), then the value (a typed number)
+
+Hit points set by a script, here or with the math commands, stop at 0,
+so a script cannot kill this way.  At 0 a character is stunned and
+helpless, and wakes up within about a minute; others can still finish
+them off.  To kill, use RAW_KILL.  Someone who would be dying at 0
+(constitution below 4) stops at 1.
 
 SET_INT_WAR_STATUS - set an integer to the state of the fame war:
 1 if the good side leads, -1 if the evil side leads, 0 if tied.

@@ -491,6 +491,12 @@ processing.
   script, so set them before you test them.
 - Returning `FALSE` shifts responsibility to your script: cancel door pulls,
   deliver alternate damage, or provide failure text as appropriate.
+- A script cannot kill by writing `chN.hit`: `SET_INT_VALUE` and the math
+  commands stop at 0, or at 1 for someone whose constitution is below 4, who
+  would be dying at 0. At 0 a character is stunned and helpless until the next
+  game tick, up to about a minute, and others can still finish them off. Set 1
+  to keep them on their feet, and use `RAW_KILL` to kill. Someone already below
+  0 is not lifted to 0.
 - Be mindful of destructive commands (`RAW_KILL`, `EXTRACT_CHAR`, `SET_INT_VALUE`
   on `ch.hit`). Test on a copy of the zone before deploying to live.
 - Keep scripts small and readable. Use `/5` comments on each command to explain
