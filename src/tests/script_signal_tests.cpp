@@ -10,6 +10,7 @@
 
 ACMD(do_say);
 int run_script(struct info_script* info, struct script_data* position);
+void continue_char_script(char_data* ch);
 
 namespace {
 
@@ -321,6 +322,155 @@ TEST_F(ScriptSignal, TwoMobsThatAnswerEachOtherForEverAreStopped)
     const std::string logged = testing::internal::GetCapturedStderr();
 
     EXPECT_NE(std::string::npos, logged.find("not run: too many scripts are running")) << logged;
+}
+
+/* ---- A mob that is answered in the middle of its own script ---- */
+
+/* Guard is given a stone by the visitor (ch2, ob1), signals Captain in the second room and then
+ * reports its variables. Captain answers at once, so Guard's ON_HEAR_SIGNAL rows run in the middle
+ * of Guard's first script, which then goes on with its own variables. */
+class ScriptSignalAnswer : public ScriptSignal {
+protected:
+    void SetUp() override
+    {
+        ScriptSignal::SetUp();
+        m_guard = make_mob("guard", SCRIPT_VNUM, 0);
+        m_captain = make_mob("captain", OTHER_SCRIPT_VNUM, SECOND_ROOM);
+        m_visitor = make_mob("visitor", THIRD_SCRIPT_VNUM, 0);
+    }
+
+    static body_line tell_room(const char* text, int text_value = 0)
+    {
+        return { SCRIPT_SEND_TO_ROOM, text, { scripted_room::ROOM_VNUM, text_value } };
+    }
+
+    /* Installs the three scripts, with <when_answered> as Guard's ON_HEAR_SIGNAL rows, and has
+     * the visitor give Guard the stone. */
+    void run_guard(std::vector<body_line> when_answered, std::vector<body_line> after_the_answer = {})
+    {
+        std::vector<body_line> guard_rows = { { SCRIPT_ASSIGN_STR, "my own text", { SCRIPT_PARAM_STR2 } },
+            { SCRIPT_SET_INT_VALUE, nullptr, { 5, SCRIPT_PARAM_INT1 } },
+            { SCRIPT_SIGNAL_ROOM, "INTRUDER", { SCRIPT_PARAM_CH1, SECOND_ROOM_VNUM } },
+            tell_room("ch2 [%s]", SCRIPT_PARAM_CH2_NAME), tell_room("ob1 [%s]", SCRIPT_PARAM_OB1_NAME),
+            tell_room("str2 [%s]", SCRIPT_PARAM_STR2) };
+        guard_rows.insert(guard_rows.end(), after_the_answer.begin(), after_the_answer.end());
+        install_scripts({ { SCRIPT_VNUM, { { ON_RECEIVE, guard_rows }, { ON_HEAR_SIGNAL, std::move(when_answered) } } },
+            { OTHER_SCRIPT_VNUM,
+                { { ON_HEAR_SIGNAL, { { SCRIPT_SIGNAL_CHAR, "COMING", { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2 } } } } } },
+            { THIRD_SCRIPT_VNUM, { { ON_HEAR_SIGNAL, { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } } } } } });
+        obj_data* const stone = make_object(scripted_room::STONE_VNUM, 0);
+        obj_to_char(stone, m_guard);
+        call_trigger(ON_RECEIVE, m_guard, m_visitor, stone);
+    }
+
+    char_data* m_guard = nullptr;
+    char_data* m_captain = nullptr;
+    char_data* m_visitor = nullptr;
+};
+
+TEST_F(ScriptSignalAnswer, TheFirstScriptGoesOnWithItsOwnVariables)
+{
+    run_guard({ tell_room("Guard hears [%s]", SCRIPT_PARAM_STR1), tell_room("from [%s]", SCRIPT_PARAM_CH2_NAME),
+        tell_room("ob1 is empty [%s]", SCRIPT_PARAM_OB1_NAME) });
+
+    EXPECT_TRUE(output_has("Guard hears [COMING]")) << output();
+    EXPECT_TRUE(output_has("from [captain]")) << output();
+    EXPECT_TRUE(output_has("ob1 is empty []")) << "the answer's own run starts as any trigger does: " << output();
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+    EXPECT_TRUE(output_has("ob1 [a grey stone]")) << output();
+    EXPECT_TRUE(output_has("str2 [my own text]")) << output();
+    EXPECT_LT(output().find("Guard hears"), output().find("ch2 [visitor]")) << "the answer is heard at once";
+}
+
+/* Numbers belong to the mob: both scripts see them, so an answer can leave a note. */
+TEST_F(ScriptSignalAnswer, NumbersAreStillSharedByBothScripts)
+{
+    run_guard({ { SCRIPT_SET_INT_SUM, nullptr, { SCRIPT_PARAM_INT2, SCRIPT_PARAM_INT1, script_typed_number(1) } } });
+
+    EXPECT_EQ(5, m_guard->specials.script_info->ints[0]);
+    EXPECT_EQ(6, m_guard->specials.script_info->ints[1]);
+}
+
+TEST_F(ScriptSignalAnswer, ACharacterRemovedDuringTheAnswerIsNobodyAfterwards)
+{
+    run_guard({ { SCRIPT_SIGNAL_ROOM, "GO", { SCRIPT_PARAM_CH1, scripted_room::ROOM_VNUM } } });
+
+    EXPECT_FALSE(is_in_game(m_visitor));
+    EXPECT_TRUE(output_has("ch2 []")) << output();
+    EXPECT_TRUE(output_has("ob1 [a grey stone]")) << output();
+}
+
+TEST_F(ScriptSignalAnswer, AnObjectRemovedDuringTheAnswerIsNothingAfterwards)
+{
+    run_guard({ { SCRIPT_ASSIGN_INV, nullptr,
+                    { scripted_room::STONE_VNUM, SCRIPT_PARAM_OB2, SCRIPT_PARAM_CH1, SCRIPT_PARAM_INT3 } },
+        { SCRIPT_EXTRACT_OBJ, nullptr, { SCRIPT_PARAM_OB2 } } });
+
+    EXPECT_EQ(nullptr, m_guard->carrying);
+    EXPECT_TRUE(output_has("ob1 []")) << output();
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+}
+
+/* The first script goes on without its mob, as it does after a say. */
+TEST_F(ScriptSignalAnswer, AMobRemovedByItsOwnAnswerLeavesTheRestOfItsVariables)
+{
+    run_guard({ { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } }, { tell_room("ch1 [%s]", SCRIPT_PARAM_CH1_NAME) });
+
+    EXPECT_FALSE(is_in_game(m_guard));
+    EXPECT_TRUE(output_has("ch1 []")) << output();
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+    EXPECT_TRUE(output_has("str2 [my own text]")) << output();
+}
+
+/* A wait in the answering rows resumes them, not the first script, which has run to its end. */
+TEST_F(ScriptSignalAnswer, AWaitInTheAnswerResumesTheAnswer)
+{
+    run_guard({ { SCRIPT_DO_WAIT, nullptr, { 4 } }, tell_room("The answer goes on.") });
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+    EXPECT_FALSE(output_has("The answer goes on."));
+    ASSERT_TRUE(IS_AFFECTED(m_guard, AFF_WAITING));
+
+    REMOVE_BIT(m_guard->specials.affected_by, AFF_WAITING);
+    continue_char_script(m_guard);
+    EXPECT_EQ(1, count_in_output("The answer goes on."));
+    EXPECT_EQ(1, count_in_output("ch2 [visitor]"));
+}
+
+TEST_F(ScriptSignalAnswer, AWaitInTheFirstScriptStillResumesItAfterAnAnswer)
+{
+    run_guard({ tell_room("Answered.") }, { { SCRIPT_DO_WAIT, nullptr, { 4 } }, tell_room("The first script goes on.") });
+    ASSERT_TRUE(IS_AFFECTED(m_guard, AFF_WAITING));
+
+    REMOVE_BIT(m_guard->specials.affected_by, AFF_WAITING);
+    continue_char_script(m_guard);
+    EXPECT_EQ(1, count_in_output("The first script goes on."));
+}
+
+/* Guard signals again from its answer until runs may go no deeper, and still has its own
+ * variables at the end. */
+TEST_F(ScriptSignalAnswer, VariablesComeBackThroughAnswersInsideAnswers)
+{
+    testing::internal::CaptureStderr();
+    run_guard({ { SCRIPT_ASSIGN_STR, "another text", { SCRIPT_PARAM_STR2 } },
+        { SCRIPT_SIGNAL_CHAR, "MORE", { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2 } } });
+    EXPECT_NE(std::string::npos, testing::internal::GetCapturedStderr().find("too many scripts are running"));
+
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+    EXPECT_TRUE(output_has("ob1 [a grey stone]")) << output();
+    EXPECT_TRUE(output_has("str2 [my own text]")) << output();
+}
+
+/* As the last, but the deepest answer the guard gets to run removes the guard itself. */
+TEST_F(ScriptSignalAnswer, AMobRemovedDeepInsideItsAnswersIsHandledOnce)
+{
+    run_guard({ { SCRIPT_SET_INT_SUM, nullptr, { SCRIPT_PARAM_INT1, SCRIPT_PARAM_INT1, script_typed_number(1) } },
+        { SCRIPT_IF_INT_EQUAL, nullptr, { SCRIPT_PARAM_INT1, script_typed_number(20) } },
+        { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } },
+        { SCRIPT_SIGNAL_CHAR, "MORE", { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2 } } });
+
+    EXPECT_FALSE(is_in_game(m_guard));
+    EXPECT_TRUE(output_has("ch2 [visitor]")) << output();
+    EXPECT_TRUE(output_has("str2 [my own text]")) << output();
 }
 
 } // namespace

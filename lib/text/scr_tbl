@@ -1138,10 +1138,13 @@ and a mob in room 1120:
     IF_STR_EQUAL str1        text: LEVER_PULLED
 
 The listeners' scripts run at once, before the next row of this
-script.  A mob that is waiting misses the signal.  If a listener
-signals back to a mob whose script is still running, that mob's
-variables change, as they do with DO_SAY: signal last, or read them
-again afterwards.
+script.  A mob that is waiting misses the signal.
+
+A listener may signal back while this script is still running.  This
+mob's ON_HEAR_SIGNAL then runs at once, and afterwards this script
+goes on with its own ch, ob, rm and str variables.  int1-3 are shared,
+so the answer can leave a number there.  With DO_SAY this script's
+variables would be lost instead.
 
 SEE ALSO: SIGNAL_CHAR ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
 #

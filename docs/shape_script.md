@@ -182,10 +182,16 @@ count something on purpose, add to it: `SET_INT_SUM int1 int1 1` counts how
 often that mob's script has run.
 
 If something in a script sets off another trigger of the same mob before the
-script is done, that trigger changes the same variables. For example, a mob
-signals or speaks, a second mob answers, and the first hears the answer: the
-first mob's script then goes on with `ch2` as the one who answered. Do the
-rows that need `ch2`, `ch3` or an object first, and signal or speak last.
+script is done, that trigger uses the same variables. For example, a mob says
+something, a second mob answers with a say, and the first hears the answer: the
+first mob's script then goes on with `ch2` as the one who answered. No row can
+copy `ch2` to `ch3`, and `ch3` is emptied too, so do the rows that need them
+first, and speak last.
+
+Signals are the exception. After an answer by `SIGNAL_CHAR` or `SIGNAL_ROOM`,
+the first script goes on with its own `chx`, `obx`, `rmx` and `strx`. If one of
+them died, left or was removed meanwhile, that variable is empty. `int1`-`int3`
+are shared, so an answer can leave a number for the first script.
 
 **Oddity: `ASSIGN_STR obN.name`.** This has been in the code since the
 original 2017 upload (`get_text_param_writable`, `script.cpp`); no script in
@@ -568,9 +574,9 @@ END
 `ch2` is the player who pulled the lever, although that player is in another
 room. The listeners run at once, before the lever script's next row. A mob
 that is waiting misses the signal, as it misses a `say`, so a `DO_WAIT` still
-keeps a scene from starting twice. If a listener signals back to a mob whose
-own script is still running, that mob's variables change, as they do with
-`DO_SAY`: signal last, or read them again afterwards.
+keeps a scene from starting twice. A listener may signal back while the first
+mob's script is still running: that mob's `ON_HEAR_SIGNAL` runs at once, and its
+first script then goes on with its own variables.
 
 ### Cursed weapon (ON_WEAR)
 

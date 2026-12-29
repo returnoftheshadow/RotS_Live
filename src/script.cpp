@@ -493,6 +493,17 @@ public:
         return true;
     }
 
+    // Whether a script is running with <state>.
+    static bool is_running_with(const info_script* state)
+    {
+        for (const running_script_frame* frame = innermost; frame; frame = frame->m_enclosing) {
+            if (frame->m_state == state) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Empties every running script's ob1-ob3 that names <object>.
     static void forget(const obj_data* object)
     {
@@ -540,7 +551,7 @@ private:
 
 // A subject's script state ready for one trigger run: created on first use and emptied of what
 // a run starts without (clear_script_info). A trigger set off while the subject's script runs
-// shares this state with that run.
+// shares this state with that run, unless a separate_answer_state keeps them apart.
 class trigger_state {
 public:
     // <in_out_own_state> is the subject's script_info. <index> is the script's place in
@@ -583,6 +594,66 @@ static void release_script_state(info_script*& in_out_state)
     }
     in_out_state = nullptr;
 }
+
+namespace {
+
+// While it lives, a mob in the middle of a script has a second script state for what it hears
+// meanwhile; the first script then goes on with its own ch1-ch3, ob1-ob3, rm1-rm3 and str1-str3.
+// The running script's frame still empties any of them that is freed (running_script_frame::forget).
+// int1-int3 belong to the mob, not to a run, so both see them, and a DO_WAIT of either is resumed.
+// Does nothing for a mob that is not in the middle of a script.
+class separate_answer_state {
+public:
+    explicit separate_answer_state(char_data& character)
+        : m_character(character)
+        , m_character_watch(&character)
+    {
+        info_script* const own_state = character.specials.script_info;
+        if (!own_state || !running_script_frame::is_running_with(own_state)) {
+            return;
+        }
+        m_interrupted = own_state;
+        CREATE1(character.specials.script_info, info_script);
+        carry_over(*m_interrupted, *character.specials.script_info);
+    }
+
+    ~separate_answer_state()
+    {
+        if (!m_interrupted) {
+            return;
+        }
+        if (m_character_watch.freed()) {
+            // Freeing the character released only the second state.
+            release_script_state(m_interrupted);
+            return;
+        }
+        info_script*& current_state = m_character.specials.script_info;
+        if (current_state) {
+            carry_over(*current_state, *m_interrupted);
+            release_script_state(current_state);
+        }
+        current_state = m_interrupted;
+    }
+
+    separate_answer_state(const separate_answer_state&) = delete;
+    separate_answer_state& operator=(const separate_answer_state&) = delete;
+
+private:
+    // Copies what the two runs share: int1-int3, and the row a DO_WAIT goes on from.
+    static void carry_over(const info_script& from, info_script& to)
+    {
+        std::copy(std::begin(from.ints), std::end(from.ints), std::begin(to.ints));
+        to.next_command = from.next_command;
+    }
+
+    // The mob; not used once m_character_watch reports it freed.
+    char_data& m_character;
+    freed_watch m_character_watch;
+    // The state of the script the mob was in the middle of, or null if it was in none.
+    info_script* m_interrupted = nullptr;
+};
+
+} // namespace
 
 void note_object_freed(obj_data* object)
 {
@@ -2822,7 +2893,8 @@ int trigger_char_enter(char_data* ch, char_data* vict, room_data* room)
 }
 
 /* Runs <hearer>'s ON_HEAR_SIGNAL script with ch1 the hearer, ch2 the speaker (who may be null) and
- * str1 the text. A waiting mob hears nothing. */
+ * str1 the text. A waiting mob hears nothing. Unlike the other triggers, this one leaves a script
+ * the hearer is in the middle of its variables. */
 static int run_signal_script(char_data* hearer, char_data* speaker, char* text)
 {
     if (IS_AFFECTED(hearer, AFF_WAITING)) {
@@ -2833,6 +2905,7 @@ static int run_signal_script(char_data* hearer, char_data* speaker, char* text)
     if (!trigger_row || !trigger_row->next) {
         return 1;
     }
+    const separate_answer_state separate_state(*hearer);
     trigger_state state(hearer->specials.script_info, index);
     info_script& info = state.info();
     info.ch[0] = hearer;
