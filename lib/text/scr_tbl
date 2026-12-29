@@ -1013,6 +1013,9 @@ PAGE_ZONE_MAP - sends a zone map (as shaped by an immortal) to a character
 - Parameters: integer - the number of the zone (room vnum / 100)
 ch1, ch2, ch3 - the character who is to see the map
 
+The rest, RAW_KILL to TELEPORT_CHAR_XL, is in MAN SCRIPT MORE COMMANDS.
+#
+"MORE COMMANDS"
 
 RAW_KILL - kill a mobile or player (corpse is "silent" variety for now)
 - Parameters: ch1, ch2, ch3 (character to be killed)
