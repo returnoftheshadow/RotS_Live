@@ -81,7 +81,7 @@ bool ban_site_ok(char* site)
 }
 
 // Immortal command: with no argument, lists active site bans; otherwise adds a new
-// all/select/new site ban and saves BAN_FILE.
+// all/select/new site ban and saves the list.
 ACMD(do_ban)
 {
     char flag[80], site[80], format[50], *nextchar, *timestr;
@@ -173,7 +173,7 @@ ACMD(do_ban)
     write_ban_list();
 }
 
-// Immortal command: removes a banned site by case-insensitive match and saves BAN_FILE.
+// Immortal command: removes a banned site by case-insensitive match and saves the list.
 // Bug: the IS_NPC(ch) check sends a denial message without returning, so NPCs fall
 // through into the unban logic.
 ACMD(do_unban)

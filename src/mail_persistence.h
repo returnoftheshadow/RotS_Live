@@ -30,7 +30,8 @@ public:
     virtual void deliver(const char* recipient, const MailLetter& letter) = 0;
 
     // Removes one letter and returns it, or logs an error and returns nothing when none waits or it
-    // cannot be read. The letters need not come in the order they were sent.
+    // cannot be read. A letter that cannot be read must stop waiting, because the postmaster asks
+    // until has_letter() is false. The letters need not come in the order they were sent.
     [[nodiscard]] virtual std::optional<MailLetter> take_next(const char* recipient) = 0;
 };
 

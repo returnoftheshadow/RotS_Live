@@ -12,7 +12,6 @@
 // History: history/mail.md#mail-system-installation-and-origin
 
 #include "platdef.h"
-#include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -39,7 +39,7 @@ int pkill_expired(const PKILL* p);
 // Returns the idnum to store for a record's killer or victim, or -1 if the reference names nobody.
 long pkill_reference_idnum(int reference);
 
-// Loads PKILL_FILE, rebuilds player warpoints and rankings, and prunes expired records.
+// Loads the recorded kills, rebuilds player warpoints and rankings, and prunes expired records.
 void boot_pkills();
 // Records a player kill, updates rankings, and persists it for a mortal PC death.
 void pkill_create(const struct char_data*);
