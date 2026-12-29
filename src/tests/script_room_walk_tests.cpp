@@ -410,6 +410,42 @@ TEST_F(ScriptBelt, RemoveStillDropsHungItemsThereIsNoRoomFor)
     EXPECT_EQ(2, count_contents(world[0].contents));
 }
 
+/* Destroying a worn belt leaves what hung on it with the wearer; so does destroying one hung item. */
+TEST_F(ScriptBelt, DestroyingABeltDestroysNothingElse)
+{
+    obj_data* const belt = wear_belt_with_rings();
+
+    run_row(SCRIPT_EXTRACT_OBJ, belt, 0);
+
+    EXPECT_FALSE(is_in_object_list(belt));
+    EXPECT_EQ(nullptr, m_player.equipment[WEAR_WAISTE]);
+    EXPECT_EQ(nullptr, m_player.equipment[WEAR_BELT_1]);
+    EXPECT_EQ(nullptr, m_player.equipment[WEAR_BELT_2]);
+    EXPECT_EQ(2, count_contents(m_player.carrying));
+    EXPECT_EQ(2, IS_CARRYING_N(&m_player));
+    EXPECT_EQ(2, IS_CARRYING_W(&m_player));
+    EXPECT_EQ(2, count_in_output("You stop using a gold ring.")) << output();
+}
+
+TEST_F(ScriptBelt, DestroyingAnythingButAWornBeltLeavesTheRestOn)
+{
+    obj_data* const belt = wear_belt_with_rings();
+    obj_data* const spare = make_object(scripted_room::STONE_VNUM, 0);
+    obj_to_char(spare, &m_player);
+    obj_data* const hung = m_player.equipment[WEAR_BELT_1];
+    obj_data* const on_floor = make_object(scripted_room::STONE_VNUM, 0);
+    obj_to_room(on_floor, 0);
+
+    for (obj_data* const object : { spare, hung, on_floor }) {
+        run_row(SCRIPT_EXTRACT_OBJ, object, 0);
+        EXPECT_FALSE(is_in_object_list(object));
+    }
+
+    EXPECT_EQ(belt, m_player.equipment[WEAR_WAISTE]);
+    EXPECT_NE(nullptr, m_player.equipment[WEAR_BELT_2]);
+    EXPECT_EQ(nullptr, m_player.carrying);
+}
+
 /* The other worn items, and a belt that is only carried, take nothing with them. */
 TEST_F(ScriptBelt, OnlyAWornBeltTakesTheHungItemsOff)
 {

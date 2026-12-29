@@ -999,7 +999,7 @@ OBJ_TO_CHAR - move an object to a character's inventory, from wherever it is:
 a room, someone's inventory or equipment, or a container.  An object is only
 ever in one place, so OBJ_FROM_CHAR or OBJ_FROM_ROOM first is not needed.
 A worn belt brings what hangs on it off too, into the wearer's inventory
-even when that is full; so do OBJ_TO_ROOM and OBJ_FROM_CHAR.
+even when that is full; so do OBJ_TO_ROOM, OBJ_FROM_CHAR and EXTRACT_OBJ.
 - Parameters: ob1, ob2, ob3 - object to move
 ch1, ch2, ch3 - which inventory to move to
 

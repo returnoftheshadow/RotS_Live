@@ -1619,8 +1619,9 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
 
 /* Remembers who has had their turn in a walk over a room's people, so that nobody has two: a
  * script can send someone who has run to the end of the list, and mobs that do so to each other
- * once kept the walk going for ever. For each person, ask has_run, make a turn, set off the
- * trigger, and let the turn go out of scope. */
+ * once kept the walk going for ever. For each person with a script, ask has_run, make a turn, set
+ * off the trigger, and let the turn go out of scope. Pass over everyone else first: they have
+ * nothing to run, and in a crowd looking them up takes far longer than the walk. */
 class people_turns {
 public:
     /* Notes that <person> has run, and forgets whoever is freed until the turn ends: someone made
@@ -1697,7 +1698,8 @@ void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, ch
     char_data* listener = room.people;
     while (listener) {
         char_data* const following = listener->next_in_room;
-        if (!IS_NPC(listener) || listener == speaker_address || turns.has_run(listener)) {
+        if (!IS_NPC(listener) || listener == speaker_address || !listener->specials.script_number
+            || turns.has_run(listener)) {
             listener = following;
             continue;
         }
@@ -1724,7 +1726,7 @@ static int trigger_room_people(int trigger_type, room_data& room, char_data* ent
     char_data* person = room.people;
     while (person) {
         char_data* following = person->next_in_room;
-        if (person == entering || turns.has_run(person)) {
+        if (person == entering || !person->specials.script_number || turns.has_run(person)) {
             person = following;
             continue;
         }
@@ -1952,14 +1954,19 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
+static bool is_worn_belt(const obj_data& object)
+{
+    return object.carried_by && object.carried_by->equipment[WEAR_WAISTE] == &object;
+}
+
 /* Takes <object> from whoever carries or wears it. A worn belt brings what hangs on it off too, as for
  * the remove command, but always into the wearer's inventory, however full it is. */
 static void take_object_from_carrier(obj_data& object)
 {
     char_data& carrier = *object.carried_by;
-    const bool is_worn_belt = carrier.equipment[WEAR_WAISTE] == &object;
+    const bool was_worn_belt = is_worn_belt(object);
     obj_from_char(&object);
-    if (is_worn_belt) {
+    if (was_worn_belt) {
         take_off_items_on_belt(&carrier, false);
     }
 }
@@ -2426,8 +2433,13 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_EXTRACT_OBJ:
             if (curr->param[0]) {
                 tmpobj = get_obj_param(curr->param[0], info);
-                if (tmpobj)
+                if (tmpobj) {
+                    if (is_worn_belt(*tmpobj)) {
+                        // What hangs on it stays with the wearer.
+                        take_object_from_carrier(*tmpobj);
+                    }
                     extract_obj(tmpobj);
+                }
                 tmpobj = 0;
                 assign_obj_param(curr->param[0], info, tmpobj);
             }
