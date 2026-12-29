@@ -21,6 +21,7 @@
 #include "db.h"
 #include "handler.h"
 #include "interpre.h"
+#include "new_character_names.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -351,6 +352,24 @@ int valid_name(char* newname)
 
     clear_invalid_list();
     return 1;
+}
+
+std::optional<std::string> new_character_name_refusal(const std::string& name)
+{
+    // fill_word lowercases the text it is given; valid_name logs the name as typed.
+    std::string lowercased_name = name;
+    if (fill_word(lowercased_name.data())) {
+        return "That word cannot be used as a character name.";
+    }
+    if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
+        return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
+            + std::to_string(MAX_NAME_LENGTH) + " letters long.";
+    }
+    std::string checked_name = name;
+    if (valid_name(checked_name.data())) {
+        return std::nullopt;
+    }
+    return "That name contains a word that is not allowed, or is already used for something in the game.";
 }
 
 // Loads whitespace-delimited disallowed name substrings from XNAME_FILE into

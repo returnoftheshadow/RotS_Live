@@ -36,6 +36,7 @@
 #include "mail.h"
 #include "mob_progs/banker.h"
 #include "mob_csv_extract.h"
+#include "new_character_names.h"
 #include "perf_monitor.h"
 #include "pkill.h"
 #include "player_id_record.h"
@@ -108,7 +109,6 @@ int load_char(char*, struct char_file_u*);
 void Crash_report_object_refreshes(const struct char_data* ch);
 void msdp_room_update(const char_data* ch);
 void stop_hiding(struct char_data*, char);
-int valid_name(char*);
 void report_mail(const struct char_data*);
 void report_news(struct char_data*);
 void init_char(struct char_data*);
@@ -3420,26 +3420,6 @@ static int begin_creation_appearance_prompts(struct descriptor_data* d)
 
     SEND_TO_Q(kDefaultColourSetPrompt, d);
     return CON_COLOR;
-}
-
-// Why name may not be a new character's name, in words for the player, or nothing if it may be.
-// The words never name the forbidden word that matched: staff keep that list.
-static std::optional<std::string> new_character_name_refusal(const std::string& name)
-{
-    // fill_word lowercases the text it is given; valid_name logs the name as typed.
-    std::string lowercased_name = name;
-    if (fill_word(lowercased_name.data())) {
-        return "That word cannot be used as a character name.";
-    }
-    if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
-        return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
-            + std::to_string(MAX_NAME_LENGTH) + " letters long.";
-    }
-    std::string checked_name = name;
-    if (valid_name(checked_name.data())) {
-        return std::nullopt;
-    }
-    return "That name contains a word that is not allowed, or is already used for something in the game.";
 }
 
 // Advances the login, account, character-creation, and menu state machine for d.

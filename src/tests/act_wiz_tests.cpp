@@ -1252,8 +1252,8 @@ TEST(ActWiz, WizsetNameSaysOnlyThatTheRenameSucceeded)
     free_char(implementor);
 }
 
-// A filler word is refused as a new player's name, but not here.
-TEST(ActWiz, WizsetNameAcceptsAFillerWord)
+// The rule for a new character's name holds for a rename as well.
+TEST(ActWiz, WizsetNameNoLongerAcceptsAFillerWord)
 {
     const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
     ScopedDescriptorList descriptor_list_guard;
@@ -1266,8 +1266,8 @@ TEST(ActWiz, WizsetNameAcceptsAFillerWord)
     char command[] = "player aragorn name From";
     do_wizset(implementor, command, nullptr, 0, 0);
 
-    EXPECT_EQ(std::string(descriptor.output), "You changed their name successfully.\n\r");
-    EXPECT_STREQ(implementor->player.name, "From");
+    EXPECT_EQ(std::string(descriptor.output), "Invalid name, please try another.");
+    EXPECT_STREQ(implementor->player.name, "aragorn");
 
     free_char(implementor);
 }

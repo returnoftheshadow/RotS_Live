@@ -89,8 +89,9 @@ dependencies.
   time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call
   `rand()` or read the system clock inside a rule.
 - **Names and emails:** `account_domain/identity_rules.h` checks account names, emails, passwords
-  and the names of existing characters. A new character's name must also pass `valid_name` in
-  `ban.cpp`, which sets shorter limits and refuses banned names. `storage_keys/identity.h`
+  and the names of existing characters. A name somebody chooses must also pass
+  `new_character_name_refusal` (`new_character_names.h`), which sets shorter limits and refuses
+  filler words and forbidden words. `storage_keys/identity.h`
   makes and checks stored keys, and gives no reasons.
 - **Player IDs:** the game gives out one above the highest in the player index or in
   `misc/highest_player_id` (`player_id_record.h`). `allocate_player_id` numbers players in the
