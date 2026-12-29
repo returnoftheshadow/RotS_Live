@@ -1,0 +1,1 @@
+the server log and last_cmds written on a thread of their own, across a service stop

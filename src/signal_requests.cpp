@@ -10,7 +10,8 @@ namespace {
 
 // A signal handler may only touch lock-free atomics (or volatile std::sig_atomic_t). Atomics are
 // used because the handler can run on another thread than the game loop's: the integration
-// harness reads its standard input on a thread that does not block signals.
+// harness reads its standard input, and the background log writes, on threads that do not block
+// signals.
 static_assert(std::atomic<int>::is_always_lock_free, "a signal handler needs a lock-free int");
 static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler needs a lock-free bool");
 

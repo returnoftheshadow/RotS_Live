@@ -1,7 +1,8 @@
 # Plain-make build of the ageland server, for hosts without CMake and for
 # scripts/rots-docker.sh. The CMake build driven by the root Makefile is the primary one.
 # SOURCES must list the same files as ROTS_SERVER_SOURCES in CMakeLists.txt, the POSIX sources of
-# the rots_net library in net/CMakeLists.txt, and main.cpp; the order is the link order.
+# the rots_net, log_writer and crash_report libraries in their CMakeLists.txt, and main.cpp; the
+# order is the link order.
 
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
@@ -16,16 +17,26 @@ PORT ?= 3791
 # These flags define the build; CXXFLAGS and LDFLAGS stay free for callers to extend.
 # -m32, -funsigned-char and -fstrict-aliasing match rots_codegen in src/CMakeLists.txt, which
 # the unit tests are built with; change both together.
-ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
-# rots_net's headers, which the rots_net library target puts on the CMake build's include path.
-ROTS_CPPFLAGS := -Inet
+ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char -pthread
+# The headers of rots_net, log_writer and crash_report, which their library targets put on the CMake
+# build's include path.
+ROTS_CPPFLAGS := -Inet -Ilog_writer -Icrash_report
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
-ROTS_LDFLAGS := -m32 -rdynamic
+ROTS_LDFLAGS := -m32 -rdynamic -pthread
 CXXFLAGS ?= -g
 LDFLAGS ?= -g
 LDLIBS += -lcrypt
 # Each compile writes a .d file listing the headers (and #included .cpp fragments) it read.
 DEPFLAGS = -MMD -MP
+
+# The libraries that are optimized. ROTS_LIBRARY_OPTIMIZATION in src/CMakeLists.txt says why the
+# rest is not, and must match.
+ROTS_LIBRARY_CXXFLAGS := -O2
+OPTIMIZED_SOURCES := \
+    log_writer/file_log.cpp \
+    log_writer/log_writer.cpp \
+    crash_report/crash_report_posix.cpp \
+    crash_report/crash_watchdog.cpp
 
 SOURCES := \
     act_comm.cpp \
@@ -116,9 +127,11 @@ SOURCES := \
     room_exits.cpp \
     net/rots_net.cpp \
     net/rots_net_posix.cpp \
+    $(OPTIMIZED_SOURCES) \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
+    server_log.cpp \
     server_startup.cpp \
     shapemdl.cpp \
     shapemob.cpp \
@@ -163,8 +176,10 @@ $(AGELAND): $(OBJFILES)
 	@if [ -f $@ ]; then mv -f $@ $@~; fi
 	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(OBJFILES) $(LDLIBS)
 
+$(OPTIMIZED_SOURCES:.cpp=.o): OPTIMIZATION := $(ROTS_LIBRARY_CXXFLAGS)
+
 %.o: %.cpp
-	$(CXX) $(ROTS_CXXFLAGS) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(CXX) $(ROTS_CXXFLAGS) $(OPTIMIZATION) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 -include $(DEPFILES)
 

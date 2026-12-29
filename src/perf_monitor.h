@@ -94,6 +94,10 @@ private:
     int64_t started_us;
 };
 
+// Counts writes to the game log made on another thread since the last call: their total time and the
+// longest one. No pulse waited for them, so none is charged with them.
+void perf_add_background_log_writes(int64_t total_us, int64_t longest_us);
+
 // Says, for as long as it lives, that a script or mob program is running, so that a hang can name
 // it. Scopes nest: the end of one gives the outer one's place back. Only numbers are kept, so the
 // mob, object or script may be freed meanwhile.
