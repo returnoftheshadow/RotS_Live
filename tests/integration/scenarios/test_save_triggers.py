@@ -1,7 +1,8 @@
-"""What a quit, a lost link and a death write to a player's saved files.
+"""What a quit, a lost link, a death and a shutdown command write to a player's saved files.
 
 Each writes the character and the belongings separately, or one of them alone. The files are read
-while the server runs, before a later save can hide which of them was written.
+before a later save can hide which of them was written: while the server runs or, for a shutdown
+command, once it has ended.
 """
 
 from __future__ import annotations
@@ -40,6 +41,11 @@ PORTER = Character(
 PORTER_KEYWORD = PORTER.name.lower()
 # The rent code of an immortal's quit (RENT_QUIT, src/structs.h).
 RENT_QUIT = 6
+# Each command that ends the server, and whether it asks for a reboot.
+SHUTDOWN_COMMANDS = [
+    pytest.param("shutdown", False, id="shutdown"),
+    pytest.param("shutdown reboot", True, id="shutdown-reboot"),
+]
 
 
 def saved_rent_code(lib_dir: Path, name: str) -> int:
@@ -54,6 +60,24 @@ def equip_the_porter(implementor: GameSession, porter: GameSession) -> None:
     give_new_object(implementor, world.OBJECT_LEATHER_BAG, "bag", PORTER_KEYWORD, shown_recipient=PORTER.name)
     worn = porter.command("wear cap")
     assert worn.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), worn.text
+
+
+def assert_the_porter_is_saved_in_the_west(server: HarnessServer) -> None:
+    """Check that the porter's saved files name the west room, the cap worn and the bag carried."""
+    assert saved_load_room(server.lib_dir, PORTER.name) == world.ROOM_ARENA_WEST
+    expected_positions = {world.OBJECT_LEATHER_CAP: HEAD_WEAR_POSITION, world.OBJECT_LEATHER_BAG: CARRIED_WEAR_POSITION}
+    assert saved_wear_positions(server.lib_dir, PORTER.name) == expected_positions
+
+
+def assert_the_porter_comes_back_in_the_west(server: HarnessServer) -> None:
+    """Log the porter in and check that they stand in the west room with the cap on and the bag."""
+    returned = server.login(PORTER.name)
+    looked = returned.command("look")
+    assert looked.room_name() == world.ROOM_ARENA_WEST_NAME, looked.text
+    equipment = returned.command("equipment")
+    assert equipment.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), equipment.text
+    inventory = returned.command("inventory")
+    assert inventory.contains(world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION), inventory.text
 
 
 @pytest.mark.schedule("affect-hours")
@@ -133,3 +157,70 @@ def test_a_death_saves_belongings_without_the_gear_the_corpse_took(server: Harne
     assert saved_rent_code(server.lib_dir, PORTER.name) == RENT_CRASH
     in_corpse = implementor.command("look in corpse")
     assert in_corpse.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), in_corpse.text
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, PORTER)
+@pytest.mark.parametrize(("command", "reboot"), SHUTDOWN_COMMANDS)
+def test_a_shutdown_command_saves_a_connected_players_room_and_gear(
+    server: HarnessServer, command: str, reboot: bool
+) -> None:
+    """Pins that shutdown and shutdown reboot save a connected player's room, worn cap and bag.
+
+    The porter is given a cap and a bag, walks west and stays connected as the implementor types
+    the command. Until then no save holds the west room, the cap or the bag: under affect-hours no
+    autosave runs. The files then hold all three, and the porter finds them after the next boot.
+    The room is written twice, by the command's save and as the connection closes, so losing only
+    one of the two does not show here. Nothing draws.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    porter = server.login(PORTER.name)
+    equip_the_porter(implementor, porter)
+    walked = porter.command("west")
+    assert walked.room_name() == world.ROOM_ARENA_WEST_NAME, walked.text
+    assert saved_load_room(server.lib_dir, PORTER.name) != world.ROOM_ARENA_WEST
+    assert saved_wear_positions(server.lib_dir, PORTER.name) == {}
+
+    implementor.send_line(command)
+    server.wait_for_own_shutdown(reboot=reboot)
+
+    assert_the_porter_is_saved_in_the_west(server)
+    server.restart()
+    assert_the_porter_comes_back_in_the_west(server)
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, PORTER)
+@pytest.mark.parametrize(("command", "reboot"), SHUTDOWN_COMMANDS)
+def test_a_shutdown_command_saves_a_link_dead_players_room_and_gear(
+    server: HarnessServer, command: str, reboot: bool
+) -> None:
+    """Pins that shutdown and shutdown reboot save a player whose link is lost, gear included.
+
+    The autosave and a service stop save only connected players (Crash_save_all). The porter is
+    given a cap and a bag and loses the connection, which saves the character alone, then is
+    teleported west. No save holds the west room, the cap or the bag until the implementor types
+    the command. The files then hold all three, and the porter finds them after the next boot.
+    Nothing draws.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    porter = server.login(PORTER.name)
+    equip_the_porter(implementor, porter)
+    porter.close()
+    wait_for_log_count(server.handle.log_path, f"Closing link to: {PORTER.name}", 1, exact=False)
+    implementor.command(f"teleport {PORTER_KEYWORD} {world.ROOM_ARENA_WEST}")
+    goto(implementor, world.ROOM_ARENA_WEST, world.ROOM_ARENA_WEST_NAME)
+    looked = implementor.command("look")
+    assert looked.contains(PORTER.name), looked.text
+    # As its sockets close, the server frees the porter but leaves them in their room, and then
+    # tells the rooms of the others that they lost their links: nobody may stand beside the porter.
+    goto(implementor, world.ROOM_ARENA_CENTRE, world.ROOM_ARENA_CENTRE_NAME)
+    assert saved_load_room(server.lib_dir, PORTER.name) != world.ROOM_ARENA_WEST
+    assert saved_wear_positions(server.lib_dir, PORTER.name) == {}
+
+    implementor.send_line(command)
+    server.wait_for_own_shutdown(reboot=reboot)
+
+    assert_the_porter_is_saved_in_the_west(server)
+    server.restart()
+    assert_the_porter_comes_back_in_the_west(server)

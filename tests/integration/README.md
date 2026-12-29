@@ -467,7 +467,7 @@ Each test gets `build/integration/runs/<id>/` holding:
 - `testimm.telnet.log`, one line per telnet event in both directions, text included;
 - `testimm.received.bin` and `testimm.sent.bin`, the raw bytes each way;
 - after `server.restart()`, `game.boot-<n>.log` (and `stdout.boot-<n>.log`), the logs of the
-  server the restart stopped, numbered from 1.
+  server before the restart, numbered from 1.
 
 The fixture password goes out as plain bytes, so it appears in the `.telnet.log` (as text) and
 in the `.sent.bin`. It is a fixture password, not a real credential, but run directories are
@@ -629,6 +629,14 @@ closed rather than quit, since quitting saves the character itself; log in again
 stop is checked like the one after
 the test, and a problem fails the test there. `server.stop()` is the stop alone, for a test that
 works on the stopped server's lib; `server.restart()` then boots the next server, or the test ends.
+
+A test may also have a character type `shutdown` or `shutdown reboot`, sent with `send_line`
+because no prompt follows. It then calls `server.wait_for_own_shutdown()`, with `reboot=True` for
+the second command, which waits up to 30 seconds for the server to end by itself and leaves it as
+`server.stop()` does. The test fails there unless the server logged that command's last line
+(`Normal termination of game.` or `Rebooting.`) and exited with its status (0 or 52), with no
+crash marker or unexpected `SYSERR`. Without that call, a server that ends by itself fails the
+test.
 
 Before writing or changing a scenario, or the harness itself, read the
 `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`).

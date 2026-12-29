@@ -68,6 +68,7 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | Log a character in | `server.login(name)` (`HarnessServer`) |
 | Quit and log the same character in again | `session = server.relog(session)` |
 | Stop the server, checked, to work on its lib; `server.restart()` boots the next one, or the test ends stopped | `server.stop()` |
+| Wait, checked, for the server to end after a character typed `shutdown` or `shutdown reboot` | `server.wait_for_own_shutdown(reboot=)` |
 | The path a program of the repository sees for a file, for an argument that must be absolute | `server.launcher.program_path(path)` |
 | Rent at the harness innkeeper, ending the character's play | `inn.rent(session)` |
 | The lines a command shows, without prompts and the innkeeper's random actions (`inn.INNKEEPER_ACTION_START`) | `player_views.lines_shown(session, line)` |

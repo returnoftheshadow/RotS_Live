@@ -139,6 +139,14 @@ class ServerHandle:
         """Return the process's exit status, or None while it runs."""
         return self.process.poll()
 
+    def wait_for_exit(self, timeout_seconds: float) -> bool:
+        """Return whether the process ends by itself within timeout_seconds; never signals it."""
+        try:
+            self.process.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
 
 @dataclass(frozen=True)
 class ToolResult:
