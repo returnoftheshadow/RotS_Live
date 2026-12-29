@@ -1519,7 +1519,7 @@ static bool script_read_operand(const struct char_data* ch, char kind, const cha
             return true;
         }
         if (variable || !script_is_number_word(word)) {
-            send_to_char("Must be a number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+            send_to_char("Must be a number, int1-3, chN.level/.hit/.race/.exp/.rank/.side or\n\r"
                          "obN.vnum. dropped.\n\r",
                 ch);
             return false;
@@ -2098,7 +2098,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_GAIN_EXP:
                 SCRIPTPARAMS("GAIN_EXP: character amount  e.g. ch1 int1\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "vv");
                 SHAPE_SCRIPT(ch)
@@ -2108,10 +2108,9 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_IF_INT_EQUAL:
                 SCRIPTPARAMS("IF_INT_EQUAL: left right (is left = right?)  e.g. int1 31\n\r"
-                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank/.side or\n\r"
                              "   obN.vnum)"
                              "\n\r"
-                             "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
                     0, "mm");
                 SHAPE_SCRIPT(ch)
@@ -2121,10 +2120,9 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_IF_INT_LESS:
                 SCRIPTPARAMS("IF_INT_LESS: left right (is left < right?)  e.g. ch1.level 31\n\r"
-                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank/.side or\n\r"
                              "   obN.vnum)"
                              "\n\r"
-                             "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
                     0, "mm");
                 SHAPE_SCRIPT(ch)
@@ -2134,10 +2132,9 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_IF_INT_GREATER:
                 SCRIPTPARAMS("IF_INT_GREATER: left right (is left > right?)  e.g. ch1.level 30\n\r"
-                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank or\n\r"
+                             "  (each a typed number, int1-3, chN.level/.hit/.race/.exp/.rank/.side or\n\r"
                              "   obN.vnum)"
                              "\n\r"
-                             "  (a typed number stops the script)\n\r"
                              "  (true: the next row runs; false: it is skipped, or its BEGIN...END block)",
                     0, "mm");
                 SHAPE_SCRIPT(ch)
@@ -2147,7 +2144,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_IF_INT_TRUE:
                 SCRIPTPARAMS("IF_INT_TRUE: variable (true = above 0)  e.g. int1\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)"
                              "\n\r"
                              "  (a typed number stops the script)\n\r"
@@ -2160,7 +2157,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_IF_INT_FALSE:
                 SCRIPTPARAMS("IF_INT_FALSE: variable (false = 0 or less)  e.g. int1\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)"
                              "\n\r"
                              "  (a typed number stops the script)\n\r"
@@ -2316,7 +2313,7 @@ void shape_center_script(struct char_data* ch, char* arg)
             case SCRIPT_SET_INT_DIV:
                 SCRIPTPARAMS("SET_INT_DIV: result first second (result = first / second)\n\r"
                              "  e.g. int1 ch1.hit 2\n\r"
-                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank/.side or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "wmm");
                 SHAPE_SCRIPT(ch)
@@ -2327,7 +2324,7 @@ void shape_center_script(struct char_data* ch, char* arg)
             case SCRIPT_SET_INT_MULT:
                 SCRIPTPARAMS("SET_INT_MULT: result first second (result = first x second)\n\r"
                              "  e.g. int1 int1 2\n\r"
-                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank/.side or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "wmm");
                 SHAPE_SCRIPT(ch)
@@ -2338,7 +2335,7 @@ void shape_center_script(struct char_data* ch, char* arg)
             case SCRIPT_SET_INT_RANDOM:
                 SCRIPTPARAMS("SET_INT_RANDOM: result low high (a random number from low to high)\n\r"
                              "  e.g. int3 1 100\n\r"
-                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank/.side or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "wmm");
                 SHAPE_SCRIPT(ch)
@@ -2349,7 +2346,7 @@ void shape_center_script(struct char_data* ch, char* arg)
             case SCRIPT_SET_INT_SUB:
                 SCRIPTPARAMS("SET_INT_SUB: result first second (result = first - second)\n\r"
                              "  e.g. ch1.hit ch1.hit 40\n\r"
-                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank/.side or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "wmm");
                 SHAPE_SCRIPT(ch)
@@ -2359,7 +2356,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_SUM:
                 SCRIPTPARAMS("SET_INT_SUM: result first second  e.g. int1 ch1.level 5\n\r"
-                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank or obN.vnum;\n\r"
+                             "  (typed numbers, int1-3, chN.level/.hit/.race/.exp/.rank/.side or obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "wmm");
                 SHAPE_SCRIPT(ch)
@@ -2369,7 +2366,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_SET_INT_WAR_STATUS:
                 SCRIPTPARAMS("SET_INT_WAR_STATUS: variable (1 = good side leads, -1 = evil, 0 = tied)\n\r"
-                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum;\n\r"
+                             "  (variables only - int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum;\n\r"
                              "   the result must be int1-3 or chN.hit)",
                     0, "v");
                 SHAPE_SCRIPT(ch)
@@ -3120,6 +3117,13 @@ int get_parameter(char* param)
         if (!strcmp(param, "CH3.RANK"))
             return SCRIPT_PARAM_CH3_RANK;
 
+        if (!strcmp(param, "CH1.SIDE"))
+            return SCRIPT_PARAM_CH1_SIDE;
+        if (!strcmp(param, "CH2.SIDE"))
+            return SCRIPT_PARAM_CH2_SIDE;
+        if (!strcmp(param, "CH3.SIDE"))
+            return SCRIPT_PARAM_CH3_SIDE;
+
     default:
         return 0;
     } // switch * param
@@ -3204,6 +3208,12 @@ char* get_param_text(int param)
         return "ch2.rank";
     case SCRIPT_PARAM_CH3_RANK:
         return "ch3.rank";
+    case SCRIPT_PARAM_CH1_SIDE:
+        return "ch1.side";
+    case SCRIPT_PARAM_CH2_SIDE:
+        return "ch2.side";
+    case SCRIPT_PARAM_CH3_SIDE:
+        return "ch3.side";
     case SCRIPT_PARAM_CH1_ROOM:
         return "ch1.room";
     case SCRIPT_PARAM_CH2_ROOM:

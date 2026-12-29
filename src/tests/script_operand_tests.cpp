@@ -262,6 +262,67 @@ TEST_F(ScriptOperand, VariableResultThatIsReadOnlyIsNotWritten)
 
 /* ---- Hit points: chN.hit is the character's own hit points, not a copy ---- */
 
+/* ---- chN.side ---- */
+
+TEST_F(ScriptOperand, SideIsReadFromTheRaceOfPlayersAndMobs)
+{
+    struct race_side {
+        int race;
+        int side;
+    };
+    for (const race_side& expected : std::vector<race_side> {
+             { RACE_GOD, 0 }, { RACE_HUMAN, 1 }, { RACE_DWARF, 1 }, { RACE_WOOD, 1 }, { RACE_HOBBIT, 1 },
+             { RACE_HIGH, 1 }, { RACE_BEORNING, 1 }, { RACE_URUK, 2 }, { RACE_HARAD, 2 }, { RACE_ORC, 2 },
+             { RACE_EASTERLING, 4 }, { RACE_MAGUS, 3 }, { RACE_UNDEAD, 2 }, { RACE_OLOGHAI, 2 },
+             { RACE_HARADRIM, 3 }, { RACE_TROLL, 2 } }) {
+        m_player.player.race = expected.race;
+        m_mob->player.race = expected.race;
+        m_info.ch[2] = m_mob;
+        for (const int side : { SCRIPT_PARAM_CH1_SIDE, SCRIPT_PARAM_CH2_SIDE, SCRIPT_PARAM_CH3_SIDE }) {
+            EXPECT_EQ(if_outcome::ran, run_if(SCRIPT_IF_INT_EQUAL, side, script_typed_number(expected.side)))
+                << "race " << expected.race << ", variable " << side;
+        }
+    }
+}
+
+/* The script's sides and the game's own rule must not drift apart. */
+TEST_F(ScriptOperand, SidesOfTwoPlayersMatchTheGamesOwnRule)
+{
+    const std::vector<int> races = { RACE_GOD, RACE_HUMAN, RACE_DWARF, RACE_WOOD, RACE_HOBBIT, RACE_HIGH, RACE_BEORNING,
+        RACE_URUK, RACE_HARAD, RACE_ORC, RACE_EASTERLING, RACE_MAGUS, RACE_UNDEAD, RACE_OLOGHAI, RACE_HARADRIM, RACE_TROLL };
+    char_data second_player {};
+    m_info.ch[1] = &second_player;
+    for (const int first_race : races) {
+        for (const int second_race : races) {
+            if (first_race == RACE_GOD || second_race == RACE_GOD) {
+                continue; // a god is on nobody's side here, and on no other side to the game
+            }
+            m_player.player.race = first_race;
+            second_player.player.race = second_race;
+            const if_outcome expected = other_side(&m_player, &second_player) ? if_outcome::skipped : if_outcome::ran;
+            EXPECT_EQ(expected, run_if(SCRIPT_IF_INT_EQUAL, SCRIPT_PARAM_CH1_SIDE, SCRIPT_PARAM_CH2_SIDE))
+                << "races " << first_race << " and " << second_race;
+        }
+    }
+}
+
+TEST_F(ScriptOperand, SideOfACharacterWhoIsNotSetStopsTheScriptAtAnIf)
+{
+    EXPECT_EQ(if_outcome::script_stopped, run_if(SCRIPT_IF_INT_EQUAL, SCRIPT_PARAM_CH3_SIDE, script_typed_number(0)));
+}
+
+TEST_F(ScriptOperand, SideWorksInMathAndIsNeverWritten)
+{
+    m_player.player.race = RACE_ORC;
+    run({ { SCRIPT_SET_INT_SUM, { SCRIPT_PARAM_INT1, SCRIPT_PARAM_CH1_SIDE, script_typed_number(10) }, "" } });
+    EXPECT_EQ(12, m_info.ints[0]);
+
+    run({ { SCRIPT_SET_INT_SUM, { SCRIPT_PARAM_CH1_SIDE, script_typed_number(1), script_typed_number(0) }, "" },
+        { SCRIPT_SET_INT_VALUE, { 1, SCRIPT_PARAM_CH1_SIDE }, "" } });
+    EXPECT_EQ(RACE_ORC, GET_RACE(&m_player));
+    EXPECT_EQ(if_outcome::ran, run_if(SCRIPT_IF_INT_EQUAL, SCRIPT_PARAM_CH1_SIDE, script_typed_number(2)));
+}
+
 /* The same writes to a player (ch1) and to a mob (ch2). */
 class ScriptHitPoints : public ScriptOperand, public ::testing::WithParamInterface<bool> {
 protected:
@@ -816,6 +877,39 @@ TEST_F(ScriptEditorOperand, StoresTypedNumbersInComparisonsAndMath)
         EXPECT_EQ(script_typed_number(100), stored(2));
         EXPECT_NE(std::string::npos, listed().find("ch2.hit = ")) << listed();
         EXPECT_NE(std::string::npos, listed().find("-1")) << listed();
+    }
+}
+
+TEST_F(ScriptEditorOperand, StoresAndListsTheSideOfEachCharacter)
+{
+    answer(SCRIPT_IF_INT_EQUAL, "ch1.side CH2.SIDE");
+    EXPECT_EQ(SCRIPT_PARAM_CH1_SIDE, stored(0));
+    EXPECT_EQ(SCRIPT_PARAM_CH2_SIDE, stored(1));
+    EXPECT_NE(std::string::npos, listed().find("ch1.side")) << listed();
+    EXPECT_NE(std::string::npos, listed().find("ch2.side")) << listed();
+    answer(SCRIPT_IF_INT_EQUAL, "ch3.side 3");
+    EXPECT_EQ(SCRIPT_PARAM_CH3_SIDE, stored(0));
+    EXPECT_EQ(script_typed_number(3), stored(1));
+    EXPECT_NE(std::string::npos, listed().find("ch3.side")) << listed();
+
+    EXPECT_NE(std::string::npos, answer(SCRIPT_SET_INT_SUM, "ch1.side 1 2").find("The result must be int1-3 or chN.hit."));
+}
+
+/* Live scripts wait 120 and 220 pulses, the numbers that stand for a side in other fields. */
+TEST_F(ScriptEditorOperand, ListsAWaitOf120AsANumber)
+{
+    answer(SCRIPT_DO_WAIT, "120");
+    EXPECT_EQ(120, stored(0));
+    EXPECT_NE(std::string::npos, listed().find("120")) << listed();
+    EXPECT_EQ(std::string::npos, listed().find("side")) << listed();
+}
+
+/* The comparisons take typed numbers, so their prompt must not warn against one. */
+TEST_F(ScriptEditorOperand, ComparisonPromptsDoNotWarnAgainstTypedNumbers)
+{
+    for (const int command_type : { SCRIPT_IF_INT_EQUAL, SCRIPT_IF_INT_LESS, SCRIPT_IF_INT_GREATER }) {
+        answer(command_type, "int1 1");
+        EXPECT_EQ(std::string::npos, m_prompt.find("a typed number stops the script")) << m_prompt;
     }
 }
 

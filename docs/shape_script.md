@@ -146,7 +146,7 @@ Scripts use generic variables:
 
 | Type | Storage | Fields |
 |------|---------|--------|
-| Characters (`ch1`, `ch2`, `ch3`) | Access via codes `100/200/300` (`SCRIPT_PARAM_CH1`, etc.) | `.name` (string), `.room`, `.level` (read-only), `.hit`, `.race` (RO), `.exp` (RO), `.rank` (RO). |
+| Characters (`ch1`, `ch2`, `ch3`) | Access via codes `100/200/300` (`SCRIPT_PARAM_CH1`, etc.) | `.name` (string), `.room`, `.level` (read-only), `.hit`, `.race` (RO), `.exp` (RO), `.rank` (RO), `.side` (RO). |
 | Objects (`ob1`, `ob2`, `ob3`) | Codes `400/500/600` | `.name`, `.vnum` (RO). |
 | Rooms (`rm1`, `rm2`, `rm3`) | Codes `700/800/900` | `.name`. Only `rm1` is ever set (by the mob `ON_ENTER`/`ON_BEFORE_ENTER` triggers); typing `rm2` stores `rm3`. Use `chN.room` for rooms, especially in object scripts. |
 | Integers (`int1`, `int2`, `int3`) | Codes `953/954/955` | Arbitrary numeric storage. |
@@ -246,7 +246,7 @@ noted earlier.
 | `ASSIGN_INV` / `ASSIGN_ROOM` | Locate an object by vnum in a character’s inventory or a room. `ASSIGN_INV` also looks inside the first carried container. The result integer (`int1`-`int3`) gets the **count** of top-level copies, not 1/0, so an item found only inside a container is assigned but counts 0. |
 | `ASSIGN_EQ` | Fetch an object from a specific equipment slot (see Equipment table below). |
 | `SET_INT_VALUE` | Set a variable (`int1`-`int3` or `chN.hit`) to a typed number. |
-| `SET_INT_SUM`, `SET_INT_SUB`, `SET_INT_MULT`, `SET_INT_DIV`, `SET_INT_RANDOM` | `result = first op second`. Each operand is a typed number or an integer variable (`int1`-`int3`, `chN.level/.hit/.race/.exp/.rank`, `obN.vnum`): `SET_INT_RANDOM int3 1 100`. The result must be `int1`-`int3` or `chN.hit`. Dividing by 0 gives 0. Use with caution when targeting live character stats. |
+| `SET_INT_SUM`, `SET_INT_SUB`, `SET_INT_MULT`, `SET_INT_DIV`, `SET_INT_RANDOM` | `result = first op second`. Each operand is a typed number or an integer variable (`int1`-`int3`, `chN.level/.hit/.race/.exp/.rank/.side`, `obN.vnum`): `SET_INT_RANDOM int3 1 100`. The result must be `int1`-`int3` or `chN.hit`. Dividing by 0 gives 0. Use with caution when targeting live character stats. |
 | `SET_INT_WAR_STATUS` | Store fame-war state in an integer (1 if whities lead, -1 darkies lead, 0 tie). |
 | `SET_EXIT_STATE` | Open/close/lock a door (state 0=open, 1=closed, 2=closed+locked). Automatically mirrors to the reverse exit and sends default messages. Any direction 0-5 works, including north (0). |
 | `CHANGE_EXIT_TO` | Change an exit’s destination room. The exit must already exist; a room with no exit in that direction is reported and the line is skipped. |
@@ -381,6 +381,23 @@ Use the `RACE_*` constants from `src/structs.h`. Key values as of this codebase:
 | `RACE_TROLL` | 20 | Cave troll. |
 
 If code adds or renames constants, update this table to match.
+
+### Sides
+
+`chN.side` is the side of a character's race, by the same rule as the game's
+`other_side()`:
+
+| Value | Side | Races |
+|-------|------|-------|
+| 0 | None | Gods, and helper mobs of race god |
+| 1 | Light | 1-9 |
+| 2 | Dark | 11 and up, except those below |
+| 3 | Third side | 15 (Uruk-lhuth), 18 (Haradrim) |
+| 4 | Easterling | 14 (mobs only) |
+
+`IF_INT_EQUAL ch2.side 1` asks whether `ch2` is on the light side, and
+`IF_INT_EQUAL ch1.side ch2.side` whether both are on the same side. It says
+nothing about alignment or about who leads the war.
 
 ### Exit IDs
 

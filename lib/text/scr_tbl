@@ -212,9 +212,16 @@ characters.  The chx variables have the following fields:
     chx.race    (READ ONLY Integer) For example, 11 is Uruk-hai.
     chx.exp     (READ ONLY Integer) Character's total exp.
     chx.rank    (READ ONLY Integer) Character's rank.
+    chx.side    (READ ONLY Integer) Side of the character's race:
+                1 light, 2 dark, 3 third side, 4 Easterling, 0 gods.
 
 Fields marked as READ ONLY cannot be set by script
 commands such as SET_INT_VALUE or SET_INT_SUM.
+
+Use chx.side to tell the sides apart, not a range of races:
+    IF_INT_EQUAL ch2.side 1           is ch2 on the light side?
+    IF_INT_EQUAL ch1.side ch2.side    are both on the same side?
+Side 3 is Uruk-lhuth and Haradrim.
 
 SEE ALSO: VARIABLES INTEGERS STRINGS OBJECTS ROOMS
 #

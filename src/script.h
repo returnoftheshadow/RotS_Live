@@ -164,6 +164,19 @@ inline constexpr int SCRIPT_PARAM_CH1_RANK = 114;
 inline constexpr int SCRIPT_PARAM_CH2_RANK = 215;
 inline constexpr int SCRIPT_PARAM_CH3_RANK = 314;
 
+// The side a character's race is on, a SCRIPT_SIDE_ number. Read only.
+inline constexpr int SCRIPT_PARAM_CH1_SIDE = 120;
+inline constexpr int SCRIPT_PARAM_CH2_SIDE = 220;
+inline constexpr int SCRIPT_PARAM_CH3_SIDE = 320;
+
+/* What chN.side holds. Builders type these numbers in scripts, so they never change. Two players
+ * are on the same side by these numbers exactly when other_side() (handler.h) says they are. */
+inline constexpr int SCRIPT_SIDE_NONE = 0; // gods, and helper mobs of race god
+inline constexpr int SCRIPT_SIDE_LIGHT = 1;
+inline constexpr int SCRIPT_SIDE_DARK = 2;
+inline constexpr int SCRIPT_SIDE_THIRD = 3; // Uruk-lhuth and Haradrim
+inline constexpr int SCRIPT_SIDE_EASTERLING = 4; // mobs only
+
 inline constexpr int SCRIPT_PARAM_OB1_VNUM = 402;
 inline constexpr int SCRIPT_PARAM_OB2_VNUM = 502;
 inline constexpr int SCRIPT_PARAM_OB3_VNUM = 602;
@@ -183,7 +196,7 @@ constexpr bool is_script_typed_number(int param)
 // How <number>, from -SCRIPT_NUMBER_LIMIT to SCRIPT_NUMBER_LIMIT, is stored in a row.
 constexpr int script_typed_number(int number) { return SCRIPT_NUMBER_BASE + number; }
 
-// Whether <param> is a variable that holds a number: int1-3, chN.level/.hit/.race/.exp/.rank, obN.vnum.
+// Whether <param> is a variable that holds a number: int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum.
 bool is_script_number_variable(int param);
 // Whether <param> is a variable that holds a room: rm1-3, chN.room.
 bool is_script_room_variable(int param);

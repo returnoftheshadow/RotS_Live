@@ -769,6 +769,9 @@ bool is_script_number_variable(int param)
     case SCRIPT_PARAM_CH1_RANK:
     case SCRIPT_PARAM_CH2_RANK:
     case SCRIPT_PARAM_CH3_RANK:
+    case SCRIPT_PARAM_CH1_SIDE:
+    case SCRIPT_PARAM_CH2_SIDE:
+    case SCRIPT_PARAM_CH3_SIDE:
     case SCRIPT_PARAM_OB1_VNUM:
     case SCRIPT_PARAM_OB2_VNUM:
     case SCRIPT_PARAM_OB3_VNUM:
@@ -832,6 +835,9 @@ int is_int_param_writable(int param)
     case SCRIPT_PARAM_CH1_RANK:
     case SCRIPT_PARAM_CH2_RANK:
     case SCRIPT_PARAM_CH3_RANK:
+    case SCRIPT_PARAM_CH1_SIDE:
+    case SCRIPT_PARAM_CH2_SIDE:
+    case SCRIPT_PARAM_CH3_SIDE:
     case SCRIPT_PARAM_CH1_RACE:
     case SCRIPT_PARAM_CH2_RACE:
     case SCRIPT_PARAM_CH3_RACE:
@@ -968,8 +974,27 @@ int int_0ary_op(const struct info_script* info, int command)
     return 0;
 }
 
-// Resolves an integer script parameter (chN stats/rank, int1-3, obN.vnum) to a pointer, or
-// nullptr if unset/invalid. Rank queries return a pointer to a function-local static int.
+/* The SCRIPT_SIDE_ number of a character's race. The RACE_ tests are the ones other_side() uses,
+ * asked in its order: Easterlings and the third side also count as RACE_EVIL. */
+static int script_side(const char_data& character)
+{
+    if (RACE_EAST(&character)) {
+        return SCRIPT_SIDE_EASTERLING;
+    }
+    if (RACE_MAGI(&character)) {
+        return SCRIPT_SIDE_THIRD;
+    }
+    if (RACE_EVIL(&character)) {
+        return SCRIPT_SIDE_DARK;
+    }
+    if (RACE_GOOD(&character)) {
+        return SCRIPT_SIDE_LIGHT;
+    }
+    return SCRIPT_SIDE_NONE;
+}
+
+// Resolves an integer script parameter (chN stats/rank/side, int1-3, obN.vnum) to a pointer, or
+// nullptr if unset/invalid. Rank and side queries return a pointer to a function-local static int.
 int* get_int_param(int param, info_script* info)
 {
     /* XXX: Dummy so that we can return something.  VERY thread unsafe */
@@ -1068,6 +1093,24 @@ int* get_int_param(int param, info_script* info)
 
         if (r != PKILL_UNRANKED)
             ++r;
+        return &r;
+    case SCRIPT_PARAM_CH1_SIDE:
+        if (!info->ch[0]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[0]);
+        return &r;
+    case SCRIPT_PARAM_CH2_SIDE:
+        if (!info->ch[1]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[1]);
+        return &r;
+    case SCRIPT_PARAM_CH3_SIDE:
+        if (!info->ch[2]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[2]);
         return &r;
 
     case SCRIPT_PARAM_INT1:
