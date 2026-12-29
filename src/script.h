@@ -278,7 +278,9 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
 
 /* Sets off <trigger_type> (ON_HEAR_SAY or ON_HEAR_SIGNAL) on every mob in <room> but <speaker>, who
  * may be elsewhere: each hears <text>. Once a script has freed the speaker, the rest hear it from
- * nobody. The caller must not use <speaker> afterwards without a freed_watch of its own. */
+ * nobody. A signal reaches each mob that was there when it was sent, if it is still there at its
+ * turn; a say ends early after a listener that left the room. The caller must not use <speaker>
+ * afterwards without a freed_watch of its own. */
 void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text);
 /* True if <object> is on the next_content list that starts with <first>: a room's contents, an
  * inventory or a container's contents. <object> is compared by address and never read, so it may

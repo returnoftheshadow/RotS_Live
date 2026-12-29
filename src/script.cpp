@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <utility>
+#include <vector>
 
 #include "ascii.h"
 #include "comm.h"
@@ -600,7 +601,9 @@ namespace {
 // While it lives, a mob in the middle of a script has a second script state for what it hears
 // meanwhile; the first script then goes on with its own ch1-ch3, ob1-ob3, rm1-rm3 and str1-str3.
 // The running script's frame still empties any of them that is freed (running_script_frame::forget).
-// int1-int3 belong to the mob, not to a run, so both see them, and a DO_WAIT of either is resumed.
+// int1-int3 belong to the mob, not to a run, so both see them.
+// The mob has one place to resume at, so only one of the two may use DO_WAIT, and a paused answer
+// has no str1 of its own when it goes on. The help tells builders to wait in the first script only.
 // Does nothing for a mob that is not in the middle of a script.
 class separate_answer_state {
 public:
@@ -1521,8 +1524,34 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
     return nullptr;
 }
 
+/* Sets off ON_HEAR_SIGNAL once on each mob that is in <room> now, but <sender>, as long as it is
+ * still there when its turn comes: a script before it may have moved or freed it. */
+static void trigger_room_signal(room_data& room, char_data* sender, char* text)
+{
+    std::vector<char_data*> listeners;
+    for (char_data* person = room.people; person; person = person->next_in_room) {
+        if (IS_NPC(person) && person != sender) {
+            listeners.push_back(person);
+        }
+    }
+
+    freed_watch sender_watch(sender);
+    for (char_data* const listener : listeners) {
+        // Only compared, never read, until it is found in the room.
+        if (!is_on_people_list(room.people, listener)) {
+            continue;
+        }
+        call_trigger(ON_HEAR_SIGNAL, listener, sender_watch.freed() ? nullptr : sender, text);
+    }
+}
+
 void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text)
 {
+    if (trigger_type == ON_HEAR_SIGNAL) {
+        trigger_room_signal(room, speaker, text);
+        return;
+    }
+
     freed_watch speaker_watch(speaker);
     // Only compared, never read, once the speaker is freed.
     const char_data* const speaker_address = speaker;
@@ -1577,8 +1606,8 @@ static int trigger_room_people(int trigger_type, room_data& room, char_data* ent
     return 1;
 }
 
-/* Sets off ON_ENTER on each of <room>'s contents, with <entering> entering, until a script
- * returns false, and returns 0 if one did, else 1. Once <entering_watch> (on entering) reports it
+/* Sets off ON_ENTER once on each object that is in <room> now, as long as it is still there when
+ * its turn comes, with <entering> entering, until a script returns false, and returns 0 if one did, else 1. Once <entering_watch> (on entering) reports it
  * freed, the rest are told nobody is entering. */
 static int trigger_room_contents(room_data& room, char_data* entering,
     const freed_watch& entering_watch)
@@ -1586,18 +1615,26 @@ static int trigger_room_contents(room_data& room, char_data* entering,
     if (entering_watch.freed()) {
         entering = nullptr;
     }
-    obj_data* object = room.contents;
-    while (object) {
-        obj_data* following = object->next_content;
+    /* A script can move its object, even back to the top of this list, so the list is not followed
+     * while scripts run. */
+    std::vector<obj_data*> scripted_objects;
+    for (obj_data* object = room.contents; object; object = object->next_content) {
+        if (object->obj_flags.script_number) {
+            scripted_objects.push_back(object);
+        }
+    }
+    for (obj_data* const object : scripted_objects) {
+        // Only compared, never read, until it is found in the room.
+        if (!is_on_content_list(room.contents, object)) {
+            continue;
+        }
         bool object_freed = false;
-        const int script_result = trigger_object_event(ON_ENTER, object, entering, object_freed);
-        if (!script_result) {
+        if (!trigger_object_event(ON_ENTER, object, entering, object_freed)) {
             return 0;
         }
         if (entering_watch.freed()) {
             entering = nullptr;
         }
-        object = next_content_after_trigger(room, object, object_freed, following);
     }
     return 1;
 }

@@ -274,6 +274,61 @@ TEST_F(ScriptSignal, EveryMobThatRemovesItselfOnASignalHearsIt)
     EXPECT_EQ(nullptr, world[SECOND_ROOM].people);
 }
 
+/* Each listener teleports itself away, so the room's list no longer leads on from it. */
+TEST_F(ScriptSignal, EveryMobThatTeleportsItselfOnASignalHearsIt)
+{
+    install_scripts({ { SCRIPT_VNUM,
+        { { ON_HEAR_SIGNAL,
+            { { SCRIPT_SEND_TO_CHAR, HEARD_MESSAGE, { SCRIPT_PARAM_CH2, SCRIPT_PARAM_STR1 } },
+                { SCRIPT_TELEPORT_CHAR, nullptr, { scripted_room::ROOM_VNUM, SCRIPT_PARAM_CH1 } } } } } } });
+    const std::array<char_data*, 4> guards = { make_mob("first", SCRIPT_VNUM, SECOND_ROOM),
+        make_mob("second", SCRIPT_VNUM, SECOND_ROOM), make_mob("third", SCRIPT_VNUM, SECOND_ROOM),
+        make_mob("fourth", SCRIPT_VNUM, SECOND_ROOM) };
+    // Someone who was never in the room the signal went to, but is where the listeners go.
+    make_mob("bystander", SCRIPT_VNUM, 0);
+
+    signal_room("COME", &m_player);
+
+    EXPECT_EQ(4, count_in_output("Heard <COME>.")) << output();
+    for (const char_data* const guard : guards) {
+        EXPECT_EQ(0, guard->in_room) << guard->player.name;
+    }
+}
+
+/* Going out and back in puts a mob at the end of the room's list, where it is not told again. */
+TEST_F(ScriptSignal, AMobThatLeavesAndComesBackHearsASignalOnce)
+{
+    install_scripts({ { SCRIPT_VNUM,
+        { { ON_HEAR_SIGNAL,
+            { { SCRIPT_SEND_TO_CHAR, HEARD_MESSAGE, { SCRIPT_PARAM_CH2, SCRIPT_PARAM_STR1 } },
+                { SCRIPT_TELEPORT_CHAR, nullptr, { scripted_room::ROOM_VNUM, SCRIPT_PARAM_CH1 } },
+                { SCRIPT_TELEPORT_CHAR, nullptr, { SECOND_ROOM_VNUM, SCRIPT_PARAM_CH1 } } } } } } });
+    make_mob("first", SCRIPT_VNUM, SECOND_ROOM);
+    make_mob("second", SCRIPT_VNUM, SECOND_ROOM);
+    make_mob("third", SCRIPT_VNUM, SECOND_ROOM);
+
+    signal_room("BOUNCE", &m_player);
+
+    EXPECT_EQ(3, count_in_output("Heard <BOUNCE>.")) << output();
+}
+
+/* The first listener sends the sender away, who is next in the room: the one after still hears. */
+TEST_F(ScriptSignal, AMobAfterOneThatAListenerSentAwayStillHears)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_HEAR_SIGNAL,
+                              { { SCRIPT_TELEPORT_CHAR, nullptr, { scripted_room::ROOM_VNUM, SCRIPT_PARAM_CH2 } },
+                                  { SCRIPT_TELEPORT_CHAR, nullptr, { scripted_room::ROOM_VNUM, SCRIPT_PARAM_CH1 } } } } } },
+        { OTHER_SCRIPT_VNUM, { reports_to_the_room(ON_HEAR_SIGNAL) } } });
+    make_mob("mover", SCRIPT_VNUM, SECOND_ROOM);
+    char_data* const sender = make_mob("sender", 0, SECOND_ROOM);
+    make_mob("witness", OTHER_SCRIPT_VNUM, SECOND_ROOM);
+
+    signal_room("GO", sender);
+
+    EXPECT_EQ(1, count_in_output("Heard <GO>.")) << output();
+}
+
 /* The mob whose script signals is removed by the listener: the rest of its script has no ch1. */
 TEST_F(ScriptSignal, AScriptWhoseOwnMobTheListenerRemovedGoesOnWithoutIt)
 {

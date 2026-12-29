@@ -8,9 +8,11 @@
 #include <vector>
 
 int run_script(struct info_script* info, struct script_data* position);
+int trigger_room_event(int trigger_type, room_data* room, char_data* ch);
 
 namespace {
 
+using scripted_room::body_line;
 using scripted_room::SCRIPT_VNUM;
 using scripted_room::ScriptedRoomFixture;
 using scripted_room::SECOND_ROOM;
@@ -237,6 +239,58 @@ TEST_F(ScriptObjectMove, AnItemTakenOutOfAPlayersBagMarksThePlayerForSaving)
         REMOVE_BIT(PLR_FLAGS(&m_player), PLR_CRASH);
         run(SCRIPT_OBJ_TO_ROOM, ring, SECOND_ROOM_VNUM);
         EXPECT_TRUE(IS_SET(PLR_FLAGS(&m_player), PLR_CRASH)) << "place " << static_cast<int>(where);
+        extract_all();
+    }
+}
+
+/* ---- Objects that move themselves when someone enters their room ---- */
+
+/* An object put back in a room goes to the top of its list. Two that did so took turns for ever. */
+TEST_F(ScriptObjectMove, ObjectsThatPutThemselvesBackEachRunOnceWhenSomeoneEnters)
+{
+    const body_line message = { SCRIPT_SEND_TO_CHAR, scripted_room::SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1 } };
+    const body_line take_out = { SCRIPT_OBJ_FROM_ROOM, nullptr, { SCRIPT_PARAM_OB1, scripted_room::ROOM_VNUM } };
+    const body_line to_other_room = { SCRIPT_OBJ_TO_ROOM, nullptr, { SCRIPT_PARAM_OB1, SECOND_ROOM_VNUM } };
+    const body_line put_back = { SCRIPT_OBJ_TO_ROOM, nullptr, { SCRIPT_PARAM_OB1, scripted_room::ROOM_VNUM } };
+    int expected_runs = 0;
+    for (const std::vector<body_line>& body : { std::vector<body_line> { message, take_out, put_back },
+             std::vector<body_line> { message, to_other_room, put_back } }) {
+        install_script(ON_ENTER, body);
+        for (int count = 0; count < 3; ++count) {
+            obj_to_room(make_scripted(scripted_room::STONE_VNUM), 0);
+        }
+
+        EXPECT_EQ(1, trigger_room_event(ON_ENTER, &world[0], &m_player));
+
+        expected_runs += 3;
+        EXPECT_EQ(expected_runs, count_in_output(scripted_room::SCRIPT_RAN_MESSAGE)) << output();
+        EXPECT_EQ(3, count_contents(world[0].contents));
+        extract_all();
+    }
+}
+
+/* The rest of the room's objects run, and not those where the object went. */
+TEST_F(ScriptObjectMove, TheRoomsOtherObjectsRunAfterOneThatLeft)
+{
+    for (const body_line& leave : { body_line { SCRIPT_OBJ_TO_ROOM, nullptr, { SCRIPT_PARAM_OB1, SECOND_ROOM_VNUM } },
+             body_line { SCRIPT_OBJ_TO_CHAR, nullptr, { SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH1 } } }) {
+        m_descriptor.output[0] = '\0';
+        m_descriptor.bufptr = 0;
+        m_descriptor.bufspace = SMALL_BUFSIZE - 1;
+        install_scripts({ { SCRIPT_VNUM, { { ON_ENTER, { leave } } } },
+            { scripted_room::OTHER_SCRIPT_VNUM,
+                { { ON_ENTER, { { SCRIPT_SEND_TO_CHAR, "The bystander ran.", { SCRIPT_PARAM_CH1 } } } } } },
+            { scripted_room::THIRD_SCRIPT_VNUM,
+                { { ON_ENTER, { { SCRIPT_SEND_TO_CHAR, "The wrong place ran.", { SCRIPT_PARAM_CH1 } } } } } } });
+        obj_to_room(make_object(scripted_room::STONE_VNUM, scripted_room::THIRD_SCRIPT_VNUM), SECOND_ROOM);
+        obj_to_char(make_object(scripted_room::STONE_VNUM, scripted_room::THIRD_SCRIPT_VNUM), &m_player);
+        obj_to_room(make_object(scripted_room::STONE_VNUM, scripted_room::OTHER_SCRIPT_VNUM), 0);
+        obj_to_room(make_scripted(scripted_room::RING_VNUM), 0);
+
+        trigger_room_event(ON_ENTER, &world[0], &m_player);
+
+        EXPECT_EQ(1, count_in_output("The bystander ran.")) << output();
+        EXPECT_EQ(0, count_in_output("The wrong place ran.")) << output();
         extract_all();
     }
 }
