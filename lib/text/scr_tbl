@@ -919,7 +919,8 @@ script must handle this.
 
 
 EXTRACT_OBJ - extracts an object from the game - whether it is carried, in a
-room etc. No message is displayed.
+room etc. No message is displayed, except for a worn belt: what hangs on it
+goes into the wearer's inventory, with the usual "stop using" messages.
 - Parameter: ob1, ob2, ob3 - the object to extract
 
 

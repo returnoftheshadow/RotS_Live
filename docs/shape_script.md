@@ -276,7 +276,7 @@ noted earlier.
 | `LOAD_OBJ_X` | Load another copy of the object in `ob1` (always `ob1`; the first value is unused) into the given object variable. If `ob1` is not set, the row is skipped. |
 | `EQUIP_CHAR` | Load up to five vnums on a character and auto-wear them. Leave unused slots as `0`. |
 | `EXTRACT_CHAR` | Remove a mobile from the game (inventory drops in room). Never use on PCs. |
-| `EXTRACT_OBJ` | Remove an object from the game. |
+| `EXTRACT_OBJ` | Remove an object from the game, without a message. A worn belt is the exception: what hangs on it goes into the wearer's inventory, with the usual "stop using" messages. |
 | `RESTYLE_OBJ` | Change `ob1`-`ob3`, in place and wherever it is, into another look of the same skin family. The target is a typed vnum, `int1`-`int3` or `obN.vnum`; nothing else is allowed, and the editor refuses any other variable in either place. It stays the same object, so the variable still holds it; a target outside the family does nothing and logs a script error. |
 
 ### Setting and reading values
