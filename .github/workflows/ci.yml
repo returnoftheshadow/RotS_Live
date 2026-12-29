@@ -190,3 +190,16 @@ jobs:
             ctest --test-dir "$tree" -C Debug --no-tests=error --output-on-failure
           done 3< src/components/standalone.txt
           (( count > 0 ))
+
+      # These two run a thread of their own. ThreadSanitizer needs a 64-bit build, such as this one.
+      - name: Run the threaded libraries' tests under ThreadSanitizer
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          set -euo pipefail
+          for component in log_writer crash_report; do
+            tree="build-tsan/$component"
+            cmake -S "src/$component" -B "$tree" -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_CXX_FLAGS=-fsanitize=thread
+            cmake --build "$tree" --parallel 4
+            "$tree/rots_${component}_tests" --gtest_fail_if_no_test_linked --gtest_repeat=10 --gtest_brief=1
+          done

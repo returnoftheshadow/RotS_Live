@@ -3,6 +3,7 @@
 #include "game_run_settings.h"
 #include "password_login_only.h"
 #include "real_time_tick_schedule.h"
+#include "server_log.h"
 #include "server_startup.h"
 #include "utils.h"
 
@@ -35,5 +36,5 @@ int main(int argc, char** argv)
     GameRunSettings settings { startup_options.port, std::move(tick_schedule), entry_policy, clock,
         current_storage.services() };
     run_the_game(std::move(settings));
-    return (0);
+    end_program(0);
 }

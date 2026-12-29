@@ -11,10 +11,12 @@ rots_leaf(equipment_ratings
     PRIVATE_DEPENDS class_catalog
     SOURCES
         armor_absorb.cpp
+        swing_speed.cpp
         weapon_damage.cpp
         weapon_hit_type.cpp
     TESTS
         tests/armor_absorb_tests.cpp
+        tests/swing_speed_tests.cpp
         tests/weapon_damage_tests.cpp
         tests/weapon_hit_type_tests.cpp
 )

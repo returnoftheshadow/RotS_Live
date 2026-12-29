@@ -18,6 +18,7 @@
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/dice/random_source.h"
+#include "rots/equipment_ratings/swing_speed.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -371,7 +372,7 @@ void recalc_abilities(char_data* character)
             int bulk = weapon->get_bulk();
             character->specials.null_speed = 3 * GET_DEX(character) + 2 * (GET_RAW_SKILL(character, SKILL_ATTACK) + GET_RAW_SKILL(character, SKILL_STEALTH) / 2) / 3 + 100;
 
-            character->specials.str_speed = GET_BAL_STR(character) * 2500000 / (GET_OBJ_WEIGHT(weapon) * (bulk + 3));
+            character->specials.str_speed = rots::equipment_ratings::weapon_swing_speed(GET_BAL_STR(character), GET_OBJ_WEIGHT(weapon), bulk);
 
             if (IS_TWOHANDED(character)) {
                 character->specials.str_speed *= 2;
@@ -379,15 +380,14 @@ void recalc_abilities(char_data* character)
 
             /* Dex adjustment by Fingol */
             if (bulk < 4) {
-                dex_speed = GET_DEX(character) * 2500000 / (GET_OBJ_WEIGHT(weapon) * (bulk + 3));
+                dex_speed = rots::equipment_ratings::weapon_swing_speed(GET_DEX(character), GET_OBJ_WEIGHT(weapon), bulk);
 
                 tmp2 = (character->specials.str_speed * bulk / 5) + (dex_speed * (5 - bulk) / 5);
 
                 character->specials.str_speed = std::max(character->specials.str_speed, tmp2);
             }
 
-            tmp = 1000000;
-            tmp /= 1000000 / character->specials.str_speed + 1000000 / (character->specials.null_speed * character->specials.null_speed);
+            tmp = rots::equipment_ratings::combined_swing_speed(character->specials.str_speed, character->specials.null_speed);
 
             game_types::weapon_type w_type = weapon->get_weapon_type();
             GET_ENE_REGEN(character) = rots::class_catalog::doubled_square_root_coefficient(tmp / 100) / 20;
