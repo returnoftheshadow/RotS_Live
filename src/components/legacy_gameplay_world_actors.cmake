@@ -54,6 +54,7 @@ rots_component(
         tests/guild_practice_tests.cpp
         tests/act_comm_tests.cpp
         tests/act_wiz_tests.cpp
+        tests/valid_name_tests.cpp
         tests/quiet_gear_change_tests.cpp
         tests/mob_walker_tests.cpp
         tests/script_flow_tests.cpp

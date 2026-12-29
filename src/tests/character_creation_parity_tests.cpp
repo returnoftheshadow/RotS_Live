@@ -31,7 +31,7 @@
 #include <string_view>
 #include <vector>
 
-void introduce_char(struct descriptor_data* connection);
+[[nodiscard]] bool introduce_char(struct descriptor_data* connection);
 int create_entry(const char* name);
 
 namespace {
@@ -315,7 +315,7 @@ protected:
         character->desc = &connection.descriptor();
         connection.descriptor().character = character;
         WIMP_LEVEL(character) = DIALOGUE_WIMP_LEVEL;
-        introduce_char(&connection.descriptor());
+        EXPECT_TRUE(introduce_char(&connection.descriptor())) << connection.output();
         EXPECT_EQ(connection.output(), login_tests::MORTAL_MOTD);
     }
 

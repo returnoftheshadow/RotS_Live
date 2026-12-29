@@ -569,9 +569,8 @@ def test_a_name_in_an_unfinished_dialogue_is_offered_to_another_until_its_charac
         start_dialogue(first, HUMAN.name)
         with account_connection(server.handle, server.run_dir, "second") as second:
             open_account_menu(second, HARNESS_EMAIL, HARNESS_PASSWORD)
-            # Leaves before the last prompt: finishing creation with a name taken meanwhile stops
-            # the server, since finish_new_character_creation (interpre.cpp) reads the character
-            # introduce_char has discarded.
+            # Leaves without finishing. test_account_menu.py covers finishing with a name taken
+            # meanwhile.
             start_dialogue(second, HUMAN.name)
 
         reply_to(first, HUMAN.sex_answer, [RACE_PROMPT], settle=0)
