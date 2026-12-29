@@ -2116,8 +2116,8 @@ room flags is a BITVECTOR with the following values:
  POISON     8192   13  Can drink water, but water is poisoned.
  SECURITY  16384   14  Do not use! (to be used for shop store rooms, etc).
  PEACE     32768   15  You can't fight in the room. DON'T USE IN MORTAL LANDS!
- NO_TELEPORT 65536 16  Relocate and blink cannot end here. No summon or
-                       beacon from here.
+ NO_TELEPORT 65536 16  Relocate and blink cannot end here. No summon from
+                       here, and a beacon cannot be set here.
  HIDE_VNUM 131072  17  Hides VNUMs from advancedview (for mazes)
 
 The use of flag 1 (DEATH) should be avoided.
