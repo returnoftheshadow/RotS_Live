@@ -170,6 +170,7 @@ rots_component(
         tests/test_random_utils.cpp
         tests/test_random_utils_tests.cpp
         tests/creation_dialogue_tests.cpp
+        tests/character_creation_refusal_tests.cpp
         tests/profession_points_tests.cpp
         tests/standard_classes_tests.cpp
         tests/rotstool_command_tests.cpp
