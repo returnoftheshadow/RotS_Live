@@ -70,6 +70,7 @@ static int trigger_object_event(int trigger_type, obj_data* obj, char_data* ch,
     bool& out_object_freed);
 void clear_script_info(info_script* inf);
 int trigger_char_hear(char_data* ch, char_data* speaking, char* text);
+static int run_signal_script(char_data* hearer, char_data* speaker, char* text);
 int trigger_char_damage(char_data* vict, char_data* ch);
 int trigger_object_damage(obj_data* obj, char_data* vict, char_data* ch);
 
@@ -119,6 +120,8 @@ static const char* script_cmd_name(int command)
         return "send to room x";
     case SCRIPT_SET_EXIT_STATE:
         return "set exit state";
+    case SCRIPT_SIGNAL_ROOM:
+        return "signal room";
     case SCRIPT_TELEPORT_CHAR:
         return "teleport";
     case SCRIPT_TELEPORT_CHAR_X:
@@ -812,6 +815,7 @@ int script_room_field(int command_type)
         return 0;
     case SCRIPT_OBJ_TO_ROOM:
     case SCRIPT_OBJ_FROM_ROOM:
+    case SCRIPT_SIGNAL_ROOM:
         return 1;
     case SCRIPT_ASSIGN_ROOM:
     case SCRIPT_SET_EXIT_STATE:
@@ -1378,6 +1382,10 @@ int call_trigger(int trigger_type, void* subject, void* subject2, void* subject3
         return_value = trigger_char_hear((char_data*)subject, (char_data*)subject2, (char*)subject3);
         break;
 
+    case ON_HEAR_SIGNAL:
+        return_value = run_signal_script((char_data*)subject, (char_data*)subject2, (char*)subject3);
+        break;
+
     case ON_RECEIVE:
         return_value = trigger_char_receive((char_data*)subject, (char_data*)subject2, (obj_data*)subject3);
         break;
@@ -1435,6 +1443,30 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
         return following;
     }
     return nullptr;
+}
+
+void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text)
+{
+    freed_watch speaker_watch(speaker);
+    // Only compared, never read, once the speaker is freed.
+    const char_data* const speaker_address = speaker;
+    char_data* listener = room.people;
+    while (listener) {
+        char_data* const following = listener->next_in_room;
+        if (!IS_NPC(listener) || listener == speaker_address) {
+            listener = following;
+            continue;
+        }
+
+        freed_watch listener_watch(listener);
+        call_trigger(trigger_type, listener, speaker, text);
+        /* A listener's script can remove the speaker: the rest still hear the words, from
+         * nobody. */
+        if (speaker_watch.freed()) {
+            speaker = nullptr;
+        }
+        listener = next_person_after_trigger(room, listener, listener_watch.freed(), following);
+    }
 }
 
 /* Sets off <trigger_type> (ON_BEFORE_ENTER or ON_ENTER) on each of <room>'s people but
@@ -2494,6 +2526,30 @@ static int run_script(struct info_script* info, struct script_data* position,
             curr = curr->next;
             break;
 
+        /* As with DO_SAY: a mob does not hear itself, leading spaces are dropped, and an empty text
+         * or someone unset sends nothing. */
+        case SCRIPT_SIGNAL_ROOM:
+        case SCRIPT_SIGNAL_CHAR:
+            if (curr->text && curr->param[0] && curr->param[1]) {
+                script_format_text(output, sizeof(output), curr->text, get_text_param(curr->param[2], info));
+                char* const signal_text = output + strspn(output, " ");
+                char_data* const sender = get_char_param(curr->param[0], info);
+                if (sender && *signal_text) {
+                    if (curr->command_type == SCRIPT_SIGNAL_ROOM) {
+                        if (room_data* const room = get_room_param(curr->param[1], info)) {
+                            trigger_room_hear(ON_HEAR_SIGNAL, *room, sender, signal_text);
+                        }
+                    } else {
+                        char_data* const target = get_char_param(curr->param[1], info);
+                        if (target && target != sender && IS_NPC(target)) {
+                            call_trigger(ON_HEAR_SIGNAL, target, sender, signal_text);
+                        }
+                    }
+                }
+            }
+            curr = curr->next;
+            break;
+
         case SCRIPT_SET_EXIT_STATE:
             /* param[0] is the direction, and 0 is north: testing it for
              * non-zero made every north door impossible to set.  Check the
@@ -2758,6 +2814,26 @@ int trigger_char_enter(char_data* ch, char_data* vict, room_data* room)
             return_value = run_script(&info, script_position->next);
         }
     return return_value;
+}
+
+/* Runs <hearer>'s ON_HEAR_SIGNAL script with ch1 the hearer, ch2 the speaker (who may be null) and
+ * str1 the text. A waiting mob hears nothing. */
+static int run_signal_script(char_data* hearer, char_data* speaker, char* text)
+{
+    if (IS_AFFECTED(hearer, AFF_WAITING)) {
+        return 1;
+    }
+    int index;
+    const script_data* const trigger_row = char_has_script(&index, hearer->specials.script_number, ON_HEAR_SIGNAL);
+    if (!trigger_row || !trigger_row->next) {
+        return 1;
+    }
+    trigger_state state(hearer->specials.script_info, index);
+    info_script& info = state.info();
+    info.ch[0] = hearer;
+    info.ch[1] = speaker;
+    set_script_text(info, 0, text);
+    return run_script(&info, trigger_row->next);
 }
 
 // Runs ch's ON_HEAR_SAY and then ON_HEAR_YELL scripts (ch1=ch, ch2=speaking, str1=text).

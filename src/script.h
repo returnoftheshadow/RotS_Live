@@ -47,6 +47,7 @@ inline constexpr int ON_WEAR = 21; //  When a character places an object into th
 inline constexpr int ON_PULL = 22; //  When a character pulls a lever (return FALSE - lever is not pulled)
 inline constexpr int ON_HEAR_YELL = 23; // When a character hears another yell
 inline constexpr int ON_PATH_END = 24; // When a walker mob completes its route (mob_walker.cpp). Return value is ignored.
+inline constexpr int ON_HEAR_SIGNAL = 25; // When a script signals the mob (SIGNAL_ROOM, SIGNAL_CHAR). Return value is ignored.
 
 inline constexpr int SCRIPT_DO_SAY = 30; //  Script command do_say - similar to ACMD
 inline constexpr int SCRIPT_ASSIGN_STR = 31; //  Assign the contents of param1 to script variable str1
@@ -99,6 +100,8 @@ inline constexpr int SCRIPT_IF_INT_FALSE = 76; //  Test to see whether one integ
 inline constexpr int SCRIPT_LOAD_OBJ_X = 77; //  Load an object from another object - note this object is not placed in the game
 inline constexpr int SCRIPT_SECTION = 78; //  A title row for the editor's list: text is "title | comment", does nothing when run
 inline constexpr int SCRIPT_RESTYLE_OBJ = 79; //  Change an object, in place, into another look of its family
+inline constexpr int SCRIPT_SIGNAL_ROOM = 80; //  Set off ON_HEAR_SIGNAL on every mob in a room; players see nothing
+inline constexpr int SCRIPT_SIGNAL_CHAR = 81; //  Set off ON_HEAR_SIGNAL on one mob, wherever it is
 
 inline constexpr int SCRIPT_COMMAND_NONE = 99; //  Given to new or unused commands
 // 999 - reserved for script loading - do not use
@@ -228,6 +231,7 @@ inline constexpr int MAX_SCRIPT_RUNS_PER_EVENT = 10000;
  *     script does not run, and 0 is returned: no damage is to be dealt.
  *   - ON_HEAR_SAY, ON_HEAR_YELL: once the mob is freed its yell script does not run; once the
  *     speaker is, the yell script is told nobody spoke.
+ *   - ON_HEAR_SIGNAL: as ON_HEAR_SAY, without the yell script.
  *
  * A script refused at either limit does not run (one SYSERR per event and limit) and counts as
  * returning 1, or 0 for ON_BEFORE_ENTER and ON_DAMAGE. */
@@ -271,6 +275,11 @@ char_data* next_person_after_trigger(const room_data& room, char_data* current,
 /* The same for a loop over <room>'s contents. */
 obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
     bool current_freed, obj_data* following);
+
+/* Sets off <trigger_type> (ON_HEAR_SAY or ON_HEAR_SIGNAL) on every mob in <room> but <speaker>, who
+ * may be elsewhere: each hears <text>. Once a script has freed the speaker, the rest hear it from
+ * nobody. The caller must not use <speaker> afterwards without a freed_watch of its own. */
+void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text);
 /* True if <object> is on the next_content list that starts with <first>: a room's contents, an
  * inventory or a container's contents. <object> is compared by address and never read, so it may
  * be one that has been freed: the answer is then false, unless an object made since at the same

@@ -18,12 +18,16 @@ void free_script(struct char_data* ch);
 void show_command(const char_data* ch, const script_data* script);
 void write_script(FILE* f, const struct char_data* ch);
 char* get_param_text(int param);
+int get_command(const char* command);
+void continue_char_script(char_data* ch);
+const char* script_type_name(int type);
 
 extern struct player_index_element* player_table;
 extern int top_of_p_table;
 
 namespace {
 
+using scripted_room::body_line;
 using scripted_room::ScriptedRoomFixture;
 
 constexpr int FIRST_ROOM_VNUM = scripted_room::ROOM_VNUM;
@@ -261,6 +265,46 @@ TEST_F(ScriptOperand, VariableResultThatIsReadOnlyIsNotWritten)
 }
 
 /* ---- Hit points: chN.hit is the character's own hit points, not a copy ---- */
+
+/* ---- Who owns the variables, and how long they last (as the script help says) ---- */
+
+TEST_F(ScriptOperand, NumbersStayWithTheOneMobAcrossItsTriggers)
+{
+    const body_line add_one { SCRIPT_SET_INT_SUM, nullptr, { SCRIPT_PARAM_INT1, SCRIPT_PARAM_INT1, script_typed_number(1) } };
+    install_scripts({ { scripted_room::SCRIPT_VNUM, { { ON_HEAR_SAY, { add_one } }, { ON_HEAR_SIGNAL, { add_one } } } } });
+    char word[] = "word";
+    char_data* const first = make_mob("first", scripted_room::SCRIPT_VNUM);
+    call_trigger(ON_HEAR_SAY, first, &m_player, word);
+    char_data* const second = make_mob("second", scripted_room::SCRIPT_VNUM);
+    call_trigger(ON_HEAR_SAY, second, &m_player, word);
+    call_trigger(ON_HEAR_SIGNAL, first, &m_player, word);
+    EXPECT_EQ(2, first->specials.script_info->ints[0]) << "kept from one trigger to the next";
+    EXPECT_EQ(1, second->specials.script_info->ints[0]) << "not shared with another mob";
+}
+
+TEST_F(ScriptOperand, AWaitKeepsNumbersAndTheFirstTextOnly)
+{
+    install_scripts({ { scripted_room::SCRIPT_VNUM,
+        { { ON_HEAR_SAY,
+            { { SCRIPT_SET_INT_VALUE, nullptr, { 7, SCRIPT_PARAM_INT1 } },
+                { SCRIPT_ASSIGN_STR, "second text", { SCRIPT_PARAM_STR2 } } } } } } });
+    char word[] = "word";
+    char_data* const mob = make_mob("mob", scripted_room::SCRIPT_VNUM);
+    call_trigger(ON_HEAR_SAY, mob, &m_player, word);
+    info_script& info = *mob->specials.script_info;
+    ASSERT_STREQ("second text", info.str[1]);
+    script_data last_row {};
+    last_row.command_type = SCRIPT_ABORT;
+    info.next_command = &last_row;
+
+    continue_char_script(mob);
+
+    EXPECT_EQ(7, info.ints[0]);
+    EXPECT_STREQ("word", info.str[0]);
+    EXPECT_EQ(nullptr, info.str[1]);
+    EXPECT_EQ(mob, info.ch[0]);
+    EXPECT_EQ(nullptr, info.ch[1]);
+}
 
 /* ---- chN.side ---- */
 
@@ -980,6 +1024,40 @@ TEST_F(ScriptEditorOperand, RefusesWhatARoomFieldCannotUse)
     EXPECT_NE(std::string::npos,
         answer(SCRIPT_OBJ_TO_ROOM, "ob1 102").find("Room 102 cannot be used: that number means ch1.room."));
     EXPECT_EQ(0, stored(1));
+}
+
+TEST_F(ScriptEditorOperand, StoresAndListsSignals)
+{
+    answer(SCRIPT_SIGNAL_ROOM, "ch1 5101 ch2.name");
+    EXPECT_EQ(SCRIPT_PARAM_CH1, stored(0));
+    EXPECT_EQ(SECOND_ROOM_VNUM, stored(1));
+    EXPECT_EQ(SCRIPT_PARAM_CH2_NAME, stored(2));
+    EXPECT_NE(std::string::npos, listed().find("text from: ch1, room: 5101 (ch2.name)")) << listed();
+    answer(SCRIPT_SIGNAL_ROOM, "ch1 ch2.room");
+    EXPECT_EQ(SCRIPT_PARAM_CH2_ROOM, stored(1));
+    EXPECT_NE(std::string::npos, answer(SCRIPT_SIGNAL_ROOM, "ch1 ch2").find("Must be a room vnum"));
+
+    answer(SCRIPT_SIGNAL_CHAR, "ch2 ch1");
+    EXPECT_EQ(SCRIPT_PARAM_CH2, stored(0));
+    EXPECT_EQ(SCRIPT_PARAM_CH1, stored(1));
+    EXPECT_NE(std::string::npos, listed().find("text from: ch2, to: ch1")) << listed();
+}
+
+TEST_F(ScriptEditorOperand, KnowsTheNamesOfTheSignalCommandsAndTriggers)
+{
+    struct named_command {
+        const char* name;
+        int command_type;
+    };
+    for (const named_command& expected : std::vector<named_command> {
+             { "SIGNAL_ROOM", SCRIPT_SIGNAL_ROOM }, { "SIGNAL_CHAR", SCRIPT_SIGNAL_CHAR },
+             { "ON_HEAR_SIGNAL", ON_HEAR_SIGNAL } }) {
+        EXPECT_EQ(expected.command_type, get_command(expected.name)) << expected.name;
+        // The /3 prompt offers it, which is also how %h finds its help page.
+        EXPECT_STREQ(expected.name, script_type_name(expected.command_type));
+        answer(expected.command_type, "ch1");
+        EXPECT_NE(std::string::npos, listed().find(expected.name)) << listed();
+    }
 }
 
 /* What /save writes, which load_scripts reads back as the same whole numbers. */

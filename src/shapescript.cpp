@@ -632,6 +632,10 @@ static void format_command(const script_data* script)
         sprintf(buf, "[%d] TRIG ON_HEAR_YELL    (%s)\n\r", script->number, script->text);
         break;
 
+    case ON_HEAR_SIGNAL:
+        sprintf(buf, "[%d] TRIG ON_HEAR_SIGNAL  (%s)\n\r", script->number, script->text);
+        break;
+
     case ON_PULL:
         sprintf(buf, "[%d] TRIG ON_PULL         (%s)\n\r", script->number, script->text);
         break;
@@ -918,6 +922,22 @@ static void format_command(const script_data* script)
                      " (%s, %s)\n\r",
             script->number, script->text,
             room_field_text(script->param[0]).c_str(), get_param_text(script->param[1]));
+        break;
+
+    case SCRIPT_SIGNAL_ROOM:
+        sprintf(buf, "[%d] MSG SIGNAL_ROOM      "
+                     "%s"
+                     " from: %s, room: %s (%s)\n\r",
+            script->number, script->text, get_param_text(script->param[0]),
+            room_field_text(script->param[1]).c_str(), get_param_text(script->param[2]));
+        break;
+
+    case SCRIPT_SIGNAL_CHAR:
+        sprintf(buf, "[%d] MSG SIGNAL_CHAR      "
+                     "%s"
+                     " from: %s, to: %s (%s)\n\r",
+            script->number, script->text, get_param_text(script->param[0]),
+            get_param_text(script->param[1]), get_param_text(script->param[2]));
         break;
 
     case SCRIPT_SET_EXIT_STATE:
@@ -1361,7 +1381,7 @@ void extra_coms_script(struct char_data* ch, char* argument)
 static const char* script_type_groups[][2] = {
     { "Triggers:", "ON_BEFORE_ENTER ON_DAMAGE ON_DIE ON_DRINK ON_EAT ON_ENTER\n\r"
                    "  ON_EXAMINE_OBJECT ON_HEAR_SAY ON_HEAR_YELL ON_PULL ON_RECEIVE ON_WEAR\n\r"
-                   "  ON_PATH_END" },
+                   "  ON_HEAR_SIGNAL ON_PATH_END" },
     { "Flow:    ", "BEGIN END END_ELSE_BEGIN ABORT RETURN_FALSE DO_WAIT" },
     { "Tests:   ", "IF_INT_EQUAL IF_INT_LESS IF_INT_GREATER IF_INT_TRUE IF_INT_FALSE\n\r"
                    "  IF_IS_NPC IF_ROOM_SUNLIT IF_STR_CONTAINS IF_STR_EQUAL" },
@@ -1374,7 +1394,8 @@ static const char* script_type_groups[][2] = {
                    "  RAW_KILL RESTYLE_OBJ" },
     { "Move:    ", "OBJ_FROM_CHAR OBJ_TO_CHAR OBJ_FROM_ROOM OBJ_TO_ROOM TELEPORT_CHAR\n\r"
                    "  TELEPORT_CHAR_X TELEPORT_CHAR_XL CHANGE_EXIT_TO SET_EXIT_STATE" },
-    { "Messages:", "SEND_TO_CHAR SEND_TO_ROOM SEND_TO_ROOM_X PAGE_ZONE_MAP" },
+    { "Messages:", "SEND_TO_CHAR SEND_TO_ROOM SEND_TO_ROOM_X PAGE_ZONE_MAP\n\r"
+                   "  SIGNAL_ROOM SIGNAL_CHAR" },
     { "Notes:   ", "SECTION" },
 };
 
@@ -1402,7 +1423,7 @@ const char* script_type_name(int type)
     return "?";
 }
 
-/* What /5 edits: the message for the SEND_TO commands, the text typed at /4
+/* What /5 edits: the message for the SEND_TO and SIGNAL commands, the text typed at /4
  * for the commands that have one, a note for everything else. */
 static const char* script_text_label(int type)
 {
@@ -1410,6 +1431,8 @@ static const char* script_text_label(int type)
     case SCRIPT_SEND_TO_CHAR:
     case SCRIPT_SEND_TO_ROOM:
     case SCRIPT_SEND_TO_ROOM_X:
+    case SCRIPT_SIGNAL_ROOM:
+    case SCRIPT_SIGNAL_CHAR:
         return "MESSAGE (%s = the text value, %% = a % sign) (blank = keep)";
     case SCRIPT_DO_SAY:
     case SCRIPT_DO_YELL:
@@ -1426,7 +1449,8 @@ static const char* script_text_label(int type)
 
 static bool script_text_is_message(int type)
 {
-    return type == SCRIPT_SEND_TO_CHAR || type == SCRIPT_SEND_TO_ROOM || type == SCRIPT_SEND_TO_ROOM_X;
+    return type == SCRIPT_SEND_TO_CHAR || type == SCRIPT_SEND_TO_ROOM || type == SCRIPT_SEND_TO_ROOM_X
+        || type == SCRIPT_SIGNAL_ROOM || type == SCRIPT_SIGNAL_CHAR;
 }
 
 /* Text the script expands with the text value at run time (say, yell, send). */
@@ -1850,6 +1874,7 @@ void shape_center_script(struct char_data* ch, char* arg)
                 break;
 
             case ON_PATH_END:
+            case ON_HEAR_SIGNAL:
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2026,7 +2051,7 @@ void shape_center_script(struct char_data* ch, char* arg)
 
             case SCRIPT_DO_WAIT:
                 SCRIPTPARAMS("DO_WAIT: pulses to wait (4 = 1 second)\n\r"
-                             "  (ch1 waits. In mob scripts the script then goes on with only ch1 set;\n\r"
+                             "  (ch1 waits. A mob script then goes on with only ch1, str1 and int1-3;\n\r"
                              "   in object scripts the rest of the script does not run.)",
                     0, "n");
                 SHAPE_SCRIPT(ch)
@@ -2298,6 +2323,26 @@ void shape_center_script(struct char_data* ch, char* arg)
                              "  e.g. ch1.room ch1 ch1.name\n\r"
                              "  (room = a room vnum, rm1 or chN.room; the message is asked for next)",
                     0, "rvv");
+                SHAPE_SCRIPT(ch)
+                    ->editflag
+                    = 5;
+                break;
+
+            case SCRIPT_SIGNAL_ROOM:
+                SCRIPTPARAMS("SIGNAL_ROOM: from room text-value(optional)  e.g. ch1 1120\n\r"
+                             "  (every mob in that room gets ON_HEAR_SIGNAL; players see nothing)\n\r"
+                             "  (room = a room vnum, rm1 or chN.room; the message is asked for next)",
+                    0, "vrv");
+                SHAPE_SCRIPT(ch)
+                    ->editflag
+                    = 5;
+                break;
+
+            case SCRIPT_SIGNAL_CHAR:
+                SCRIPTPARAMS("SIGNAL_CHAR: from to text-value(optional)  e.g. ch1 ch2\n\r"
+                             "  (only that mob gets ON_HEAR_SIGNAL, wherever it is)\n\r"
+                             "  (the message itself is asked for next)",
+                    0, "vvv");
                 SHAPE_SCRIPT(ch)
                     ->editflag
                     = 5;
@@ -2937,6 +2982,8 @@ int get_command(const char* command)
             return ON_WEAR;
         if (!strcmp(command, "ON_HEAR_YELL"))
             return ON_HEAR_YELL;
+        if (!strcmp(command, "ON_HEAR_SIGNAL"))
+            return ON_HEAR_SIGNAL;
         return 0;
 
     case 'P':
@@ -2962,6 +3009,10 @@ int get_command(const char* command)
             return SCRIPT_SEND_TO_ROOM;
         if (!strcmp(command, "SEND_TO_ROOM_X"))
             return SCRIPT_SEND_TO_ROOM_X;
+        if (!strcmp(command, "SIGNAL_ROOM"))
+            return SCRIPT_SIGNAL_ROOM;
+        if (!strcmp(command, "SIGNAL_CHAR"))
+            return SCRIPT_SIGNAL_CHAR;
         if (!strcmp(command, "SET_INT_SUM"))
             return SCRIPT_SET_INT_SUM;
         if (!strcmp(command, "SET_INT_MULT"))

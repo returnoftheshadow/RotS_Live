@@ -116,8 +116,8 @@ script, then you will need to use a SEND function.
     SET_INT_SUM          ASSIGN_INV          SEND_TO_CHAR
     SET_INT_SUB          ASSIGN_ROOM         SEND_TO_ROOM
     SET_INT_MULT         EQUIP_CHAR          SEND_TO_ROOM_X
-    SET_INT_DIV          GAIN_EXP
-    SET_INT_RANDOM       TELEPORT_CHAR
+    SET_INT_DIV          GAIN_EXP            SIGNAL_CHAR
+    SET_INT_RANDOM       TELEPORT_CHAR       SIGNAL_ROOM
     SET_INT_VALUE        TELEPORT_CHAR_X
     SET_INT_WAR_STATUS   TELEPORT_CHAR_XL
     SET_EXIT_STATE       RAW_KILL
@@ -164,6 +164,7 @@ about a specific trigger, please refer to its manual page.
     ON_DRINK
     ON_EAT
     ON_HEAR_SAY
+    ON_HEAR_SIGNAL   (a script used SIGNAL_ROOM or SIGNAL_CHAR)
     ON_HEAR_YELL  (runs on 'say' too; nothing calls it for yells)
     ON_PATH_END   (a walker mob finished its route; MAN SHAPE WALKER)
     ON_PULL
@@ -194,6 +195,22 @@ iables.
 
 Only rm1 is ever set (by the mob ON_ENTER and ON_BEFORE_ENTER
 triggers); typing rm2 stores rm3.  Use chx.room for rooms.
+
+The variables belong to the one mob or object that owns the
+script.  They are not global: two mobs with the same script each
+have their own int1.  All triggers of one mob share them.
+
+How long they last:
+  int1-3         Kept when the script ends and after DO_WAIT, until
+                 a script changes them.  Set them before you test
+                 them: an old number may still be there.
+  str1           Kept too, until ASSIGN_STR or a trigger that sets
+                 it (such as ON_HEAR_SAY) changes it.
+  All others     Emptied at each new trigger, which then sets its
+                 own, and after DO_WAIT, when only ch1 is set.
+
+None of them are saved: they start empty, or at 0, when the mob or
+object is loaded, or when a zone command gives a mob its script.
 
 For more information on each of these type of variables, see
 the appropriate manual page.
@@ -257,6 +274,11 @@ system.  If you feel like you need to store a decimal val-
 ue, then it is likely that you can do something similar by
 storing a much larger integer and dividing it into a smaller
 value later.
+
+int1, int2 and int3 belong to one mob or object and keep their
+number after the script ends.  To count, add to one of them:
+    SET_INT_SUM int1 int1 1
+See VARIABLES for how long each variable lasts.
 
 SEE ALSO: VARIABLES STRINGS CHARACTERS OBJECTS ROOMS
 #
@@ -495,6 +517,24 @@ A 'say' also runs any ON_HEAR_YELL part of the script.
 Return value: ignored.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST"
+#
+ON_HEAR_SIGNAL
+
+When a script signals the mob with SIGNAL_ROOM or SIGNAL_CHAR.  It
+works like ON_HEAR_SAY, but players see and hear nothing, and a
+player's 'say' never sets it off.  Mobs only, not objects.
+
+Variables:
+    ch1    The mob who owns the script
+    ch2    Who the signal is from
+    str1   The signal's message
+
+A mob that is waiting (DO_WAIT, bashed, casting) misses the signal,
+as it misses a 'say'.  It does not get it later.
+
+Return value: ignored.
+
+SEE ALSO: SIGNAL_ROOM SIGNAL_CHAR ON_HEAR_SAY TRIGGERS "TRIGGER LIST"
 #
 ON_PATH_END
 
@@ -856,7 +896,7 @@ SEE ALSO: COMMANDS "COMMAND LIST"
 DO_WAIT - places ch1 on the waiting_list for a number of pulses
 (4 pulses = 1 second).  Script execution is halted, returning TRUE.
 When ch1 comes off the waiting_list, execution continues at the next
-command with only ch1 set again; every other variable is empty.  In
+command with ch1, str1 and int1-3; every other variable is empty.  In
 an object script ch1 (the player) waits and the rest of the script
 does not run.
 
@@ -1065,6 +1105,53 @@ the line runs, a target outside the family or a missing object does
 nothing and a SCRIPT ERROR is logged; the script carries on.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
+#
+SIGNAL_ROOM
+
+Tells every mob in a room something, without players seeing or
+hearing it.  Each mob there with an ON_HEAR_SIGNAL script runs it.
+Use it where a script would need a helper mob to say a cue.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.  The listeners get this
+    character as ch2.  It need not be in the room, and may be a
+    player.  A mob never hears its own signal.
+Argument 2:
+    The room: a vnum, rm1 or chx.room.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  The listeners get it as str1.
+
+For example, a lever's ON_PULL script could have:
+    SIGNAL_ROOM ch1 1120     message: LEVER_PULLED
+and a mob in room 1120:
+    ON_HEAR_SIGNAL
+    IF_STR_EQUAL str1        text: LEVER_PULLED
+
+The listeners' scripts run at once, before the next row of this
+script.  A mob that is waiting misses the signal.  If a listener
+signals back to a mob whose script is still running, that mob's
+variables change, as they do with DO_SAY: signal last, or read them
+again afterwards.
+
+SEE ALSO: SIGNAL_CHAR ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
+#
+SIGNAL_CHAR
+
+As SIGNAL_ROOM, but only one mob gets the signal, wherever it is.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.
+Argument 2:
+    The mob who gets it: ch1, ch2 or ch3.  A player gets nothing.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  To answer a signal, send one to ch2:
+    SIGNAL_CHAR ch1 ch2      message: READY
+
+SEE ALSO: SIGNAL_ROOM ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
 #
 EXAMPLE
 

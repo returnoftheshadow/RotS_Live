@@ -32,7 +32,7 @@ guide covers the same ground as the in-game `man script` pages (`scr_tbl`).
    - `/4` edit the parameters of the current row (see
      [Entering parameters](#entering-parameters)).
    - `/5` edit the row's text. The prompt says what the text is for:
-     `MESSAGE` for `SEND_TO_CHAR`/`SEND_TO_ROOM`/`SEND_TO_ROOM_X` (the text the
+     `MESSAGE` for `SEND_TO_CHAR`/`SEND_TO_ROOM`/`SEND_TO_ROOM_X`/`SIGNAL_ROOM`/`SIGNAL_CHAR` (the text the
      players see; `%s` inserts the text value, `%%` prints a `%`; `%q` is refused
      with `The message can't be empty.`), `TEXT` for `DO_SAY`, `DO_YELL`,
      `DO_EMOTE`, `DO_SOCIAL`, `ASSIGN_STR` and the `IF_STR_*` tests (the same
@@ -157,6 +157,36 @@ Scripts use generic variables:
 stores literal text you type; no command copies one text variable into
 another. The `IF_STR_*` tests compare a text variable with text you type.
 
+### Who owns the variables, and how long they last
+
+The variables belong to the one mob or object that owns the script. They are
+not global, and they do not belong to the script itself:
+
+- Two mobs with the same script each have their own `int1`. So do two loaded
+  copies of the same mob or object.
+- All triggers of one mob share them. If its `ON_ENTER` sets `int1` to 5, its
+  `ON_HEAR_SAY` finds 5 in `int1`.
+
+| Variables | At a new trigger, and after `DO_WAIT` |
+|-----------|----------------------------------------|
+| `ch1`-`ch3`, `ob1`-`ob3`, `rm1`-`rm3`, `str2`, `str3` | Emptied. Then the trigger sets its own (see "Triggers"); after `DO_WAIT` only `ch1`, the mob, is set. |
+| `str1` | Kept, until a trigger that sets it (such as `ON_HEAR_SAY`) or `ASSIGN_STR` changes it. |
+| `int1`-`int3` | Kept, until a script changes them. |
+
+They start at 0 (or empty) when the mob or object is loaded, and also when a
+zone command gives a mob its script. They are never saved, so they are gone
+after a reboot, or once the mob or object is gone.
+
+Since an old number may still be there, set `int1` before you test it. To
+count something on purpose, add to it: `SET_INT_SUM int1 int1 1` counts how
+often that mob's script has run.
+
+If something in a script sets off another trigger of the same mob before the
+script is done, that trigger changes the same variables. For example, a mob
+signals or speaks, a second mob answers, and the first hears the answer: the
+first mob's script then goes on with `ch2` as the one who answered. Do the
+rows that need `ch2`, `ch3` or an object first, and signal or speak last.
+
 **Oddity: `ASSIGN_STR obN.name`.** This has been in the code since the
 original 2017 upload (`get_text_param_writable`, `script.cpp`); no script in
 the world files checked on 2026-10-18 uses it. It does not change the object's
@@ -188,12 +218,12 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 | `ON_EAT` | When a character eats the scripted object. | `ch1` eater, `ob1` food. | Ignored. |
 | `ON_HEAR_SAY` | Whenever someone in the room says something. | `ch1` owner, `ch2` speaker, `str1` spoken text. | Ignored. |
 | `ON_HEAR_YELL` | Despite the name, when someone in the room *says* something: a `say` runs both the `ON_HEAR_SAY` and `ON_HEAR_YELL` parts of a script. Nothing calls it for yells. | Same as `ON_HEAR_SAY`. | Ignored. |
+| `ON_HEAR_SIGNAL` | When a script signals the mob with `SIGNAL_ROOM` or `SIGNAL_CHAR`. Never set off by speech. (Mobs only.) | `ch1` owner, `ch2` who it is from, `str1` the message. | Ignored. |
 | `ON_PULL` | Before a lever is pulled. (Objects only.) | `ch1` puller, `ob1` lever. | `FALSE` cancels the pull; script must explain why. |
 | `ON_WEAR` | Before an item is worn/wielded/lit. (Objects only.) | `ch1` wearer, `ob1` item. | `FALSE` prevents the action (script must message); `TRUE` lets it succeed. |
 
-Remember that scripts lose all local data once they return, delay, or pause.
-If a trigger stores `ch2` in `int1`, that value disappears after the script
-exits. Use integers/strings only for within-script comparisons.
+A new trigger starts with only the variables in the table above set. What is
+left over from before is in "Who owns the variables, and how long they last".
 
 ## Command reference
 
@@ -212,7 +242,7 @@ noted earlier.
 | `IF_ROOM_SUNLIT` | Test whether a room (a vnum or e.g. `ch1.room`) is currently lit by the sun. |
 | `ABORT` | Stop execution and return `TRUE`. |
 | `RETURN_FALSE` | Stop execution and return `FALSE`. Used to suppress default behaviour (e.g., block entry, cancel damage). |
-| `DO_WAIT` | `ch1` waits N pulses (4 pulses = 1 second), then the script goes on from the next row. When it resumes only `ch1` is set again; every other variable is empty, so refetch anything you need. In object scripts `ch1` (the player) waits and the rest of the script does not run. |
+| `DO_WAIT` | `ch1` waits N pulses (4 pulses = 1 second), then the script goes on from the next row. After the wait only `ch1`, `str1` and `int1`-`int3` still hold anything; every other variable is empty, so refetch what you need. In object scripts `ch1` (the player) waits and the rest of the script does not run. |
 
 ### Player command emulation
 
@@ -269,6 +299,8 @@ noted earlier.
 | `SEND_TO_CHAR` | Send text to a single character. The message is the row's text (the `/5` `MESSAGE` prompt, asked right after `/4`); `%s` inserts the optional text value (`strx` or a `.name`), `%%` prints a `%`. |
 | `SEND_TO_ROOM` | Broadcast to the room (including the source). |
 | `SEND_TO_ROOM_X` | Broadcast to the room except a specific character (required). |
+| `SIGNAL_ROOM` | Set off `ON_HEAR_SIGNAL` on every mob in a room (a vnum or e.g. `ch1.room`); players see and hear nothing. First comes who it is from (`chN`, anywhere, player or mob), then the room, then the optional text value; the message is the row's text, as for `SEND_TO_CHAR`. A mob never hears its own signal. |
+| `SIGNAL_CHAR` | The same for one mob, wherever it is: who it is from, then who gets it. A player gets nothing. |
 
 ### Sections
 
@@ -454,8 +486,9 @@ processing.
 
 ## Safety tips
 
-- Scripts lose all context when they finish or delay. After `DO_WAIT` only
-  `ch1` is set again; reassign any other `chx`/`obx` you need.
+- After `DO_WAIT`, `ch2`, `ch3` and all `obx` are empty; reassign the ones you
+  need. `int1`-`int3` keep their numbers, also from an earlier run of the
+  script, so set them before you test them.
 - Returning `FALSE` shifts responsibility to your script: cancel door pulls,
   deliver alternate damage, or provide failure text as appropriate.
 - Be mindful of destructive commands (`RAW_KILL`, `EXTRACT_CHAR`, `SET_INT_VALUE`
@@ -506,6 +539,33 @@ ignored. The typed text is in capitals because `IF_STR_CONTAINS` uppercases
 `str1` before searching. (Separate `IF` blocks with `ABORT` avoid nesting
 `END_ELSE_BEGIN`, which does not work inside another `IF`.)
 
+### Lever that wakes a mob in another room (signals)
+
+On the lever:
+
+```
+TRIGGER: ON_PULL ()
+SIGNAL_ROOM `LEVER_PULLED` from: ch1, room: 1120
+```
+
+On a mob in room 1120:
+
+```
+TRIGGER: ON_HEAR_SIGNAL ()
+IF_STR_EQUAL str1 `LEVER_PULLED`
+BEGIN
+    SEND_TO_ROOM `Gears grind behind the wall.` ch1.room
+    SEND_TO_CHAR `Somewhere far off, gears begin to grind.` ch2
+END
+```
+
+`ch2` is the player who pulled the lever, although that player is in another
+room. The listeners run at once, before the lever script's next row. A mob
+that is waiting misses the signal, as it misses a `say`, so a `DO_WAIT` still
+keeps a scene from starting twice. If a listener signals back to a mob whose
+own script is still running, that mob's variables change, as they do with
+`DO_SAY`: signal last, or read them again afterwards.
+
 ### Cursed weapon (ON_WEAR)
 
 ```
@@ -541,7 +601,7 @@ END
 
 When someone says “help”, the mob acknowledges, loads and gives a quest item,
 then pauses via `DO_WAIT`. Everything that needs `ch2` or `ob1` happens before
-the wait: when the script resumes only `ch1` (the mob) is set again.
+the wait: when the script resumes, `ch2` and `ob1` are empty.
 
 ### Advanced: Checkpoint gatekeeper (multiple commands)
 
@@ -594,11 +654,10 @@ END
 
 Breakdown:
 1. Each threshold is typed straight into its comparison.
-2. Below 200 hit points the boss summons a helper mob into its room. Nothing
-   remembers that it already did so — scripts keep no state between runs, and
-   there is no `maxhit` field or `int4` — so it summons on every hit while
-   below the threshold; guard real scripts with a one-time mechanism such as a
-   `LOAD_OBJ` marker checked with `ASSIGN_ROOM`.
+2. Below 200 hit points the boss summons a helper mob into its room. This
+   script does not note that it already did so, so it summons on every hit
+   while below the threshold. A real script could set `int3` to 1 when it
+   summons, and test `int3` first: the number stays with the boss until it dies.
 3. Below 50 hit points the boss blasts its attacker down to 1 hit point.
 
 Armed with this guide plus the `shape room`, `shape object`, and `shape zone`
