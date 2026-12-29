@@ -730,6 +730,30 @@ TEST_F(UnplacedMobRoom, IsReportedOnceForEachLoad)
         warned_lines({ load(SCRIPT_PARAM_CH3), { SCRIPT_ASSIGN_ROOM, nullptr, { 5, SCRIPT_PARAM_OB1, SCRIPT_PARAM_CH3_ROOM } } }));
 }
 
+/* Every row that names a room, in every field that does. */
+TEST_F(UnplacedMobRoom, IsReportedForEveryRowAndFieldThatNamesARoom)
+{
+    constexpr int UNPLACED = SCRIPT_PARAM_CH3_ROOM;
+    const std::vector<scripted_room::body_line> rows = {
+        { SCRIPT_SEND_TO_ROOM, nullptr, { UNPLACED } },
+        { SCRIPT_SEND_TO_ROOM_X, nullptr, { UNPLACED, SCRIPT_PARAM_CH1 } },
+        { SCRIPT_CHANGE_EXIT_TO, nullptr, { UNPLACED, NORTH, 5100 } },
+        { SCRIPT_CHANGE_EXIT_TO, nullptr, { 5100, NORTH, UNPLACED } },
+        { SCRIPT_IF_ROOM_SUNLIT, nullptr, { UNPLACED } },
+        { SCRIPT_TELEPORT_CHAR, nullptr, { UNPLACED, SCRIPT_PARAM_CH1 } },
+        { SCRIPT_TELEPORT_CHAR_X, nullptr, { UNPLACED, SCRIPT_PARAM_CH1 } },
+        { SCRIPT_TELEPORT_CHAR_XL, nullptr, { UNPLACED, SCRIPT_PARAM_CH1 } },
+        { SCRIPT_OBJ_TO_ROOM, nullptr, { SCRIPT_PARAM_OB1, UNPLACED } },
+        { SCRIPT_OBJ_FROM_ROOM, nullptr, { SCRIPT_PARAM_OB1, UNPLACED } },
+        { SCRIPT_SIGNAL_ROOM, "COME", { SCRIPT_PARAM_CH1, UNPLACED } },
+        { SCRIPT_ASSIGN_ROOM, nullptr, { 5, SCRIPT_PARAM_OB1, UNPLACED } },
+        { SCRIPT_SET_EXIT_STATE, nullptr, { NORTH, 0, UNPLACED } },
+    };
+    for (std::size_t index = 0; index < rows.size(); ++index) {
+        EXPECT_EQ((line_list { 2 }), warned_lines({ load(SCRIPT_PARAM_CH3), rows[index] })) << "row " << index;
+    }
+}
+
 /* As live script 2101: the teleport names a room but nobody to move. */
 TEST_F(UnplacedMobRoom, IsReportedAfterATeleportThatNamesNobody)
 {

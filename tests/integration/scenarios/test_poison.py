@@ -1,8 +1,8 @@
 """Poison over game hours, and poisoned gear.
 
 Tainted bread hurts a mortal once per granted game hour for its duration, then wears off; the
-sickly amulet hurts whoever puts it on or takes it off, and kills a wearer it leaves with no hit
-points, once.
+sickly amulet hurts whoever puts it on, not whoever takes it off, and kills a wearer it leaves
+with no hit points, once.
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def test_tainted_bread_poisons_a_mortal_once_per_game_hour_then_wears_off(server
     assert POISON_WEARS_OFF not in after_poison, after_poison
 
 
-# The blow the amulet deals as it goes on or comes off (handler.cpp).
+# The blow the amulet deals as it goes on (handler.cpp).
 GEAR_POISON_BLOW = 5
 # The constitution the amulet's wearers are stored with, so the stunned band below is known.
 WEARER_CONSTITUTION = 15
@@ -118,7 +118,7 @@ LAST_BLOW_WEARER = Character(
     hit=GEAR_POISON_BLOW,
     stored=StoredValues(con=WEARER_CONSTITUTION, gold=0),
 )
-# The same warrior with two blows left: the amulet going on leaves one, and taking it off the last.
+# The same warrior with two blows left: the amulet going on leaves one.
 TWO_BLOW_WEARER = Character(
     name="Testailing",
     race="human",
@@ -255,6 +255,11 @@ def test_a_poisoned_amulet_put_on_with_the_last_hit_points_kills_its_wearer_once
     assert woken[0] == 1, woken
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="an item's poison no longer hurts its wearer as it comes off",
+)
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, TWO_BLOW_WEARER)
 def test_a_poisoned_amulet_taken_off_with_the_last_hit_points_kills_its_wearer_who_keeps_it(server) -> None:
@@ -301,6 +306,38 @@ def test_a_poisoned_amulet_taken_off_with_the_last_hit_points_kills_its_wearer_w
     assert contents == [], contents
     woken = stat_hit_constitution_and_resists_nothing(implementor, stat_target)
     assert woken[0] == 1, woken
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, TWO_BLOW_WEARER)
+def test_a_poisoned_amulet_taken_off_with_the_last_hit_points_hurts_nobody(server) -> None:
+    """Pins that taking off the amulet with exactly its blow left costs its wearer nothing.
+
+    The amulet going on costs one blow, leaving one. The wearer then takes it off (unequip_char,
+    handler.cpp, deals no blow) and stands where they were with the same hit points and the amulet
+    in hand, and nobody has died. No roll decides any of this: no game hour passes.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    wearer = server.login(TWO_BLOW_WEARER.name)
+    hand_amulet_to(implementor, TWO_BLOW_WEARER)
+    worn = wearer.command("wear amulet")
+    assert worn.contains(WEAR_AMULET_REPLY), worn.text
+    stat_target = f"player {TWO_BLOW_WEARER.name.lower()}"
+    before = stat_hit_constitution_and_resists_nothing(implementor, stat_target)
+    assert_blow_leaves_zero(*before)
+
+    removed = reply_to(wearer, "remove amulet", [REMOVE_AMULET_REPLY])
+    for blow_message in (STUNNED_MESSAGE, BODY_FAILED_MESSAGE, NEW_BODY_MESSAGE, DEAD_MESSAGE):
+        assert blow_message not in removed, removed
+
+    after = stat_hit_constitution_and_resists_nothing(implementor, stat_target)
+    assert after == before, (before, after)
+    carried = wearer.command("inventory").text
+    assert world.OBJECT_SICKLY_AMULET_SHORT_DESCRIPTION in carried, carried
+    looked = wearer.command("look")
+    assert looked.room_name() == world.ROOM_ARENA_CENTRE_NAME, looked.text
+    corpses = corpse_lines(implementor)
+    assert corpses == [], corpses
 
 
 @pytest.mark.schedule("affect-hours")

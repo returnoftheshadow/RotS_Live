@@ -261,6 +261,7 @@ TEST_F(StayZoneDeathTest, AStayZoneItemNoLongerKillsAPlayerBeingSummoned)
     char_data* caster = make_mob("caster", 0, SECOND_ROOM);
     obj_data* ring = wear_deadly_stay_zone_ring();
 
+    push_test_random_value(0.0); // the player's save against the summons: the lowest roll fails
     spell_summon(caster, empty_argument(), SPELL_TYPE_SPELL, &m_player, nullptr, 0, 0);
 
     EXPECT_EQ(SECOND_ROOM, m_player.in_room) << output();

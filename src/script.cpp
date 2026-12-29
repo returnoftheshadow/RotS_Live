@@ -343,13 +343,20 @@ bool report_script_negative_room(void)
     return true;
 }
 
-/* The field that names the room of a teleport or of any other row that has a room, or -1. */
-static int any_room_field(int command_type)
+/* Whether <cmd> names <room_code> as its room, or as the room it leads an exit to. */
+static bool uses_room(const script_data* cmd, int room_code)
 {
-    if (command_type == SCRIPT_TELEPORT_CHAR || command_type == SCRIPT_TELEPORT_CHAR_X) {
-        return 0;
+    switch (cmd->command_type) {
+    case SCRIPT_TELEPORT_CHAR:
+    case SCRIPT_TELEPORT_CHAR_X:
+        return cmd->param[0] == room_code;
+    case SCRIPT_CHANGE_EXIT_TO:
+        return cmd->param[0] == room_code || cmd->param[2] == room_code;
+    default:
+        break;
     }
-    return script_room_field(command_type);
+    const int room_field = script_room_field(cmd->command_type);
+    return room_field >= 0 && cmd->param[room_field] == room_code;
 }
 
 static bool is_script_trigger(int command_type)
@@ -374,13 +381,12 @@ void warn_of_unplaced_mob_rooms(int script_index, const char_data* to)
 
     for (const script_data* cmd = script_table[script_index].script; cmd; cmd = cmd->next) {
         const int command = cmd->command_type;
-        const int room_field = any_room_field(command);
         const bool is_teleport = command == SCRIPT_TELEPORT_CHAR || command == SCRIPT_TELEPORT_CHAR_X
             || command == SCRIPT_TELEPORT_CHAR_XL;
         const bool ends_block = command == SCRIPT_END || command == SCRIPT_END_ELSE_BEGIN;
         for (int character = 0; character < CHARACTER_COUNT; ++character) {
             loaded_mob& mob = mobs[character];
-            if (mob.is_unplaced && room_field >= 0 && cmd->param[room_field] == ROOM_CODES[character]) {
+            if (mob.is_unplaced && uses_room(cmd, ROOM_CODES[character])) {
                 vsend_to_char(to,
                     "Warning: script #%d, line %d uses ch%d.room, but no line before it has\n\r"
                     "put the mob loaded into ch%d in a room.\n\r",
