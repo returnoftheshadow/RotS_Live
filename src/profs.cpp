@@ -339,7 +339,6 @@ void roll_abilities(char_data* character, int min_sum, int max_sum)
 // Recomputes a PC's derived abilities, max HP/mana/move, and weapon energy regeneration.
 void recalc_abilities(char_data* character)
 {
-    int tmp, tmp2, dex_speed;
     struct obj_data* weapon;
 
     if (!IS_NPC(character)) {
@@ -370,27 +369,22 @@ void recalc_abilities(char_data* character)
             }
 
             int bulk = weapon->get_bulk();
-            character->specials.null_speed = 3 * GET_DEX(character) + 2 * (GET_RAW_SKILL(character, SKILL_ATTACK) + GET_RAW_SKILL(character, SKILL_STEALTH) / 2) / 3 + 100;
+            character->specials.null_speed = rots::equipment_ratings::swing_speed_limit(
+                GET_DEX(character), GET_RAW_SKILL(character, SKILL_ATTACK), GET_RAW_SKILL(character, SKILL_STEALTH));
 
-            character->specials.str_speed = rots::equipment_ratings::weapon_swing_speed(GET_BAL_STR(character), GET_OBJ_WEIGHT(weapon), bulk);
+            rots::equipment_ratings::WieldedWeapon wielded;
+            wielded.strength = GET_BAL_STR(character);
+            wielded.dexterity = GET_DEX(character);
+            wielded.weight = GET_OBJ_WEIGHT(weapon);
+            wielded.bulk = bulk;
+            wielded.two_handed = IS_TWOHANDED(character);
+            character->specials.str_speed = rots::equipment_ratings::wielded_swing_speed(wielded);
 
-            if (IS_TWOHANDED(character)) {
-                character->specials.str_speed *= 2;
-            }
-
-            /* Dex adjustment by Fingol */
-            if (bulk < 4) {
-                dex_speed = rots::equipment_ratings::weapon_swing_speed(GET_DEX(character), GET_OBJ_WEIGHT(weapon), bulk);
-
-                tmp2 = (character->specials.str_speed * bulk / 5) + (dex_speed * (5 - bulk) / 5);
-
-                character->specials.str_speed = std::max(character->specials.str_speed, tmp2);
-            }
-
-            tmp = rots::equipment_ratings::combined_swing_speed(character->specials.str_speed, character->specials.null_speed);
+            const int combined_speed = rots::equipment_ratings::combined_swing_speed(
+                character->specials.str_speed, character->specials.null_speed);
 
             game_types::weapon_type w_type = weapon->get_weapon_type();
-            GET_ENE_REGEN(character) = rots::class_catalog::doubled_square_root_coefficient(tmp / 100) / 20;
+            GET_ENE_REGEN(character) = rots::equipment_ratings::swing_energy(combined_speed);
 
             // Custom energy regen based on race, etc.
             if (GET_RACE(character) == RACE_DWARF && weapon_skill_num(w_type) == SKILL_AXE) {
