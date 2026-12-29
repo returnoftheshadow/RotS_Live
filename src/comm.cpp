@@ -40,6 +40,7 @@
 #include "note_writing.h"
 #include "perf_monitor.h"
 #include "prompt_marker.h"
+#include "program_end.h"
 #include "protocol.h"
 #include "rots/net/rots_net.h"
 #include "script.h"
@@ -486,21 +487,9 @@ char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", 
 
 void sigsegv_handler(int sig)
 {
-    const bool has_second_thread = background_log_thread_runs();
-    if (has_second_thread) {
-        // The restart script waits for this program to end. The limit leaves as much time for the
-        // report as finish_background_log_in_signal_handler() takes for the log.
-        limit_crash_time(std::chrono::seconds(10));
-        finish_background_log_in_signal_handler();
-    }
-
+    begin_crash(CrashWork::REPORT);
     crash_report::write(sig);
-    if (has_second_thread) {
-        // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
-        // second thread, malloc() takes a lock that this thread then still holds.
-        std::_Exit(1);
-    }
-    exit(1);
+    end_crashed_program(1);
 }
 
 /* *********************************************************************
@@ -537,7 +526,9 @@ void run_the_game(GameRunSettings settings)
     // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
-    if (game_boot_options.running(rots::boot_options::OptionId::BACKGROUND_LOG) != 0) {
+    set_log_write_timer(&perf_log_write_timer());
+    if (game_boot_options.running(rots::boot_options::OptionId::BACKGROUND_LOG) != 0
+        && prepare_for_background_threads()) {
         start_background_log();
     }
     log("Entering game loop.");

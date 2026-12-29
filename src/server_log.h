@@ -5,13 +5,35 @@
 // latest lines players typed. Each line is written before the call returns, until
 // start_background_log() gives the writing to a thread of its own.
 
-#include "rots/log_writer/log_destination.h"
-
 #include <chrono>
 #include <string_view>
 
+namespace log_writer {
+class LogDestination;
+struct WriteReport;
+}
+
+// Told of every write to the server log, so that somebody can measure them. The log does not know
+// who does.
+class LogWriteTimer {
+public:
+    // Called just before and just after a write that the calling thread waits for.
+    virtual void start_write() = 0;
+    virtual void end_write() = 0;
+
+    // Called with what the background log wrote since the last call.
+    virtual void add_background_writes(const log_writer::WriteReport& report) = 0;
+
+protected:
+    // Not virtual: nobody deletes a timer through this class.
+    ~LogWriteTimer() = default;
+};
+
 // How long a stopping server waits for a slow disk to take its last lines.
 inline constexpr std::chrono::seconds STOP_LIMIT(60);
+
+// Tells timer of the writes from now on, or nobody if it is null. The timer must outlive its use.
+void set_log_write_timer(LogWriteTimer* timer);
 
 // Adds line, which ends in a newline, to the server log.
 void write_server_log(std::string_view line);
@@ -30,7 +52,7 @@ void write_last_command(std::string_view line);
 void start_last_commands_over();
 
 // Writes both logs on their own thread from now on, so that a slow disk does not stop the game.
-// Does nothing if it is already started.
+// Does nothing if it is already started. Call prepare_for_background_threads() (program_end.h) first.
 void start_background_log();
 
 // As above, with the logs going to these destinations, which are never destroyed.
@@ -41,24 +63,12 @@ void start_background_log(log_writer::LogDestination& server_log, log_writer::Lo
 // up on it. True when it was never started.
 [[nodiscard]] bool stop_background_log(std::chrono::milliseconds limit = STOP_LIMIT);
 
-// Ends the program with exit_status once the logs are written, or after limit without them. Linux
-// may still keep the program until a stalled disk answers.
-[[noreturn]] void end_program(int exit_status, std::chrono::milliseconds limit = STOP_LIMIT);
-
-// Passes the time the background log spent writing to the performance timer, and logs how many
-// lines were lost while too much was waiting. Call it once a pulse.
+// Passes what the background log wrote to the timer, and logs how many lines were lost while too
+// much was waiting. Call it once a pulse.
 void report_background_log();
 
-// True from the start of the background log until its thread has ended. Safe in a signal handler.
-[[nodiscard]] bool background_log_thread_runs();
-
-// Ends the program with a failure in about limit, however stuck its crash handler is, though Linux
-// may keep it until a stalled disk answers. For signal handlers, and only while the background
-// log's thread runs.
-void limit_crash_time(std::chrono::seconds limit);
-
-// Gives the waiting lines up to 5 seconds to be written, then writes later lines at once. For the
+// Gives the waiting lines up to limit to be written, then writes later lines at once. For the
 // handlers of fatal signals only: the background log is not started again.
-void finish_background_log_in_signal_handler();
+void finish_background_log_in_signal_handler(std::chrono::milliseconds limit);
 
 #endif /* SERVER_LOG_H */

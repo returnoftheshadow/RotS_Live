@@ -34,6 +34,7 @@ rots_component(
         perf_monitor.cpp
         player_file_finalize.cpp
         profession_points.cpp
+        program_end.cpp
         prompt_marker.cpp
         protocol.cpp
         real_time_tick_schedule.cpp
@@ -84,6 +85,7 @@ rots_component(
         platdef.h
         player_file_finalize.h
         profession_points.h
+        program_end.h
         prompt_marker.h
         protocol.h
         real_time_tick_schedule.h

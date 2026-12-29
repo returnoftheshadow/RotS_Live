@@ -308,15 +308,10 @@ room_exits.cpp -> legacy_session_and_transport include color.h
 room_exits.cpp -> legacy_session_and_transport include msdp_mode.h
 room_exits.cpp -> legacy_session_and_transport include platdef.h
 room_exits.cpp -> legacy_session_and_transport include protocol.h
-server_log.cpp -> legacy_session_and_transport include color.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include interpre.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include msdp_mode.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include perf_monitor.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include platdef.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include protocol.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _Z30perf_add_background_log_writesxx # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeC1Ev # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeD1Ev # times the writes of the server log with the performance timer
+server_log.cpp -> legacy_session_and_transport include color.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include msdp_mode.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include platdef.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include protocol.h # comes with utils.h, which declares log()
 skill_timer.cpp -> legacy_session_and_transport include color.h
 skill_timer.cpp -> legacy_session_and_transport include msdp_mode.h
 skill_timer.cpp -> legacy_session_and_transport include platdef.h

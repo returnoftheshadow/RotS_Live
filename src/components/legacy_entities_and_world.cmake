@@ -98,5 +98,4 @@ rots_component(
         net
         pulse_timing
         log_writer
-        crash_report
 )
