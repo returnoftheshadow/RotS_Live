@@ -3279,10 +3279,9 @@ ACMD(do_wizset)
         GET_SAVE(vict) = RANGE(-100, 100);
         break;
     case 62:
-        // Bug: SET_SPEC bypasses utils::set_specialization, so current_spec_info and the
-        // specialized-mage tracking are not rebuilt for the new specialization.
-        SET_SPEC(vict, RANGE(-100, 100));
-        break;
+        // An account's character with a number outside this range can no longer be saved.
+        utils::set_specialization(*vict, static_cast<game_types::player_specs>(RANGE(game_types::PS_None, game_types::PS_Count - 1)));
+        affect_total(vict);
         break;
     case 63:
         vict->specials2.rp_flag = value;
@@ -3806,7 +3805,7 @@ ACMD(do_register)
     char* tmpptr;
 
     char buf[255];
-    char buf2[255];
+    char buf2[255] = ""; // the race and "Oldest Legend" words of a top heading
     /*static*/ char arg1[MAX_INPUT_LENGTH];
     /*static*/ char arg2[MAX_INPUT_LENGTH];
     /*static*/ char arg3[MAX_INPUT_LENGTH];
@@ -4002,7 +4001,6 @@ ACMD(do_register)
                 }
             }
 
-            // Bug: reads uninitialized buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
             sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
         }
 
@@ -4226,7 +4224,7 @@ ACMD(do_top)
     char* tmpptr;
 
     char buf[255];
-    char buf2[255];
+    char buf2[255] = ""; // the race and "Oldest Legend" words of a top heading
     /*static*/ char arg2[MAX_INPUT_LENGTH];
     /*static*/ char arg3[MAX_INPUT_LENGTH];
     /*static*/ char arg4[MAX_INPUT_LENGTH];
@@ -4335,7 +4333,6 @@ ACMD(do_top)
             }
         }
 
-        // Bug: reads uninitialized stack buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
         sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
     }
 
