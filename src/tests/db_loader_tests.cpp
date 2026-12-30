@@ -1353,18 +1353,41 @@ TEST_F(LeftoverFilesAtBoot, AnOldFileWithAnotherPlayerIdDoesNotStopTheBoot)
 
 TEST_F(LeftoverFilesAtBoot, OfTwoOldFilesTheNewerIsUsed)
 {
-    const std::string older_file = "aragorn.30.2.333.1700010000.0";
-    const std::string newer_file = "aragorn.20.2.333.1700020000.0";
-    write_file("players/A-E/" + older_file, "older");
-    write_file("players/A-E/" + newer_file, "newer");
+    const std::string older_file = "players/A-E/aragorn.30.2.333.1700010000.0";
+    const std::string newer_file = "players/A-E/aragorn.20.2.333.1700020000.0";
+    // The folder can list them in the order they were written or the other way round.
+    for (const bool older_first : { true, false }) {
+        SCOPED_TRACE(older_first);
+        std::remove(older_file.c_str());
+        std::remove(newer_file.c_str());
+        write_file(older_first ? older_file : newer_file, "first");
+        write_file(older_first ? newer_file : older_file, "second");
+        const ScopedPlayerTableReset empty_index;
+        account_errors::clear();
 
-    build_directory("players/A-E/");
+        build_directory("players/A-E/");
 
+        ASSERT_EQ(top_of_p_table, 0);
+        EXPECT_EQ(player_table[0].ch_file, newer_file);
+        EXPECT_EQ(player_table[0].level, 20);
+        EXPECT_NE(reported_problem().find(std::filesystem::path(newer_file).filename().string() + "' is used."), std::string::npos)
+            << reported_problem();
+        EXPECT_EQ(read_file_contents(older_file), older_first ? "first" : "second");
+    }
+}
+
+TEST_F(LeftoverFilesAtBoot, ARefusedDeletionKeepsAnEarlierCharactersArchive)
+{
+    build_player_index();
     ASSERT_EQ(top_of_p_table, 0);
-    EXPECT_EQ(player_table[0].ch_file, "players/A-E/" + newer_file);
-    EXPECT_EQ(player_table[0].level, 20);
-    EXPECT_NE(reported_problem().find("'" + newer_file + "' is used, as the newer one."), std::string::npos) << reported_problem();
-    EXPECT_EQ(read_file_contents("players/A-E/" + older_file), "older");
+    write_file("players/K-O/legolas.20.2.222.1700010000.0", "old");
+    std::filesystem::create_directory("players/ZZZ");
+    write_file("players/ZZZ/legolas", "an earlier legolas");
+
+    EXPECT_FALSE(delete_player_character_by_index(0));
+
+    EXPECT_EQ(read_file_contents("players/ZZZ/legolas"), "an earlier legolas");
+    expect_legolas_from_his_account();
 }
 
 TEST_F(LeftoverFilesAtBoot, ACharacterInTwoAccountsStillStopsTheBoot)

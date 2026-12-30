@@ -959,7 +959,7 @@ static void report_second_old_player_file(const std::string& character_name, con
     const std::string& unused_file)
 {
     account_errors::record(account_errors::Source::Boot, "", character_name,
-        "Two old player files have this name. '" + used_file + "' is used, as the newer one. Check '" + unused_file
+        "Two old player files have this name. '" + used_file + "' is used. Check '" + unused_file
             + "', then move it out of players/.");
 }
 
@@ -1074,6 +1074,21 @@ static bool archive_character_file_copy(const char* source_path, const char* nam
     return copied;
 }
 
+bool may_delete_player_character(int index)
+{
+    const player_index_element& entry = player_table[index];
+    if (!has_suffix(entry.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+        return true;
+    }
+
+    std::string error_message;
+    if (account::is_free_of_old_player_files(".", entry.name, &error_message)) {
+        return true;
+    }
+    vmudlog(BRF, "%s is not deleted: %s", entry.name, error_message.c_str());
+    return false;
+}
+
 // See db.h for contract. Archives to players/ZZZ before unlinking account-linked characters,
 // returning false without changes if ownership cannot be resolved or archiving/unlinking fails.
 bool delete_player_character_by_index(int index)
@@ -1081,6 +1096,8 @@ bool delete_player_character_by_index(int index)
     if (index < 0 || index > top_of_p_table)
         return false;
     if (player_table[index].name == nullptr || player_table[index].name[0] == '\0')
+        return false;
+    if (!may_delete_player_character(index))
         return false;
 
     char character_name[MAX_NAME_LENGTH + 1];
@@ -5139,6 +5156,14 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
             plan->old_name.c_str());
         log(buf);
         set_rename_error(error_message, "the character is in account storage but no account claims it.");
+        return false;
+    }
+
+    // Asked again when the files move; asked here so that a refusal comes before any trace of it.
+    if (!account::may_take_new_name(".", plan->old_name, newname, &account_error)) {
+        sprintf(buf, "rename_char: refusing to rename %s to %s: %s", plan->old_name.c_str(), newname, account_error.c_str());
+        log(buf);
+        set_rename_error(error_message, account_error);
         return false;
     }
 

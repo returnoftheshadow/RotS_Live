@@ -20,7 +20,7 @@ from rots_harness.accounts import account_connection
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
 from rots_harness.game_log import log_lines_holding
 from rots_harness.immortal_commands import give_new_object
-from rots_harness.legacy_files import LegacyCharacter, write_legacy_character
+from rots_harness.legacy_files import LegacyCharacter, letter_folder, write_legacy_character
 from rots_harness.replies import reply_to
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, account_file, stored_account
 from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
@@ -148,6 +148,31 @@ def test_a_character_whose_deletion_was_cut_off_plays(server: HarnessServer) -> 
     assert f"The server stopped while deleting {MORTAL_KEY}." in reports[0], reports[0]
     left_over = [name for name in os.listdir(folder) if name.endswith(DELETE_PENDING_SUFFIX)]
     assert not left_over, left_over
+
+
+@pytest.mark.characters(IMPLEMENTOR, MORTAL)
+def test_a_refused_delete_or_rename_leaves_the_player_as_it_was(server: HarnessServer) -> None:
+    """Pins that an old player file refuses both before anything about the player changes.
+
+    Without its account's entry the old file would be a character of its own. The player is online
+    and holds an item, which a delete that failed halfway would drop.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    mortal = server.login(MORTAL.name)
+    give_new_object(implementor, world.OBJECT_LEATHER_BAG, BAG_WORD, MORTAL_KEY)
+    mortal.expect([BAG])
+    old_file = server.lib_dir / "players" / letter_folder(MORTAL.name) / f"{MORTAL_KEY}.20.1.91003.1700000500.0"
+    old_file.write_bytes(b"old")
+
+    deletion = reply_to(implementor, f"delete {MORTAL_KEY} rots", ["could not be deleted"])
+    rename = reply_to(implementor, f"wizset player {MORTAL_KEY} name {NEW_NAME}", ["That rename was refused"])
+
+    assert old_file.name in rename, rename
+    assert "nothing was changed" in rename, rename
+    assert not log_lines_holding(server.run_dir / "game.log", "namechanged"), deletion
+    inventory = reply_to(mortal, "inventory", ["You are carrying"])
+    assert BAG in inventory, inventory
+    old_file.unlink()
 
 
 @pytest.mark.expect_syserr("could not be saved, so was not let out of the game")

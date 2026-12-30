@@ -280,10 +280,49 @@ TEST_F(InterruptedAccountChanges, AnUnsafeStoredPathIsNeverFollowed)
     stop_during_delete(1);
     std::ofstream(folder.parent_path() / "legolas.objects.json.delete-pending") << "outside";
 
-    account::settle_interrupted_changes(".", account_data);
+    const std::vector<account::SettledChange> changes = account::settle_interrupted_changes(".", account_data);
 
     std::error_code error;
     EXPECT_TRUE(fs::exists(folder.parent_path() / "legolas.objects.json.delete-pending", error)) << error.message();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_FALSE(changes.front().settled);
+    EXPECT_NE(changes.front().description.find("outside its folder"), std::string::npos) << changes.front().description;
+}
+
+TEST_F(InterruptedAccountChanges, ARenameWithAnUnsafeStoredPathKeepsItsRecord)
+{
+    account::AccountData account_data = saved_account();
+    ASSERT_EQ(account_data.character_links.size(), 1u);
+    account_data.character_links.front().object_path = "../legolas.objects.json";
+    stop_during_rename(1);
+    const std::vector<std::string> files_before = files();
+
+    const std::vector<account::SettledChange> changes = account::settle_interrupted_changes(".", account_data);
+
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_FALSE(changes.front().settled);
+    EXPECT_EQ(files(), files_before);
+}
+
+TEST_F(InterruptedAccountChanges, ARenamedOrDeletedCharacterLeavesNoObjectsToALaterOne)
+{
+    const std::string legolas_objects = account::legacy_object_file_path(".", "legolas");
+    const std::string gimli_objects = account::legacy_object_file_path(".", "gimli");
+    std::error_code error;
+    for (const std::string& path : { legolas_objects, gimli_objects }) {
+        fs::create_directories(fs::path(path).parent_path(), error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    std::string error_message;
+
+    std::ofstream(legolas_objects) << "his bow";
+    ASSERT_TRUE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "legolas", "gimli", CREATED_AT, nullptr, &error_message))
+        << error_message;
+    EXPECT_FALSE(fs::exists(legolas_objects, error));
+
+    std::ofstream(gimli_objects) << "his bow";
+    ASSERT_TRUE(account::admin_delete_linked_character(".", ACCOUNT_NAME, "gimli", CREATED_AT, nullptr, &error_message)) << error_message;
+    EXPECT_FALSE(fs::exists(gimli_objects, error));
 }
 
 TEST_F(InterruptedAccountChanges, ACharacterWithAnOldPlayerFileIsNeitherRenamedNorDeleted)
@@ -301,6 +340,24 @@ TEST_F(InterruptedAccountChanges, ACharacterWithAnOldPlayerFileIsNeitherRenamedN
 
     EXPECT_NE(rename_error.find("legolas.20.2.222.1700010000.0"), std::string::npos) << rename_error;
     EXPECT_NE(delete_error.find("legolas.20.2.222.1700010000.0"), std::string::npos) << delete_error;
+    EXPECT_TRUE(has_character("legolas", "his own"));
+    EXPECT_EQ(files(), whole_account);
+}
+
+TEST_F(InterruptedAccountChanges, TwoOldPlayerFilesRefuseARenameAndADeleteToo)
+{
+    std::error_code error;
+    fs::create_directories("players/K-O", error);
+    ASSERT_FALSE(error) << error.message();
+    std::ofstream("players/K-O/legolas.20.2.222.1700010000.0") << "old";
+    std::ofstream("players/K-O/legolas.21.2.222.1700020000.0") << "newer";
+    std::string error_message;
+
+    EXPECT_FALSE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "legolas", "gimli", CREATED_AT, nullptr, &error_message));
+    EXPECT_NE(error_message, "");
+    EXPECT_FALSE(account::admin_delete_linked_character(".", ACCOUNT_NAME, "legolas", CREATED_AT, nullptr, &error_message));
+    EXPECT_NE(error_message, "");
+
     EXPECT_TRUE(has_character("legolas", "his own"));
     EXPECT_EQ(files(), whole_account);
 }

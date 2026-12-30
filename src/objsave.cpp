@@ -31,6 +31,7 @@
 #include "structs.h"
 #include "utils.h"
 #include "account_management.h"
+#include "account_management_legacy_conversion.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -289,8 +290,9 @@ bool refresh_account_backed_object_file(const char_data* character)
     if (account::write_linked_character_object_file(".", GET_NAME(character), object_bytes, &error_message))
         return true;
     if (!error_message.empty()) {
+        const std::string redacted_error = account::obfuscate_account_emails_in_error(error_message);
         sprintf(buf1, "SYSERR: failed to refresh account-native object file for %s: %s",
-            GET_NAME(character), error_message.c_str());
+            GET_NAME(character), redacted_error.c_str());
         log(buf1);
     }
     return false;

@@ -2318,8 +2318,12 @@ TEST_F(AccountQuittingTest, AMortalKeepsBothCopiesWhenItsAccountsCannotBeWritten
 {
     ASSERT_NO_FATAL_FAILURE(block(account::account_character_object_path(".", ACCOUNT_NAME, GET_NAME(&m_player)) + ".tmp"));
 
+    testing::internal::CaptureStderr();
     quit();
+    const std::string logged = testing::internal::GetCapturedStderr();
 
+    EXPECT_NE(logged.find("SYSERR: failed to refresh account-native object file"), std::string::npos) << logged;
+    EXPECT_EQ(logged.find("player@example.com"), std::string::npos) << logged;
     expect_quit_was_refused();
     EXPECT_EQ(count_items_in_account(), 2u);
 }

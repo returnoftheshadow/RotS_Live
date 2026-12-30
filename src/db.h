@@ -188,6 +188,9 @@ int delete_exploits_file(const char*);
 void delete_character_file(const struct char_data*);
 // Archives the character file at player_table[index] and clears its index entry.
 void move_char_deleted(int);
+// Whether nothing on disk stands in the way of deleting the character at this index, asked before its
+// connection is closed. Logs the reason when something does.
+bool may_delete_player_character(int index);
 // System deletion (boot-time idle sweep, immortal 'delete'). Unlinks account-linked characters
 // through the account layer so account.json stops listing them; returns false if it declined to
 // delete, in which case the character is left untouched.

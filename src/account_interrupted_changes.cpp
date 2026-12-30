@@ -26,6 +26,9 @@ namespace {
     // line and the new one on its second.
     constexpr const char* RENAME_RECORD_FILE = "character-rename.pending";
 
+    // Ends the report about a change whose files cannot be found safely.
+    constexpr const char* UNSAFE_PATHS = ", and the account's record names files outside its folder. Correct account.json, then start again.";
+
     // A rename in progress.
     struct PendingRename {
         // The name the character has until account.json is saved.
@@ -135,8 +138,14 @@ namespace {
             return;
         }
 
+        const std::string what = "The server stopped while renaming " + rename->old_name + " to " + rename->new_name;
         const bool renamed = account_has_character(account, rename->new_name);
-        if (!renamed && account_has_character(account, rename->old_name) && has_safe_paths(account, rename->old_name)) {
+        if (!renamed && account_has_character(account, rename->old_name)) {
+            if (!has_safe_paths(account, rename->old_name)) {
+                changes.push_back({ rename->old_name, what + UNSAFE_PATHS, false });
+                return;
+            }
+
             const FileReturns returns { {
                 { resolved_exploits_path(account, root_directory, rename->new_name),
                     resolved_exploits_path(account, root_directory, rename->old_name) },
@@ -146,7 +155,6 @@ namespace {
                     resolved_character_path(account, root_directory, rename->old_name) },
             } };
             bool moved = false;
-            const std::string what = "The server stopped while renaming " + rename->old_name + " to " + rename->new_name;
             if (const std::optional<std::string> problem = return_files(returns, &moved)) {
                 changes.push_back({ rename->old_name, what + ", and the files could not be put back: " + *problem + ". Settle that, then remove " + quoted_file_name(record_path) + " or start again.", false });
                 return;
@@ -163,15 +171,20 @@ namespace {
     void undo_delete(const std::string& root_directory, const AccountData& account,
         const std::string& character_name, std::vector<SettledChange>& changes)
     {
-        // An unsafe stored path is refused by everything else that uses the character too.
-        if (!has_safe_paths(account, character_name)) {
-            return;
+        if (!validate_account_owned_character_path(account, character_name, nullptr)) {
+            return; // Reading the character reports it.
         }
 
         const std::string character_path = resolved_character_path(account, root_directory, character_name);
         const std::string pending_character_path = character_path + DELETE_PENDING_SUFFIX;
         // A character that has its own file is whole. Files set aside beside it are leftovers.
         if (!is_file(pending_character_path) || may_exist(character_path)) {
+            return;
+        }
+
+        const std::string what = "The server stopped while deleting " + character_name;
+        if (!has_safe_paths(account, character_name)) {
+            changes.push_back({ character_name, what + UNSAFE_PATHS, false });
             return;
         }
 
@@ -183,7 +196,6 @@ namespace {
             { pending_character_path, character_path },
         } };
         bool moved = false;
-        const std::string what = "The server stopped while deleting " + character_name;
         if (const std::optional<std::string> problem = return_files(returns, &moved)) {
             changes.push_back({ character_name, what + ", and the files could not be put back: " + *problem + ".", false });
             return;
