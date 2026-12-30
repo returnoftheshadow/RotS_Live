@@ -742,7 +742,7 @@ protected:
         descriptor_data* connection = connection_of(name);
         if (connection != nullptr && connection->connected == CON_PLYNG
             && !IS_AFFECTED(connection->character, AFF_WAITING)) {
-            WAIT_STATE_BRIEF(connection->character, 10, 0, 0, 50, AFF_WAITING);
+            (void)WAIT_STATE_BRIEF(connection->character, 10, 0, 0, 50, AFF_WAITING);
         }
     }
 
