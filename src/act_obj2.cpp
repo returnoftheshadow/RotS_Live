@@ -1118,8 +1118,8 @@ ACMD(do_grab)
 }
 
 /* Takes the item in <slot> off <wearer>, into the inventory or, with <to_floor>, onto the floor,
- * and gives the messages for it. Returns false when taking it off freed the wearer (equip_char's
- * poison): the item then lies where the wearer was, who must not be touched again. */
+ * and gives the messages for it. Returns false when taking it off freed the wearer
+ * (unequip_char): the item then lies where the wearer was, who must not be touched again. */
 static bool take_off_item(char_data* wearer, int slot, bool to_floor)
 {
     const int room = wearer->in_room;
@@ -1138,6 +1138,22 @@ static bool take_off_item(char_data* wearer, int slot, bool to_floor)
         obj_to_char(item, wearer);
         act("You stop using $p.", FALSE, wearer, item, 0, TO_CHAR);
         act("$n stops using $p.", TRUE, wearer, item, 0, TO_ROOM);
+    }
+    return true;
+}
+
+/* Takes what hangs on <wearer>'s belt off, for a belt that has come off: into the inventory, or, with
+ * <excess_falls>, onto the floor when there is no room for more. Without it nothing falls, and the
+ * wearer may be in no room. Returns false when that freed the wearer, as take_off_item. */
+bool take_off_items_on_belt(char_data* wearer, bool excess_falls)
+{
+    for (const int belt_slot : { WEAR_BELT_1, WEAR_BELT_2, WEAR_BELT_3 }) {
+        if (wearer->equipment[belt_slot]) {
+            const bool to_floor = excess_falls && IS_CARRYING_N(wearer) >= CAN_CARRY_N(wearer);
+            if (!take_off_item(wearer, belt_slot, to_floor)) {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -1165,16 +1181,8 @@ bool perform_remove(struct char_data* ch, int pos)
         // well.  If there's no room for the removed items, they fall to the
         // ground.
 
-        if (pos == WEAR_WAISTE) {
-            static const int BELT_SLOTS[] = { WEAR_BELT_1, WEAR_BELT_2, WEAR_BELT_3 };
-            for (const int belt_slot : BELT_SLOTS) {
-                if (ch->equipment[belt_slot]) {
-                    const bool to_floor = IS_CARRYING_N(ch) >= CAN_CARRY_N(ch);
-                    if (!take_off_item(ch, belt_slot, to_floor)) {
-                        return false;
-                    }
-                }
-            }
+        if (pos == WEAR_WAISTE && !take_off_items_on_belt(ch, true)) {
+            return false;
         }
 
         //      if (obj->obj_flags.type_flag == ITEM_LIGHT)

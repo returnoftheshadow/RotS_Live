@@ -754,7 +754,8 @@ inline constexpr int DRUNK = 0;
 inline constexpr int FULL = 1;
 inline constexpr int THIRST = 2;
 
-/* Bitvector for 'affected_by' */
+/* Bitvector for 'affected_by'. When a status is added or changes what it does, also update the list
+ * in unsuitable_status.h of those builders should not set, and its name in affected_bits. */
 inline constexpr int AFF_DETECT_HIDDEN = (1 << 0);
 inline constexpr int AFF_INFRARED = (1 << 1);
 inline constexpr int AFF_SNEAK = (1 << 2);
