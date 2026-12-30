@@ -129,6 +129,7 @@ rots_component(
         tests/exploits_json_tests.cpp
         tests/interpre_account_menu_tests.cpp
         tests/login_entry_tests.cpp
+        tests/connection_event_tests.cpp
         tests/msdp_autoexits_bit_tests.cpp
         tests/game_heartbeat_tests.cpp
         tests/command_interpreter_callback_tests.cpp

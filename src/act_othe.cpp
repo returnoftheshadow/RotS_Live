@@ -13,6 +13,7 @@
 #include <array>
 #include <ctype.h>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdio.h>
@@ -655,34 +656,38 @@ ACMD(do_report)
     }
 }
 
-// Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper.
-// Bug: on an unrecognized coin type after a positive number, prints an error then still returns
-// amount (splitting as copper) instead of 0.
+// Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper. An
+// amount too big for an int is the biggest int, which is more than anyone has. Returns 0 after
+// telling character what is wrong when there is no amount or no kind of coin.
 int calculate_gold_amount(char* text, char* argument, const char_data* character)
 {
     char* current_argument = one_argument(argument, text);
 
     int amount = 0;
     if (is_number(text)) {
-        amount = atoi(text);
+        // strtol gives the biggest long for a number that does not fit, where atoi promises nothing.
+        amount = static_cast<int>(
+            std::min<long>(std::strtol(text, nullptr, 10), std::numeric_limits<int>::max()));
         if (amount > 0) {
             one_argument(current_argument, text);
             if (string_func::equals(text, "gold") || string_func::equals(text, "silver") || string_func::equals(text, "copper")) {
                 /* save some strcmp'ing time since only the previous three
                  * arguments could possibly have made it here */
+                long long copper = amount;
                 switch (*text) {
                 case 'g':
-                    amount *= 1000;
+                    copper *= COPP_IN_GOLD;
                     break;
                 case 's':
-                    amount *= 100;
+                    copper *= COPP_IN_SILV;
                     break;
                 case 'c':
-                    amount *= 1;
                     break;
                 }
+                amount = static_cast<int>(std::min<long long>(copper, std::numeric_limits<int>::max()));
             } else {
                 send_to_char("You must specify what type of coin to split.\r\n", character);
+                return 0;
             }
         } else {
             send_to_char("Sorry, you can't do that.\n\r", character);
@@ -1582,8 +1587,8 @@ ACMD(do_wimpy);
 
 ACMD(do_set)
 {
-    char command[50];
-    char arg[250];
+    char command[MAX_INPUT_LENGTH];
+    char arg[MAX_INPUT_LENGTH];
 
     int change_index, tmp2, len;
 

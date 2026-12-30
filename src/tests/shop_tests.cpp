@@ -18,6 +18,8 @@ extern int social_list_top;
 
 void boot_the_shops(FILE* shop_f, const char* filename);
 void shopping_buy(char* arg, struct char_data* ch, struct char_data* keeper, int shop_nr);
+void shopping_sell(char* arg, struct char_data* ch, struct char_data* keeper, int shop_nr);
+void shopping_value(char* arg, struct char_data* ch, struct char_data* keeper, int shop_nr);
 
 namespace {
 
@@ -87,14 +89,16 @@ protected:
         social_list_top = m_saved_social_list_top;
     }
 
-    // Has customer ask the keeper for the stone. The player is on the character list only for the
-    // purchase, because the keeper's tell looks its target up there.
-    void ask_for_the_stone(char_data* customer)
+    // Has customer ask the keeper for the stone.
+    void ask_for_the_stone(char_data* customer) { ask(shopping_buy, customer, "stone"); }
+
+    // Has customer give the keeper one of the shop's orders. The player is on the character list only
+    // meanwhile, because the keeper's tell looks its target up there.
+    void ask(void (*order)(char*, char_data*, char_data*, int), char_data* customer, std::string request)
     {
         m_player.next = character_list;
         character_list = &m_player;
-        char request[] = "stone";
-        shopping_buy(request, customer, m_keeper, 0);
+        order(request.data(), customer, m_keeper, 0);
         character_list = m_player.next;
         m_player.next = nullptr;
     }
@@ -158,6 +162,24 @@ TEST_F(ShopTest, AFollowerWhoCannotPayGetsNoSocialFromTheKeeper)
 
     EXPECT_EQ("", output()) << "the player watching sees nothing";
     EXPECT_EQ(nullptr, follower->carrying);
+}
+
+// The word used to be copied to a space of 100 characters.
+TEST_F(ShopTest, AVeryLongWordIsOnlyAThingNobodyHas)
+{
+    const std::string long_word(MAX_INPUT_LENGTH - 10, 'a');
+    std::string expected_output;
+    struct Order {
+        void (*give)(char*, char_data*, char_data*, int);
+        const char* answer;
+    };
+    for (const Order& order : { Order { shopping_buy, "I have no such thing." },
+             Order { shopping_sell, "You have no such thing." }, Order { shopping_value, "You have no such thing." } }) {
+        ask(order.give, &m_player, long_word);
+
+        expected_output += std::string("Shopkeeper tells you '") + order.answer + "'\n\r";
+        EXPECT_EQ(output(), expected_output);
+    }
 }
 
 } // namespace

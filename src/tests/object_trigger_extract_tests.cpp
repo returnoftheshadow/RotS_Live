@@ -357,9 +357,9 @@ TEST_F(ObjectTriggerTest, ALaterObjectStillReactsWhenAnObjectsScriptRemovesTheOn
     EXPECT_FALSE(output_has("Someone is there."));
 }
 
-/* The stone's enter script moves it from the room into the player's hands: the enter trigger goes
- * on from the stone, as it always has, along the list the stone is now in, the player's. */
-TEST_F(ObjectTriggerTest, EnterFollowsAnObjectThatMovesItselfOut)
+/* The stone's enter script moves it from the room into the player's hands. The enter trigger once
+ * went on from there, along what the player carries, and missed the rest of the room. */
+TEST_F(ObjectTriggerTest, EnterNoLongerFollowsAnObjectThatMovesItselfOut)
 {
     install_scripts({ { SCRIPT_VNUM,
                           { { ON_ENTER,
@@ -375,8 +375,8 @@ TEST_F(ObjectTriggerTest, EnterFollowsAnObjectThatMovesItselfOut)
     call_trigger(ON_ENTER, &world[0], &m_player, 0);
 
     EXPECT_EQ(&m_player, stone->carried_by);
-    EXPECT_TRUE(output_has("[a loaf of bread] stirs.")) << output();
-    EXPECT_FALSE(output_has("[a cloth bag] stirs.")) << output();
+    EXPECT_FALSE(output_has("[a loaf of bread] stirs.")) << output();
+    EXPECT_TRUE(output_has("[a cloth bag] stirs.")) << output();
 }
 
 // A copy never shares its prototype's script state, so freeing it cannot free the prototype's.

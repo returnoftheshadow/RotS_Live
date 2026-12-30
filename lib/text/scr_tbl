@@ -15,7 +15,8 @@ values over a DO_WAIT and from one run to the next, and all
 triggers of the same mob or object share them.  Set the intx
 variables before you test them, and do not count on them
 after a DO_WAIT: ON_DAMAGE can run during the wait and change
-them.  ON_HEAR_SAY and ON_HEAR_YELL replace str1 on each run.
+them.  ON_HEAR_SAY, ON_HEAR_YELL and ON_HEAR_SIGNAL replace
+str1 on each run.
 
 SEE ALSO: COMMANDS TRIGGERS VARIABLES "FLOW CONTROL" RETURN 
 #
@@ -120,8 +121,8 @@ script, then you will need to use a SEND function.
     SET_INT_SUM          ASSIGN_INV          SEND_TO_CHAR
     SET_INT_SUB          ASSIGN_ROOM         SEND_TO_ROOM
     SET_INT_MULT         EQUIP_CHAR          SEND_TO_ROOM_X
-    SET_INT_DIV          GAIN_EXP
-    SET_INT_RANDOM       TELEPORT_CHAR
+    SET_INT_DIV          GAIN_EXP            SIGNAL_CHAR
+    SET_INT_RANDOM       TELEPORT_CHAR       SIGNAL_ROOM
     SET_INT_VALUE        TELEPORT_CHAR_X
     SET_INT_WAR_STATUS   TELEPORT_CHAR_XL
     SET_EXIT_STATE       RAW_KILL
@@ -172,6 +173,7 @@ ON_DAMAGE          mob       ch1 mob, ch2 attacker
                    weapon    ch1 victim, ch2 attacker, ob1 weapon
 ON_HEAR_SAY        mob       ch1 mob, ch2 speaker, str1 text
 ON_HEAR_YELL       mob       same as ON_HEAR_SAY
+ON_HEAR_SIGNAL     mob       ch1 mob, ch2 sender, str1 message
 ON_PATH_END        mob       ch1 mob
 ON_EXAMINE_OBJECT  object    ob1 object, ch1 examiner
 ON_DRINK           object    ob1 object, ch1 drinker
@@ -180,6 +182,8 @@ ON_PULL            object    ob1 lever, ch1 puller
 ON_WEAR            object    ob1 item, ch1 wearer
 
 ON_HEAR_YELL runs on 'say' too; nothing calls it for yells.
+ON_HEAR_SIGNAL runs when a script uses SIGNAL_ROOM or
+SIGNAL_CHAR.
 ON_PATH_END runs when a walker mob finishes its route; see
 MAN SHAPE WALKER.
 
@@ -209,6 +213,22 @@ iables.
 Only rm1 is ever set (by the mob ON_ENTER and ON_BEFORE_ENTER
 triggers); typing rm2 stores rm3.  Use chx.room for rooms.
 
+The variables belong to the one mob or object that owns the
+script.  They are not global: two mobs with the same script each
+have their own int1.  All triggers of one mob share them.
+
+How long they last:
+  int1-3         Kept when the script ends and after DO_WAIT, until
+                 a script changes them.  Set them before you test
+                 them: an old number may still be there.
+  str1           Kept too, until ASSIGN_STR or a trigger that sets
+                 it (such as ON_HEAR_SAY) changes it.
+  All others     Emptied at each new trigger, which then sets its
+                 own, and after DO_WAIT, when only ch1 is set.
+
+None of them are saved: they start empty, or at 0, when the mob or
+object is loaded, or when a zone command gives a mob its script.
+
 For more information on each of these type of variables, see
 the appropriate manual page.
 
@@ -223,12 +243,21 @@ characters.  The chx variables have the following fields:
     chx.room    (Room) The room the character is in.
     chx.level   (READ ONLY Integer) Character's level.
     chx.hit     (Integer) Character's current hit points.
+                A script cannot take anyone below 0, which stuns:
+                they wake up within about a minute.
     chx.race    (READ ONLY Integer) For example, 11 is Uruk-hai.
     chx.exp     (READ ONLY Integer) Character's total exp.
     chx.rank    (READ ONLY Integer) Character's rank.
+    chx.side    (READ ONLY Integer) Side of the character's race:
+                1 light, 2 dark, 3 third side, 4 Easterling, 0 gods.
 
 Fields marked as READ ONLY cannot be set by script
 commands such as SET_INT_VALUE or SET_INT_SUM.
+
+Use chx.side to tell the sides apart, not a range of races:
+    IF_INT_EQUAL ch2.side 1           is ch2 on the light side?
+    IF_INT_EQUAL ch1.side ch2.side    are both on the same side?
+Side 3 is Uruk-lhuth and Haradrim.
 
 SEE ALSO: VARIABLES INTEGERS STRINGS OBJECTS ROOMS
 #
@@ -264,6 +293,11 @@ system.  If you feel like you need to store a decimal val-
 ue, then it is likely that you can do something similar by
 storing a much larger integer and dividing it into a smaller
 value later.
+
+int1, int2 and int3 belong to one mob or object and keep their
+number after the script ends.  To count, add to one of them:
+    SET_INT_SUM int1 int1 1
+See VARIABLES for how long each variable lasts.
 
 SEE ALSO: VARIABLES STRINGS CHARACTERS OBJECTS ROOMS
 #
@@ -330,11 +364,19 @@ Objects:
     ch1   The character who is entering the room.
     rm1 is not set; use ch1.room.
 
+With several scripted mobs in the room, their scripts run one after
+another, in the order the mobs came in.  The mobs after one are
+skipped if its script moves it to another room or, more rarely,
+removes both it and the next mob in line.  To avoid that, put a
+DO_WAIT before such a row: the others then run first.  After the wait
+only ch1, str1 and int1-3 are still set, so the row cannot use ch2 or
+ch3.
+
 Return value:
-  FALSE   The character still enters, but the ON_ENTER scripts of
-          the mobs and objects after this one in the room do not
-          run.
-   TRUE   The other ON_ENTER scripts in the room run as usual.
+  FALSE   Does not keep the character out, but the mobs after this
+          one, and any objects in the room, do not run their
+          ON_ENTER.
+   TRUE   The others run as usual.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST" ON_BEFORE_ENTER
 #
@@ -350,6 +392,12 @@ Variables:
     ch1   The mobile that owns the script.
     ch2   The character who is entering the room.
     rm1   The room that ch2 is entering.
+
+With several scripted mobs in the room, some can be skipped, as in
+ON_ENTER.  One that is skipped cannot stop the character.
+
+Do not use DO_WAIT before a RETURN_FALSE here: the wait lets the
+character in at once.
 
 Return value:
   FALSE   If the script returns FALSE, then the character
@@ -498,9 +546,39 @@ Variables:
 
 A 'say' also runs any ON_HEAR_YELL part of the script.
 
+With several listeners in the room, their scripts run one after
+another, in the order the mobs came in.  The listeners after one do
+not hear the 'say' if its script moves it to another room or, more
+rarely, removes both it and the next mob in line.  To avoid that, put
+a DO_WAIT before such a row: the others then hear it first.  After
+the wait only ch1, str1 and int1-3 are still set, so the row cannot
+use ch2 or ch3.  A signal does not have this problem: see SIGNAL_ROOM.
+
 Return value: ignored.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST"
+#
+ON_HEAR_SIGNAL
+
+When a script signals the mob with SIGNAL_ROOM or SIGNAL_CHAR.  It
+works like ON_HEAR_SAY, but players see and hear nothing, and a
+player's 'say' never sets it off.  Mobs only, not objects.
+
+Variables:
+    ch1    The mob who owns the script
+    ch2    Who the signal is from
+    str1   The signal's message
+
+A mob that is waiting (DO_WAIT, bashed, casting) misses the signal,
+as it misses a 'say'.  It does not get it later.
+
+Do not use DO_WAIT here if the signal can come while another script of
+this mob is still running, such as an answer to a signal it sent.  See
+SIGNAL_ROOM.
+
+Return value: ignored.
+
+SEE ALSO: SIGNAL_ROOM SIGNAL_CHAR ON_HEAR_SAY TRIGGERS "TRIGGER LIST"
 #
 ON_PATH_END
 
@@ -640,7 +718,8 @@ Argument 1:
 Argument 2:
     An obx variable to store the object in, if it is found.
 Argument 3:
-    The room to search: rm1 or a chx.room (e.g. ch1.room).
+    The room to search: a room vnum, rm1 or a chx.room
+    (e.g. 1120 or ch1.room).
 Argument 4:
     An intx variable.  It is set to how many copies lie in
     the room (0 if none).
@@ -662,8 +741,8 @@ SEE ALSO: COMMANDS "COMMAND LIST"
 #
 CHANGE_EXIT_TO
 
-Change the room which an exit leads to.  The room is a
-variable (e.g. ch1.room), the exit is an integer.  See MAN
+Change the room which an exit leads to.  Each room is a typed
+vnum or a variable (e.g. ch1.room), the exit is an integer.  See MAN
 SCRIPT EXITS to see which integers correspond to which
 exits.  The exit must already exist.
 
@@ -672,7 +751,7 @@ Argument 1:
 Argument 2:
     The direction of the exit as an integer.
 Argument 3:
-    The vnum of the room the exit should lead to.
+    The room the exit should lead to.
 
 SEE ALSO: COMMANDS "COMMAND LIST" EXITS
 #
@@ -891,7 +970,8 @@ script must handle this.
 
 
 EXTRACT_OBJ - extracts an object from the game - whether it is carried, in a
-room etc. No message is displayed.
+room etc. No message is displayed, except for a worn belt: what hangs on it
+goes into the wearer's inventory, with the usual "stop using" messages.
 - Parameter: ob1, ob2, ob3 - the object to extract
 
 
@@ -907,8 +987,8 @@ IF_INT_EQUAL - compares one integer with another. If they are equal the next
 command is executed, if not it is skipped. Use BEGIN as the next command to
 mark the beginning of a block of commands and END to mark their end. The
 script will skip the whole block if the integers are not equal.
-- Parameters: two integer VARIABLES (eg int1, ch1.hit, ch1.race...).
-  A typed number stops the script: put it in an intx with SET_INT_VALUE.
+- Parameters: two integers, each a typed number or a variable (eg int1,
+  ch1.hit, ch1.race...).  For example, ch1.level 31.
 
 
 IF_INT_LESS - compares two integers to see if one is less than the other.
@@ -930,7 +1010,7 @@ IF_IS_NPC - if the character is an npc the next command is executed
 
 
 IF_ROOM_SUNLIT - if the room is lit by the sun the next command is executed
-- Parameters: room (ch1.room)
+- Parameters: a room vnum or a room variable (e.g. 1120 or ch1.room)
 
 
 IF_STR_CONTAINS - if a text variable contains the specified text the
@@ -959,29 +1039,31 @@ assign it to an obx variable.  Skipped if ob1 is not set.
 ob1, ob2, ob3 (variable to assign new obj to)
 
 OBJ_FROM_CHAR - removes an object from a character's inventory and puts it into
-"limbo".  Useful for teleporting objects around.
+"limbo".  To move an object, OBJ_TO_CHAR or OBJ_TO_ROOM alone is enough.
 - Parameters: ob1, ob2, ob3 - object to remove
 ch1, ch2, ch3 - which character's inventory to move from
 
 
 OBJ_FROM_ROOM - removes an object from the contents of a room and puts it into
-"limbo".  Useful for teleporting objects around (eg combine this command with
-obj_to_room or obj_to_char to move an object from a room into a character's
-inventory or into another room).
+"limbo".  To move an object, OBJ_TO_ROOM or OBJ_TO_CHAR alone is enough.
 - Parameters: ob1, ob2, ob3 - object to remove
-the room it is in (rm1 or chx.room); nothing happens if the object
+the room it is in (a vnum, rm1 or chx.room); nothing happens if the object
 is not in that room
 
 
-OBJ_TO_CHAR - move an object which -mustn't- be in a character's inventory to
-a character
+OBJ_TO_CHAR - move an object to a character's inventory, from wherever it is:
+a room, someone's inventory or equipment, or a container.  An object is only
+ever in one place, so OBJ_FROM_CHAR or OBJ_FROM_ROOM first is not needed.
+A worn belt brings what hangs on it off too, into the wearer's inventory
+even when that is full; so do OBJ_TO_ROOM, OBJ_FROM_CHAR and EXTRACT_OBJ.
 - Parameters: ob1, ob2, ob3 - object to move
 ch1, ch2, ch3 - which inventory to move to
 
 
-OBJ_TO_ROOM - as obj_to_char except the object is placed in a room's contents
+OBJ_TO_ROOM - as obj_to_char except the object is placed in a room's contents.
+A lit light goes out when it is moved from one room to another.
 - Parameters: ob1, ob2, ob3
-the room (rm1 or chx.room)
+the room (a vnum, rm1 or chx.room)
 
 
 PAGE_ZONE_MAP - sends a zone map (as shaped by an immortal) to a character
@@ -989,6 +1071,9 @@ PAGE_ZONE_MAP - sends a zone map (as shaped by an immortal) to a character
 - Parameters: integer - the number of the zone (room vnum / 100)
 ch1, ch2, ch3 - the character who is to see the map
 
+The rest, RAW_KILL to TELEPORT_CHAR_XL, is in MAN SCRIPT MORE COMMANDS.
+#
+"MORE COMMANDS"
 
 RAW_KILL - kill a mobile or player (corpse is "silent" variety for now)
 - Parameters: ch1, ch2, ch3 (character to be killed)
@@ -1013,12 +1098,12 @@ Any text field to be inserted via %s (optional)
 
 
 SEND_TO_ROOM - send text to room (MESSAGE as for SEND_TO_CHAR)
-- Parameters: the room to send the text to (rm1 or chx.room)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
 Any text field to be inserted via %s (optional)
 
 
 SEND_TO_ROOM_X - send text to room except ch
-- Parameters: the room to send the text to (rm1 or chx.room)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character who is not to receive the text; required)
 Any text field to be inserted via %s (optional)
 
@@ -1026,17 +1111,19 @@ Any text field to be inserted via %s (optional)
 SET_EXIT_STATE - change exits (open, closed, locked) This command sends
 messages to the room(s) concerned and also deals with the "other side" of the
 door as in zone files.
-- Parameters: the room with the exits (rm1 or chx.room), then
+- Parameters: the room with the exits (a vnum, rm1 or chx.room), then
 exit direction (0-5) and exit state (0 open, 1 closed, 2 locked)
 
 SET_INT_SUM - assigns the sum of two integers to an integer. For example, entering as values: ch1.hit ch1.hit int1 will add the value of int1 to ch1.hit; entering ch1.hit ch2.hit ch3.hit will make ch1's hit points equal to the sum of ch2 and ch3 (not very useful... ).
 - Parameters: integers: the int to assign to, and the two integers to sum.
-All three must be variables; a typed number does not work.  The result
-must be int1-3 or chx.hit.
+The two integers can be typed numbers or variables: int1 int1 5 adds 5
+to int1.  The result must be int1-3 or chx.hit.
 
 SET_INT_DIV - as above, except the 2nd integer is divided by the 3rd
 
-SET_INT_RANDOM - as above, except the 1st integer is set to a random number between the 2nd and 3rd
+SET_INT_RANDOM - as above, except the 1st integer is set to a random number
+between the 2nd and 3rd.  For example, int3 1 100 sets int3 to a number from
+1 to 100.
 
 SET_INT_SUB - as above, except the 3rd integer is subtracted from the 2nd
 
@@ -1048,22 +1135,29 @@ when using this command.
 - Parameters: integer variable (int1, int2, int3 or chx.hit; the other
 fields are read only), then the value (a typed number)
 
+Hit points set by a script, here or with the math commands, stop at 0,
+so a script cannot kill this way.  At 0 a character is stunned and
+helpless, and wakes up within about a minute; others can still finish
+them off.  To kill, use RAW_KILL.  Someone who would be dying at 0
+(constitution below 4) stops at 1.
+
 SET_INT_WAR_STATUS - set an integer to the state of the fame war:
 1 if the good side leads, -1 if the evil side leads, 0 if tied.
 
 TELEPORT_CHAR - take a character and its npc followers in the same room and
 move them to another room. NB no messages are sent to the rooms - the script
 must handle messages.
-- Parameters: vnum of room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 
 TELEPORT_CHAR_X - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: vnum of room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 TELEPORT_CHAR_XL - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: chX.room as room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room); the same as
+  TELEPORT_CHAR_X
 ch1, ch2, ch3 (the character to move)
 #
 RESTYLE_OBJ
@@ -1084,6 +1178,61 @@ the line runs, a target outside the family or a missing object does
 nothing and a SCRIPT ERROR is logged; the script carries on.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
+#
+SIGNAL_ROOM
+
+Tells every mob in a room something, without players seeing or
+hearing it.  Each mob there with an ON_HEAR_SIGNAL script runs it.
+Use it where a script would need a helper mob to say a cue.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.  The listeners get this
+    character as ch2.  It need not be in the room, and may be a
+    player.  A mob never hears its own signal.
+Argument 2:
+    The room: a vnum, rm1 or chx.room.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  The listeners get it as str1.
+
+For example, a lever's ON_PULL script could have:
+    SIGNAL_ROOM ch1 1120     message: LEVER_PULLED
+and a mob in room 1120:
+    ON_HEAR_SIGNAL
+    IF_STR_EQUAL str1        text: LEVER_PULLED
+
+The listeners' scripts run at once, before the next row of this
+script.  A mob that is waiting misses the signal.
+
+A listener may signal back while this script is still running.  This
+mob's ON_HEAR_SIGNAL then runs at once, and afterwards this script
+goes on with its own ch, ob, rm and str variables.  int1-3 are shared,
+so the answer can leave a number there.  With DO_SAY this script's
+variables would be lost instead.
+
+Do not use DO_WAIT in an ON_HEAR_SIGNAL that answers a mob back while
+that mob's own script is still running.  The answer would lose its
+str1, and this script could lose its variables or stop at its next
+DO_WAIT.  Put the DO_WAIT in this script instead.
+
+SEE ALSO: SIGNAL_CHAR ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
+#
+SIGNAL_CHAR
+
+As SIGNAL_ROOM, but only one mob gets the signal, wherever it is.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.
+Argument 2:
+    The mob who gets it: ch1, ch2 or ch3.  A player gets nothing.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  To answer a signal, send one to ch2:
+    SIGNAL_CHAR ch1 ch2      message: READY
+
+SEE ALSO: SIGNAL_ROOM ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
 #
 EXAMPLE
 

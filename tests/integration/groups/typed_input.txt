@@ -1,0 +1,1 @@
+how the lines a player types wait and run: the limit on waiting commands and the pause after a clear

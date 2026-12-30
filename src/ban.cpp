@@ -133,7 +133,7 @@ bool ban_site_ok(char* site)
 // all/select/new site ban and saves BAN_FILE.
 ACMD(do_ban)
 {
-    char flag[80], site[80], format[50], *nextchar, *timestr;
+    char flag[MAX_INPUT_LENGTH], site[MAX_INPUT_LENGTH], format[50], *nextchar, *timestr;
     int i;
     struct ban_list_element* ban_node;
 
@@ -227,7 +227,7 @@ ACMD(do_ban)
 // through into the unban logic.
 ACMD(do_unban)
 {
-    char site[80];
+    char site[MAX_INPUT_LENGTH];
     struct ban_list_element *ban_node, *prev_node;
     int found = 0;
 

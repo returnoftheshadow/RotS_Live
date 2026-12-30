@@ -18,6 +18,7 @@
 #include "object_text.h"
 #include "protos.h"
 #include "structs.h"
+#include "unsuitable_status.h"
 #include "utils.h"
 
 extern struct obj_data* obj_proto;
@@ -1166,8 +1167,10 @@ void shape_center_obj(struct char_data* ch, char* arg)
                 tmp = 0;
                 tmp3 = 0;
                 while ((2 == (tmp4 = sscanf(arg + tmp3, " (%d %d) ", &tmp1, &tmp2))) && (tmp < MAX_OBJ_AFFECT)) {
+                    const obj_affected_type old_affect = obj->affected[tmp];
                     obj->affected[tmp].location = tmp1;
                     obj->affected[tmp].modifier = tmp2;
+                    send_to_char(unsuitable_status::item_warning(old_affect, obj->affected[tmp]).c_str(), ch);
                     tmp++;
                     while ((arg[tmp3] != ')') && (arg[tmp3] != 0) && (tmp3 < 255))
                         tmp3++;

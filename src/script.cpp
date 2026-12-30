@@ -10,10 +10,12 @@
 #include <cassert>
 #include <ctype.h>
 #include <fcntl.h>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <utility>
+#include <vector>
 
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
@@ -52,6 +54,7 @@ int perform_drop(struct char_data* ch, struct obj_data* obj, sh_int RDR);
 bool perform_remove(struct char_data* ch, int pos);
 int find_eq_pos(const struct char_data* ch, const struct obj_data* obj, char* arg);
 bool perform_wear(struct char_data* ch, struct obj_data* obj, int where, bool wearall = false);
+bool take_off_items_on_belt(char_data* wearer, bool excess_falls);
 int find_action(const char* arg);
 extern struct index_data* obj_index;
 extern char* get_param_text(int); /* shapescript.cpp */
@@ -69,6 +72,7 @@ static int trigger_object_event(int trigger_type, obj_data* obj, char_data* ch,
     bool& out_object_freed);
 void clear_script_info(info_script* inf);
 int trigger_char_hear(char_data* ch, char_data* speaking, char* text);
+static int run_signal_script(char_data* hearer, char_data* speaker, char* text);
 int trigger_char_damage(char_data* vict, char_data* ch);
 int trigger_object_damage(obj_data* obj, char_data* vict, char_data* ch);
 
@@ -102,12 +106,24 @@ static const char* script_cmd_name(int command)
         return "equip char";
     case SCRIPT_LOAD_MOB:
         return "load mob";
+    case SCRIPT_IF_ROOM_SUNLIT:
+        return "if room sunlit";
     case SCRIPT_LOAD_OBJ:
         return "load obj";
+    case SCRIPT_OBJ_FROM_ROOM:
+        return "obj from room";
+    case SCRIPT_OBJ_TO_ROOM:
+        return "obj to room";
     case SCRIPT_RESTYLE_OBJ:
         return "restyle obj";
+    case SCRIPT_SEND_TO_ROOM:
+        return "send to room";
+    case SCRIPT_SEND_TO_ROOM_X:
+        return "send to room x";
     case SCRIPT_SET_EXIT_STATE:
         return "set exit state";
+    case SCRIPT_SIGNAL_ROOM:
+        return "signal room";
     case SCRIPT_TELEPORT_CHAR:
         return "teleport";
     case SCRIPT_TELEPORT_CHAR_X:
@@ -232,6 +248,10 @@ void check_script_vnums(int script_index, char_data* to)
 
     for (cmd = script_table[script_index].script; cmd; cmd = cmd->next) {
         check_script_ranges(script_index, cmd, to);
+        const int room_field = script_room_field(cmd->command_type);
+        if (room_field >= 0 && is_script_typed_room(cmd->param[room_field]) && real_room(cmd->param[room_field]) < 0) {
+            report_script_vnum(script_index, cmd, SREF_ROOM, cmd->param[room_field], to);
+        }
         switch (cmd->command_type) {
         case SCRIPT_LOAD_MOB:
             first = last = 0;
@@ -270,6 +290,9 @@ void check_script_vnums(int script_index, char_data* to)
         for (p = first; p <= last; p++) {
             if (!(v = cmd->param[p]))
                 continue;
+            if (kind == SREF_ROOM && is_script_room_variable(v)) {
+                continue; /* read when the line runs */
+            }
             found = (kind == SREF_MOB) ? real_mobile(v)
                 : (kind == SREF_OBJ)   ? real_object(v)
                                        : real_room(v);
@@ -319,6 +342,73 @@ bool report_script_negative_room(void)
         script_no, running_script_cmd->number);
     mudlog(errbuf, NRM, LEVEL_AREAGOD, TRUE);
     return true;
+}
+
+/* Whether <cmd> names <room_code> as its room, or as the room it leads an exit to. */
+static bool uses_room(const script_data* cmd, int room_code)
+{
+    switch (cmd->command_type) {
+    case SCRIPT_TELEPORT_CHAR:
+    case SCRIPT_TELEPORT_CHAR_X:
+        return cmd->param[0] == room_code;
+    case SCRIPT_CHANGE_EXIT_TO:
+        return cmd->param[0] == room_code || cmd->param[2] == room_code;
+    default:
+        break;
+    }
+    const int room_field = script_room_field(cmd->command_type);
+    return room_field >= 0 && cmd->param[room_field] == room_code;
+}
+
+static bool is_script_trigger(int command_type)
+{
+    return command_type >= ON_ENTER && command_type <= ON_HEAR_SIGNAL;
+}
+
+void warn_of_unplaced_mob_rooms(int script_index, const char_data* to)
+{
+    /* What the rows read so far say about chN. */
+    struct loaded_mob {
+        // LOAD_MOB made it and no row has placed it since.
+        bool is_unplaced = false;
+        // How many blocks deep the LOAD_MOB row is; the end of its block ends what is known.
+        int depth = 0;
+    };
+    constexpr int CHARACTER_COUNT = 3;
+    constexpr int CHARACTER_CODES[CHARACTER_COUNT] = { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2, SCRIPT_PARAM_CH3 };
+    constexpr int ROOM_CODES[CHARACTER_COUNT] = { SCRIPT_PARAM_CH1_ROOM, SCRIPT_PARAM_CH2_ROOM, SCRIPT_PARAM_CH3_ROOM };
+    loaded_mob mobs[CHARACTER_COUNT];
+    int depth = 0;
+
+    for (const script_data* cmd = script_table[script_index].script; cmd; cmd = cmd->next) {
+        const int command = cmd->command_type;
+        const bool is_teleport = command == SCRIPT_TELEPORT_CHAR || command == SCRIPT_TELEPORT_CHAR_X
+            || command == SCRIPT_TELEPORT_CHAR_XL;
+        const bool ends_block = command == SCRIPT_END || command == SCRIPT_END_ELSE_BEGIN;
+        for (int character = 0; character < CHARACTER_COUNT; ++character) {
+            loaded_mob& mob = mobs[character];
+            if (mob.is_unplaced && uses_room(cmd, ROOM_CODES[character])) {
+                vsend_to_char(to,
+                    "Warning: script #%d, line %d uses ch%d.room, but no line before it has\n\r"
+                    "put the mob loaded into ch%d in a room.\n\r",
+                    script_table[script_index].number, cmd->number, character + 1, character + 1);
+                mob.is_unplaced = false;
+            }
+            if (is_script_trigger(command) || (ends_block && mob.depth == depth)
+                || (is_teleport && cmd->param[1] == CHARACTER_CODES[character])) {
+                mob.is_unplaced = false;
+            }
+            if (command == SCRIPT_LOAD_MOB && cmd->param[1] == CHARACTER_CODES[character]) {
+                mob.is_unplaced = true;
+                mob.depth = depth;
+            }
+        }
+        if (command == SCRIPT_BEGIN) {
+            ++depth;
+        } else if (command == SCRIPT_END && depth > 0) {
+            --depth;
+        }
+    }
 }
 
 // Runs check_script_vnums() across every script loaded in script_table.
@@ -472,6 +562,17 @@ public:
         return true;
     }
 
+    // Whether a script is running with <state>.
+    static bool is_running_with(const info_script* state)
+    {
+        for (const running_script_frame* frame = innermost; frame; frame = frame->m_enclosing) {
+            if (frame->m_state == state) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Empties every running script's ob1-ob3 that names <object>.
     static void forget(const obj_data* object)
     {
@@ -519,7 +620,7 @@ private:
 
 // A subject's script state ready for one trigger run: created on first use and emptied of what
 // a run starts without (clear_script_info). A trigger set off while the subject's script runs
-// shares this state with that run.
+// shares this state with that run, unless a separate_answer_state keeps them apart.
 class trigger_state {
 public:
     // <in_out_own_state> is the subject's script_info. <index> is the script's place in
@@ -562,6 +663,68 @@ static void release_script_state(info_script*& in_out_state)
     }
     in_out_state = nullptr;
 }
+
+namespace {
+
+// While it lives, a mob in the middle of a script has a second script state for what it hears
+// meanwhile; the first script then goes on with its own ch1-ch3, ob1-ob3, rm1-rm3 and str1-str3.
+// The running script's frame still empties any of them that is freed (running_script_frame::forget).
+// int1-int3 belong to the mob, not to a run, so both see them.
+// The mob has one place to resume at, so only one of the two may use DO_WAIT, and a paused answer
+// has no str1 of its own when it goes on. The help tells builders to wait in the first script only.
+// Does nothing for a mob that is not in the middle of a script.
+class separate_answer_state {
+public:
+    explicit separate_answer_state(char_data& character)
+        : m_character(character)
+        , m_character_watch(&character)
+    {
+        info_script* const own_state = character.specials.script_info;
+        if (!own_state || !running_script_frame::is_running_with(own_state)) {
+            return;
+        }
+        m_interrupted = own_state;
+        CREATE1(character.specials.script_info, info_script);
+        carry_over(*m_interrupted, *character.specials.script_info);
+    }
+
+    ~separate_answer_state()
+    {
+        if (!m_interrupted) {
+            return;
+        }
+        if (m_character_watch.freed()) {
+            // Freeing the character released only the second state.
+            release_script_state(m_interrupted);
+            return;
+        }
+        info_script*& current_state = m_character.specials.script_info;
+        if (current_state) {
+            carry_over(*current_state, *m_interrupted);
+            release_script_state(current_state);
+        }
+        current_state = m_interrupted;
+    }
+
+    separate_answer_state(const separate_answer_state&) = delete;
+    separate_answer_state& operator=(const separate_answer_state&) = delete;
+
+private:
+    // Copies what the two runs share: int1-int3, and the row a DO_WAIT goes on from.
+    static void carry_over(const info_script& from, info_script& to)
+    {
+        std::copy(std::begin(from.ints), std::end(from.ints), std::begin(to.ints));
+        to.next_command = from.next_command;
+    }
+
+    // The mob; not used once m_character_watch reports it freed.
+    char_data& m_character;
+    freed_watch m_character_watch;
+    // The state of the script the mob was in the middle of, or null if it was in none.
+    info_script* m_interrupted = nullptr;
+};
+
+} // namespace
 
 void note_object_freed(obj_data* object)
 {
@@ -730,6 +893,80 @@ bool is_restyle_target_param(int param)
     return false;
 }
 
+bool is_script_number_variable(int param)
+{
+    switch (param) {
+    case SCRIPT_PARAM_INT1:
+    case SCRIPT_PARAM_INT2:
+    case SCRIPT_PARAM_INT3:
+    case SCRIPT_PARAM_CH1_HIT:
+    case SCRIPT_PARAM_CH2_HIT:
+    case SCRIPT_PARAM_CH3_HIT:
+    case SCRIPT_PARAM_CH1_LEVEL:
+    case SCRIPT_PARAM_CH2_LEVEL:
+    case SCRIPT_PARAM_CH3_LEVEL:
+    case SCRIPT_PARAM_CH1_RACE:
+    case SCRIPT_PARAM_CH2_RACE:
+    case SCRIPT_PARAM_CH3_RACE:
+    case SCRIPT_PARAM_CH1_EXP:
+    case SCRIPT_PARAM_CH2_EXP:
+    case SCRIPT_PARAM_CH3_EXP:
+    case SCRIPT_PARAM_CH1_RANK:
+    case SCRIPT_PARAM_CH2_RANK:
+    case SCRIPT_PARAM_CH3_RANK:
+    case SCRIPT_PARAM_CH1_SIDE:
+    case SCRIPT_PARAM_CH2_SIDE:
+    case SCRIPT_PARAM_CH3_SIDE:
+    case SCRIPT_PARAM_OB1_VNUM:
+    case SCRIPT_PARAM_OB2_VNUM:
+    case SCRIPT_PARAM_OB3_VNUM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool is_script_room_variable(int param)
+{
+    switch (param) {
+    case SCRIPT_PARAM_RM1:
+    case SCRIPT_PARAM_RM2:
+    case SCRIPT_PARAM_RM3:
+    case SCRIPT_PARAM_CH1_ROOM:
+    case SCRIPT_PARAM_CH2_ROOM:
+    case SCRIPT_PARAM_CH3_ROOM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool is_script_typed_room(int param)
+{
+    return param > 0 && !get_param_text(param);
+}
+
+int script_room_field(int command_type)
+{
+    switch (command_type) {
+    case SCRIPT_SEND_TO_ROOM:
+    case SCRIPT_SEND_TO_ROOM_X:
+    case SCRIPT_CHANGE_EXIT_TO:
+    case SCRIPT_IF_ROOM_SUNLIT:
+    case SCRIPT_TELEPORT_CHAR_XL:
+        return 0;
+    case SCRIPT_OBJ_TO_ROOM:
+    case SCRIPT_OBJ_FROM_ROOM:
+    case SCRIPT_SIGNAL_ROOM:
+        return 1;
+    case SCRIPT_ASSIGN_ROOM:
+    case SCRIPT_SET_EXIT_STATE:
+        return 2;
+    default:
+        return -1;
+    }
+}
+
 /*
  * Return 0 if the script is not allowed to write to the
  * integer param.  For writable integer params, return 1.
@@ -744,6 +981,9 @@ int is_int_param_writable(int param)
     case SCRIPT_PARAM_CH1_RANK:
     case SCRIPT_PARAM_CH2_RANK:
     case SCRIPT_PARAM_CH3_RANK:
+    case SCRIPT_PARAM_CH1_SIDE:
+    case SCRIPT_PARAM_CH2_SIDE:
+    case SCRIPT_PARAM_CH3_SIDE:
     case SCRIPT_PARAM_CH1_RACE:
     case SCRIPT_PARAM_CH2_RACE:
     case SCRIPT_PARAM_CH3_RACE:
@@ -759,16 +999,21 @@ int is_int_param_writable(int param)
     }
 }
 
-/*
- * A script may write directly into a character's hit points via
- * SET_INT_VALUE (chX.hit), bypassing update_pos()/normal death
- * processing entirely.  Clamp to a range far beyond any real
- * character's hit points but well inside int range, so downstream
- * code that scales GET_HIT() (e.g. report_char_health(), add_prompt())
- * can't be handed a pathological value.
- */
-static const int MIN_SCRIPT_HIT_VALUE = -1000000;
-static const int MAX_SCRIPT_HIT_VALUE = 1000000;
+/* The most hit points a script may write: far beyond any real character's but well inside int
+ * range, so code that scales GET_HIT() (report_char_health(), add_prompt()) never gets a
+ * pathological value. */
+static constexpr int MAX_SCRIPT_HIT_VALUE = 1000000;
+
+/* <hit>, kept to what a script may write as <character>'s hit points. A script's write skips the
+ * game's own death, so it must not kill: it stops at 0, which only stuns, or at 1 for someone
+ * whose constitution is so low that update_pos() counts 0 as dying. A character already below that
+ * is not healed up to it, but goes no lower. RAW_KILL is how a script kills. */
+static int allowed_script_hit(const char_data& character, int hit)
+{
+    const bool is_dying_at_zero = 0 <= -GET_CON(&character) / 4;
+    const int lowest_hit = is_dying_at_zero ? 1 : 0;
+    return std::clamp(hit, std::min(GET_HIT(&character), lowest_hit), MAX_SCRIPT_HIT_VALUE);
+}
 
 /*
  * Set dest to val if dest is a valid destination.  dest
@@ -790,21 +1035,21 @@ void set_int_value(struct info_script* info, int param, int val)
 
         switch (param) {
         case SCRIPT_PARAM_CH1_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[0];
             break;
         case SCRIPT_PARAM_CH2_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[1];
             break;
         case SCRIPT_PARAM_CH3_HIT:
-            val = std::max(MIN_SCRIPT_HIT_VALUE, std::min(val, MAX_SCRIPT_HIT_VALUE));
             affected_ch = info->ch[2];
             break;
         default:
             break;
         }
 
+        if (affected_ch) {
+            val = allowed_script_hit(*affected_ch, val);
+        }
         *x = val;
 
         // Resync position only when hit drops to <= 0 or when healing a character stuck in
@@ -832,28 +1077,28 @@ void op_error(const struct info_script* info, int command)
 
 /*
  * Return the value of the binary operation denoted by
- * command on a and b.  I.e., if command is MULT, then
- * return a * b.
+ * command on first and second.  I.e., if command is MULT, then
+ * return first * second.
  */
-int int_binary_op(const struct info_script* info, int command, const int* a, const int* b)
+static int int_binary_op(const struct info_script* info, int command, int first, int second)
 {
     switch (command) {
     case SCRIPT_SET_INT_SUM:
-        return *a + *b;
+        return first + second;
     case SCRIPT_SET_INT_SUB:
-        return *a - *b;
+        return first - second;
     case SCRIPT_SET_INT_MULT:
-        return *a * *b;
+        return first * second;
     case SCRIPT_SET_INT_DIV:
-        if (*b != 0)
-            return *a / *b;
+        if (second != 0)
+            return first / second;
         else {
             vmudlog(BRF, "Script #%d tried to divide by 0.",
                 script_table[info->index].number);
             return 0;
         }
     case SCRIPT_SET_INT_RANDOM:
-        return number(*a, *b);
+        return number(first, second);
     default:
         op_error(info, command);
     }
@@ -880,8 +1125,27 @@ int int_0ary_op(const struct info_script* info, int command)
     return 0;
 }
 
-// Resolves an integer script parameter (chN stats/rank, int1-3, obN.vnum) to a pointer, or
-// nullptr if unset/invalid. Rank queries return a pointer to a function-local static int.
+/* The SCRIPT_SIDE_ number of a character's race. The RACE_ tests are the ones other_side() uses,
+ * asked in its order: Easterlings and the third side also count as RACE_EVIL. */
+static int script_side(const char_data& character)
+{
+    if (RACE_EAST(&character)) {
+        return SCRIPT_SIDE_EASTERLING;
+    }
+    if (RACE_MAGI(&character)) {
+        return SCRIPT_SIDE_THIRD;
+    }
+    if (RACE_EVIL(&character)) {
+        return SCRIPT_SIDE_DARK;
+    }
+    if (RACE_GOOD(&character)) {
+        return SCRIPT_SIDE_LIGHT;
+    }
+    return SCRIPT_SIDE_NONE;
+}
+
+// Resolves an integer script parameter (chN stats/rank/side, int1-3, obN.vnum) to a pointer, or
+// nullptr if unset/invalid. Rank and side queries return a pointer to a function-local static int.
 int* get_int_param(int param, info_script* info)
 {
     /* XXX: Dummy so that we can return something.  VERY thread unsafe */
@@ -981,6 +1245,24 @@ int* get_int_param(int param, info_script* info)
         if (r != PKILL_UNRANKED)
             ++r;
         return &r;
+    case SCRIPT_PARAM_CH1_SIDE:
+        if (!info->ch[0]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[0]);
+        return &r;
+    case SCRIPT_PARAM_CH2_SIDE:
+        if (!info->ch[1]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[1]);
+        return &r;
+    case SCRIPT_PARAM_CH3_SIDE:
+        if (!info->ch[2]) {
+            return nullptr;
+        }
+        r = script_side(*info->ch[2]);
+        return &r;
 
     case SCRIPT_PARAM_INT1:
         return &info->ints[0];
@@ -1011,6 +1293,21 @@ int* get_int_param(int param, info_script* info)
 
     // We shouldn't get here.
     return NULL;
+}
+
+/* The number a field that takes a variable or a typed number stands for; nothing when the field is
+ * empty, or its variable is not a number or belongs to a character or object that is not set. Only
+ * for reading: a result is written with set_int_value, which knows no typed numbers. */
+static std::optional<int> read_script_number(int param, info_script* info)
+{
+    if (is_script_typed_number(param)) {
+        return param - SCRIPT_NUMBER_BASE;
+    }
+    const int* const variable = get_int_param(param, info);
+    if (!variable) {
+        return std::nullopt;
+    }
+    return *variable;
 }
 
 // Stores obj into info->ob[0..2] according to param (SCRIPT_PARAM_OB1..OB3).
@@ -1059,9 +1356,31 @@ char_data* get_char_param(int param, const info_script* info)
     }
 }
 
-// Resolves a room parameter (rm1-3 or ch1-3.room) from info, or nullptr if unset/invalid.
-// Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking
-// in_room >= 0; world[NOWHERE] logs and falls back to room 0.
+/* The character whose room <param> names (chN.room), or null when it names none or chN is not set. */
+static const char_data* character_of_room_param(int param, const info_script* info)
+{
+    switch (param) {
+    case SCRIPT_PARAM_CH1_ROOM:
+        return info->ch[0];
+    case SCRIPT_PARAM_CH2_ROOM:
+        return info->ch[1];
+    case SCRIPT_PARAM_CH3_ROOM:
+        return info->ch[2];
+    default:
+        return nullptr;
+    }
+}
+
+/* Whether <param> is the room of a character who is in none, such as a mob LOAD_MOB made that no row
+ * has placed yet. world[] would give the first room in the world for it. */
+static bool names_room_of_someone_in_none(int param, const info_script* info)
+{
+    const char_data* const character = character_of_room_param(param, info);
+    return character && character->in_room == NOWHERE;
+}
+
+/* The room at <param>: a room variable or a typed vnum, or null when there is no such room. A typed
+ * room that does not exist, and the room of someone in none, are reported here. */
 room_data* get_room_param(int param, const info_script* info)
 {
     switch (param) {
@@ -1071,25 +1390,57 @@ room_data* get_room_param(int param, const info_script* info)
         return info->rm[1];
     case SCRIPT_PARAM_RM3:
         return info->rm[2];
-
-    case SCRIPT_PARAM_CH1_ROOM:
-        if (info->ch[0])
-            return &world[info->ch[0]->in_room];
-        else
-            return 0;
-    case SCRIPT_PARAM_CH2_ROOM:
-        if (info->ch[1])
-            return &world[info->ch[1]->in_room];
-        else
-            return 0;
-    case SCRIPT_PARAM_CH3_ROOM:
-        if (info->ch[2])
-            return &world[info->ch[2]->in_room];
-        else
-            return 0;
     default:
-        return 0;
+        break;
     }
+
+    if (names_room_of_someone_in_none(param, info)) {
+        if (running_script_cmd) {
+            report_script_no_room(running_script_index, running_script_cmd);
+        }
+        return nullptr;
+    }
+    if (const char_data* const character = character_of_room_param(param, info)) {
+        return &world[character->in_room];
+    }
+    if (is_script_typed_room(param)) {
+        const int room = real_room(param);
+        if (room >= 0) {
+            return &world[room];
+        }
+        if (running_script_cmd) {
+            report_script_vnum(running_script_index, running_script_cmd, SREF_ROOM, param, 0);
+        }
+    }
+    return nullptr;
+}
+
+/* Reports a row whose room at <param> get_room_param did not find, unless it has done so itself. */
+static void report_room_not_found(int param, const info_script* info, const script_data* cmd)
+{
+    if (!is_script_typed_room(param) && !names_room_of_someone_in_none(param, info)) {
+        report_script_no_room(info->index, cmd);
+    }
+}
+
+/* The place in world[] of the room a line moves someone, or leads an exit, to: a typed vnum or a
+ * room variable. NOWHERE, with the line reported, when there is no such room. */
+static int script_destination_room(int param, const info_script* info, const script_data* cmd)
+{
+    if (is_script_room_variable(param)) {
+        const room_data* const room = get_room_param(param, info);
+        if (!room) {
+            report_room_not_found(param, info, cmd);
+            return NOWHERE;
+        }
+        return real_room(room->number);
+    }
+    const int room = real_room(param);
+    if (room < 0) {
+        report_script_vnum(info->index, cmd, SREF_ROOM, param, 0);
+        return NOWHERE;
+    }
+    return room;
 }
 
 // Returns info->ob[0..2] for SCRIPT_PARAM_OB1..OB3, or nullptr otherwise.
@@ -1202,6 +1553,10 @@ int call_trigger(int trigger_type, void* subject, void* subject2, void* subject3
         return_value = trigger_char_hear((char_data*)subject, (char_data*)subject2, (char*)subject3);
         break;
 
+    case ON_HEAR_SIGNAL:
+        return_value = run_signal_script((char_data*)subject, (char_data*)subject2, (char*)subject3);
+        break;
+
     case ON_RECEIVE:
         return_value = trigger_char_receive((char_data*)subject, (char_data*)subject2, (obj_data*)subject3);
         break;
@@ -1261,20 +1616,120 @@ obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
     return nullptr;
 }
 
+/* Remembers who has had their turn in a walk over a room's people, so that nobody has two: a
+ * script can send someone who has run to the end of the list, and mobs that do so to each other
+ * once kept the walk going for ever. For each person with a script, ask has_run, make a turn, set
+ * off the trigger, and let the turn go out of scope. Pass over everyone else first: they have
+ * nothing to run, and in a crowd looking them up takes far longer than the walk. */
+class people_turns {
+public:
+    /* Notes that <person> has run, and forgets whoever is freed until the turn ends: someone made
+     * later at the same address has not run. */
+    class turn {
+    public:
+        turn(people_turns& turns, const char_data* person)
+            : m_turns(turns)
+        {
+            m_turns.m_have_run.push_back(person);
+        }
+
+        ~turn()
+        {
+            std::vector<const char_data*>& have_run = m_turns.m_have_run;
+            have_run.erase(std::remove_if(have_run.begin(), have_run.end(),
+                               [this](const char_data* person) { return m_freed.contains(person); }),
+                have_run.end());
+        }
+
+        turn(const turn&) = delete;
+        turn& operator=(const turn&) = delete;
+
+    private:
+        people_turns& m_turns;
+        // What the trigger frees.
+        freed_log m_freed;
+    };
+
+    bool has_run(const char_data* person) const
+    {
+        return std::find(m_have_run.begin(), m_have_run.end(), person) != m_have_run.end();
+    }
+
+private:
+    // Compared by address, never read.
+    std::vector<const char_data*> m_have_run;
+};
+
+/* Sets off ON_HEAR_SIGNAL once on each mob that is in <room> now, but <sender>, as long as it is
+ * still there when its turn comes: a script before it may have moved or freed it. */
+static void trigger_room_signal(room_data& room, char_data* sender, char* text)
+{
+    std::vector<char_data*> listeners;
+    for (char_data* person = room.people; person; person = person->next_in_room) {
+        // Someone without a script has nothing to run.
+        if (IS_NPC(person) && person != sender && person->specials.script_number) {
+            listeners.push_back(person);
+        }
+    }
+
+    freed_watch sender_watch(sender);
+    // A mob made since then can have the address of one that was here.
+    freed_log freed_since;
+    for (char_data* const listener : listeners) {
+        // Only compared, never read, until it is found in the room.
+        if (freed_since.contains(listener) || !is_on_people_list(room.people, listener)) {
+            continue;
+        }
+        call_trigger(ON_HEAR_SIGNAL, listener, sender_watch.freed() ? nullptr : sender, text);
+    }
+}
+
+void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text)
+{
+    if (trigger_type == ON_HEAR_SIGNAL) {
+        trigger_room_signal(room, speaker, text);
+        return;
+    }
+
+    freed_watch speaker_watch(speaker);
+    people_turns turns;
+    char_data* listener = room.people;
+    while (listener) {
+        char_data* const following = listener->next_in_room;
+        if (!IS_NPC(listener) || listener == speaker || !listener->specials.script_number
+            || turns.has_run(listener)) {
+            listener = following;
+            continue;
+        }
+
+        const people_turns::turn listener_turn(turns, listener);
+        freed_watch listener_watch(listener);
+        call_trigger(trigger_type, listener, speaker, text);
+        /* A listener's script can remove the speaker: the rest still hear the words, from
+         * nobody, and so does a mob made at the speaker's address. */
+        if (speaker_watch.freed()) {
+            speaker = nullptr;
+        }
+        listener = next_person_after_trigger(room, listener, listener_watch.freed(), following);
+    }
+}
+
 /* Sets off <trigger_type> (ON_BEFORE_ENTER or ON_ENTER) on each of <room>'s people but
  * <entering>, the one entering, until a script returns false, and returns 0 if one did, else 1.
  * Once <entering_watch> (on entering) reports it freed, the rest are told nobody is entering. */
 static int trigger_room_people(int trigger_type, room_data& room, char_data* entering,
     const freed_watch& entering_watch)
 {
+    people_turns turns;
     char_data* person = room.people;
     while (person) {
         char_data* following = person->next_in_room;
-        if (person == entering) {
+        if (person == entering || !person->specials.script_number || turns.has_run(person)) {
             person = following;
             continue;
         }
 
+        const people_turns::turn person_turn(turns, person);
         freed_watch person_watch(person);
         int script_result;
         if (trigger_type == ON_BEFORE_ENTER) {
@@ -1293,8 +1748,8 @@ static int trigger_room_people(int trigger_type, room_data& room, char_data* ent
     return 1;
 }
 
-/* Sets off ON_ENTER on each of <room>'s contents, with <entering> entering, until a script
- * returns false, and returns 0 if one did, else 1. Once <entering_watch> (on entering) reports it
+/* Sets off ON_ENTER once on each object that is in <room> now, as long as it is still there when
+ * its turn comes, with <entering> entering, until a script returns false, and returns 0 if one did, else 1. Once <entering_watch> (on entering) reports it
  * freed, the rest are told nobody is entering. */
 static int trigger_room_contents(room_data& room, char_data* entering,
     const freed_watch& entering_watch)
@@ -1302,18 +1757,28 @@ static int trigger_room_contents(room_data& room, char_data* entering,
     if (entering_watch.freed()) {
         entering = nullptr;
     }
-    obj_data* object = room.contents;
-    while (object) {
-        obj_data* following = object->next_content;
+    /* A script can move its object, even back to the top of this list, so the list is not followed
+     * while scripts run. */
+    std::vector<obj_data*> scripted_objects;
+    for (obj_data* object = room.contents; object; object = object->next_content) {
+        if (object->obj_flags.script_number) {
+            scripted_objects.push_back(object);
+        }
+    }
+    // An object made since then can have the address of one that was here.
+    freed_log freed_since;
+    for (obj_data* const object : scripted_objects) {
+        // Only compared, never read, until it is found in the room.
+        if (freed_since.contains(object) || !is_on_content_list(room.contents, object)) {
+            continue;
+        }
         bool object_freed = false;
-        const int script_result = trigger_object_event(ON_ENTER, object, entering, object_freed);
-        if (!script_result) {
+        if (!trigger_object_event(ON_ENTER, object, entering, object_freed)) {
             return 0;
         }
         if (entering_watch.freed()) {
             entering = nullptr;
         }
-        object = next_content_after_trigger(room, object, object_freed, following);
     }
     return 1;
 }
@@ -1487,6 +1952,64 @@ static void report_refused_run(const info_script* info, const char* reason)
     log(error_message);
 }
 
+static bool is_worn_belt(const obj_data& object)
+{
+    return object.carried_by && object.carried_by->equipment[WEAR_WAISTE] == &object;
+}
+
+/* Takes <object> from whoever carries or wears it. A worn belt brings what hangs on it off too, as for
+ * the remove command, but always into the wearer's inventory, however full it is. */
+static void take_object_from_carrier(obj_data& object)
+{
+    char_data& carrier = *object.carried_by;
+    const bool was_worn_belt = is_worn_belt(object);
+    obj_from_char(&object);
+    if (was_worn_belt) {
+        take_off_items_on_belt(&carrier, false);
+    }
+}
+
+/* Takes <object> out of the room, inventory, equipment or container it is in, if any, so that it is
+ * nowhere. */
+static void take_object_out(obj_data& object)
+{
+    if (object.in_room != NOWHERE) {
+        obj_from_room(&object);
+    } else if (object.carried_by) {
+        take_object_from_carrier(object);
+    } else if (object.in_obj) {
+        const obj_data* outermost = object.in_obj;
+        while (outermost->in_obj) {
+            outermost = outermost->in_obj;
+        }
+        // Without a new save, a crash would give the owner the item back.
+        if (outermost->carried_by && !IS_NPC(outermost->carried_by)) {
+            SET_BIT(PLR_FLAGS(outermost->carried_by), PLR_CRASH);
+        }
+        obj_from_obj(&object);
+    }
+}
+
+/* OBJ_TO_ROOM: moves <object> from wherever it is to the room at <room> in world[]. */
+static void move_object_to_room(obj_data& object, int room)
+{
+    if (object.in_room == room) {
+        return;
+    }
+    take_object_out(object);
+    obj_to_room(&object, room);
+}
+
+/* OBJ_TO_CHAR: moves <object> from wherever it is to <receiver>'s inventory. */
+static void move_object_to_char(obj_data& object, char_data& receiver)
+{
+    if (object.carried_by == &receiver && is_on_content_list(receiver.carrying, &object)) {
+        return;
+    }
+    take_object_out(object);
+    obj_to_char(&object, &receiver);
+}
+
 // What the event does when its script is refused by MAX_SCRIPT_NESTING or
 // MAX_SCRIPT_RUNS_PER_EVENT.
 enum class RefusedScriptOutcome { EVENT_GOES_AHEAD, EVENT_STOPS };
@@ -1502,8 +2025,6 @@ static int run_script(struct info_script* info, struct script_data* position,
     int exit = FALSE;
     int x;
     int* ptrint;
-    int* ptrint2;
-    int* ptrint3;
     script_data* curr;
     char** wtxt = NULL;
     char* txt1 = 0;
@@ -1687,9 +2208,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_CHANGE_EXIT_TO:
             if (curr->param[0] && curr->param[2]) {
                 tmprm = get_room_param(curr->param[0], info);
-                tmpint = real_room(curr->param[2]);
-                if (tmpint == NOWHERE)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[2], 0);
+                tmpint = script_destination_room(curr->param[2], info, curr);
                 if (tmprm && (tmpint != NOWHERE)) {
                     /* The old check (-1 < dir < 6) was always true, and a
                      * missing exit is a null pointer: either one crashed. */
@@ -1922,8 +2441,13 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_EXTRACT_OBJ:
             if (curr->param[0]) {
                 tmpobj = get_obj_param(curr->param[0], info);
-                if (tmpobj)
+                if (tmpobj) {
+                    if (is_worn_belt(*tmpobj)) {
+                        // What hangs on it stays with the wearer.
+                        take_object_from_carrier(*tmpobj);
+                    }
                     extract_obj(tmpobj);
+                }
                 tmpobj = 0;
                 assign_obj_param(curr->param[0], info, tmpobj);
             }
@@ -1956,12 +2480,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_EQUAL:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint == *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left == *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -1981,12 +2503,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_LESS:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint < *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left < *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -2006,12 +2526,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_IF_INT_GREATER:
             if (curr->param[0] && curr->param[1]) {
-                ptrint = 0;
-                ptrint2 = 0;
-                ptrint = get_int_param(curr->param[0], info);
-                ptrint2 = get_int_param(curr->param[1], info);
-                if (ptrint && ptrint2) {
-                    if (*ptrint > *ptrint2) {
+                const std::optional<int> left = read_script_number(curr->param[0], info);
+                const std::optional<int> right = read_script_number(curr->param[1], info);
+                if (left && right) {
+                    if (*left > *right) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {
@@ -2187,8 +2705,6 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_LOAD_MOB:
             if (curr->param[0] && curr->param[1]) {
-                /* Its own variable: tmpint is read by later commands (see
-                 * TELEPORT_CHAR_XL), so the report must not change it. */
                 int rnum = real_mobile(curr->param[0]);
                 if (rnum < 0) {
                     // Reported here, the line loads nothing and the script goes on.
@@ -2205,7 +2721,6 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_LOAD_OBJ:
             if (curr->param[0] && curr->param[1]) {
-                /* Its own variable, for the same reason as SCRIPT_LOAD_MOB. */
                 int rnum = real_object(curr->param[0]);
                 if (rnum < 0)
                     report_script_vnum(info->index, curr, SREF_OBJ, curr->param[0], 0);
@@ -2236,7 +2751,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpobj && tmpch)
                     if (tmpobj->carried_by == tmpch)
-                        obj_from_char(tmpobj);
+                        take_object_from_carrier(*tmpobj);
             }
             curr = curr->next;
             break;
@@ -2260,7 +2775,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpobj = get_obj_param(curr->param[0], info);
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpobj && tmpch)
-                    obj_to_char(tmpobj, tmpch);
+                    move_object_to_char(*tmpobj, *tmpch);
             }
             curr = curr->next;
             break;
@@ -2270,7 +2785,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                 tmpobj = get_obj_param(curr->param[0], info);
                 tmprm = get_room_param(curr->param[1], info);
                 if (tmpobj && tmprm)
-                    obj_to_room(tmpobj, real_room(tmprm->number));
+                    move_object_to_room(*tmpobj, real_room(tmprm->number));
             }
             curr = curr->next;
             break;
@@ -2341,6 +2856,32 @@ static int run_script(struct info_script* info, struct script_data* position,
             curr = curr->next;
             break;
 
+        /* As with DO_SAY: a mob does not hear itself, leading spaces are dropped, and an empty text
+         * or someone unset sends nothing. */
+        case SCRIPT_SIGNAL_ROOM:
+        case SCRIPT_SIGNAL_CHAR:
+            if (curr->text && curr->param[0] && curr->param[1]) {
+                script_format_text(output, sizeof(output), curr->text, get_text_param(curr->param[2], info));
+                char* const signal_text = output + strspn(output, " ");
+                char_data* const sender = get_char_param(curr->param[0], info);
+                if (sender && *signal_text) {
+                    if (curr->command_type == SCRIPT_SIGNAL_ROOM) {
+                        if (room_data* const room = get_room_param(curr->param[1], info)) {
+                            trigger_room_hear(ON_HEAR_SIGNAL, *room, sender, signal_text);
+                        } else {
+                            report_room_not_found(curr->param[1], info, curr);
+                        }
+                    } else {
+                        char_data* const target = get_char_param(curr->param[1], info);
+                        if (target && target != sender && IS_NPC(target)) {
+                            call_trigger(ON_HEAR_SIGNAL, target, sender, signal_text);
+                        }
+                    }
+                }
+            }
+            curr = curr->next;
+            break;
+
         case SCRIPT_SET_EXIT_STATE:
             /* param[0] is the direction, and 0 is north: testing it for
              * non-zero made every north door impossible to set.  Check the
@@ -2363,11 +2904,11 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_SET_INT_SUB:
         case SCRIPT_SET_INT_MULT:
         case SCRIPT_SET_INT_DIV:
-        case SCRIPT_SET_INT_RANDOM:
-            ptrint2 = get_int_param(curr->param[1], info);
-            ptrint3 = get_int_param(curr->param[2], info);
-            if (ptrint2 != NULL && ptrint3 != NULL) {
-                x = int_binary_op(info, curr->command_type, ptrint2, ptrint3);
+        case SCRIPT_SET_INT_RANDOM: {
+            const std::optional<int> first = read_script_number(curr->param[1], info);
+            const std::optional<int> second = read_script_number(curr->param[2], info);
+            if (first && second) {
+                x = int_binary_op(info, curr->command_type, *first, *second);
                 set_int_value(info, curr->param[0], x);
             } else
                 vmudlog(BRF, "Two arguments required for binary integer "
@@ -2376,6 +2917,7 @@ static int run_script(struct info_script* info, struct script_data* position,
 
             curr = curr->next;
             break;
+        }
 
         /*
          * This is technically a unary op--however, it sets the
@@ -2401,9 +2943,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmpint = real_room(curr->param[0]);
-                if (tmpint < 0)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[0], 0);
+                tmpint = script_destination_room(curr->param[0], info, curr);
                 if ((tmpch) && (tmpint > -1)) {
                     if (IS_RIDING(tmpch))
                         stop_riding(tmpch);
@@ -2426,9 +2966,7 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR_X:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmpint = real_room(curr->param[0]);
-                if (tmpint < 0)
-                    report_script_vnum(info->index, curr, SREF_ROOM, curr->param[0], 0);
+                tmpint = script_destination_room(curr->param[0], info, curr);
                 if ((tmpch) && (tmpint > -1)) {
                     if (IS_RIDING(tmpch))
                         stop_riding(tmpch);
@@ -2442,15 +2980,11 @@ static int run_script(struct info_script* info, struct script_data* position,
         case SCRIPT_TELEPORT_CHAR_XL:
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
-                tmprm = get_room_param(curr->param[0], info);
-                // Bug: tests (tmpint > -1) without setting tmpint in this case, reading an
-                // uninitialized or stale value.
-                if ((tmpch) && (tmpint > -1)) {
-                    /* Crash guard only: a missing room was a null pointer.
-                     * The tmpint test above is left exactly as it was. */
-                    if (!tmprm)
-                        report_script_no_room(info->index, curr);
-                    else {
+                if (tmpch) {
+                    tmprm = get_room_param(curr->param[0], info);
+                    if (!tmprm) {
+                        report_room_not_found(curr->param[0], info, curr);
+                    } else {
                         if (IS_RIDING(tmpch)) {
                             stop_riding(tmpch);
                         }
@@ -2609,6 +3143,28 @@ int trigger_char_enter(char_data* ch, char_data* vict, room_data* room)
             return_value = run_script(&info, script_position->next);
         }
     return return_value;
+}
+
+/* Runs <hearer>'s ON_HEAR_SIGNAL script with ch1 the hearer, ch2 the speaker (who may be null) and
+ * str1 the text. A waiting mob hears nothing. Unlike the other triggers, this one leaves a script
+ * the hearer is in the middle of its variables. */
+static int run_signal_script(char_data* hearer, char_data* speaker, char* text)
+{
+    if (IS_AFFECTED(hearer, AFF_WAITING)) {
+        return 1;
+    }
+    int index;
+    const script_data* const trigger_row = char_has_script(&index, hearer->specials.script_number, ON_HEAR_SIGNAL);
+    if (!trigger_row || !trigger_row->next) {
+        return 1;
+    }
+    const separate_answer_state separate_state(*hearer);
+    trigger_state state(hearer->specials.script_info, index);
+    info_script& info = state.info();
+    info.ch[0] = hearer;
+    info.ch[1] = speaker;
+    set_script_text(info, 0, text);
+    return run_script(&info, trigger_row->next);
 }
 
 // Runs ch's ON_HEAR_SAY and then ON_HEAR_YELL scripts (ch1=ch, ch2=speaking, str1=text).
