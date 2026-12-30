@@ -156,6 +156,7 @@ db.cpp -> legacy_gameplay_world_actors symbol _Z9scan_filev
 db.cpp -> legacy_session_and_transport include account_cache.h
 db.cpp -> legacy_session_and_transport include account_errors.h
 db.cpp -> legacy_session_and_transport include account_index.h
+db.cpp -> legacy_session_and_transport include account_interrupted_changes.h # boot settles interrupted account changes, and quitting reports a failed save
 db.cpp -> legacy_session_and_transport include account_management.h
 db.cpp -> legacy_session_and_transport include account_management_assets.h
 db.cpp -> legacy_session_and_transport include account_management_identity.h
@@ -222,6 +223,7 @@ db.cpp -> legacy_session_and_transport symbol _ZN7account23legacy_object_file_pa
 db.cpp -> legacy_session_and_transport symbol _ZN7account24read_account_object_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PS5_S8_Pi
 db.cpp -> legacy_session_and_transport symbol _ZN7account25legacy_exploits_file_pathERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_
 db.cpp -> legacy_session_and_transport symbol _ZN7account25read_account_exploit_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PSt6vectorI14exploit_recordSaIS9_EEPS5_
+db.cpp -> legacy_session_and_transport symbol _ZN7account26settle_interrupted_changesERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEERKNS_11AccountDataE # boot settles interrupted account changes, and quitting reports a failed save
 db.cpp -> legacy_session_and_transport symbol _ZN7account26write_account_exploit_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_RKSt6vectorI14exploit_recordSaIS9_EEPS5_
 db.cpp -> legacy_session_and_transport symbol _ZN7account27account_character_directoryERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_
 db.cpp -> legacy_session_and_transport symbol _ZN7account27inspect_account_object_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PbPS5_

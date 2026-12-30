@@ -239,8 +239,8 @@ void record_rename_ended(const std::string& root_directory, const AccountData& a
     std::error_code error;
     fs::remove(path, error);
     if (error) {
-        std::fprintf(stderr, "SYSERR: Failed to remove the record of a finished rename '%s': %s\n",
-            path.string().c_str(), error.message().c_str());
+        std::fprintf(stderr, "SYSERR: Failed to remove the record of a finished rename, %s, of account '%s': %s\n",
+            quoted_file_name(path).c_str(), account.account_name.c_str(), error.message().c_str());
     }
 }
 

@@ -31,6 +31,7 @@
 #include "structs.h"
 #include "utils.h"
 #include "account_management.h"
+#include "account_management_legacy_conversion.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -1811,8 +1812,9 @@ bool Crash_save_without_belongings(char_data* ch)
     if (!write_object_file_without_belongings(ch, temp_path.string())
         || !read_binary_file_contents(temp_path.string().c_str(), &object_bytes)
         || !account::write_linked_character_object_file(".", GET_NAME(ch), object_bytes, &error_message)) {
-        vmudlog(BRF, "SYSERR: could not save %s without belongings: %s", GET_NAME(ch),
-            error_message.empty() ? "the object file could not be written" : error_message.c_str());
+        const std::string reason = error_message.empty() ? "the object file could not be written"
+                                                         : account::obfuscate_account_emails_in_error(error_message);
+        vmudlog(BRF, "SYSERR: could not save %s without belongings: %s", GET_NAME(ch), reason.c_str());
         remove_temp_file(temp_path);
         return false;
     }
