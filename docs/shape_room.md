@@ -116,7 +116,7 @@ entry and asks again; nothing changes.
 |------|-------|-------------|
 | `/1` | Name | One-line room title. Follow `GUIDELINES` (title case, no trailing period). |
 | `/2` | Description | Multi-line. Indent with three spaces, `%f`, then `%e`. |
-| `/3` | Room flags | Shows the list: 0 dark, 1 death, 2 no_mob, 3 indoors, 4 noride, 5 (internal), 6 shadowy, 7 no_magic, 8 tunnel, 9 private, 10 godroom, 11 (internal), 12 water, 13 poison, 14 security, 15 peace, 16 no_teleport, 17 hide_vnum. Use `pN`/`mN`, several per answer (`p0 p3`). Do not set 5 or 11. |
+| `/3` | Room flags | Shows the list: 0 dark, 1 death, 2 no_mob, 3 indoors, 4 noride, 5 (internal), 6 shadowy, 7 no_blink, 8 tunnel, 9 private, 10 godroom, 11 (internal), 12 water, 13 poison, 14 security, 15 peace, 16 no_teleport, 17 hide_vnum. Use `pN`/`mN`, several per answer (`p0 p3`). Do not set 5 or 11. Riders cannot enter an indoors (3) or noride (4) room. |
 | `/4` | Sector type | Shows the list (0 floor, 1 city, 2 field, 3 forest, 4 hills, 5 mountain, 6 water, 7 water_noswim, 8 underwater, 9 road, 10 crack, 11 dense_forest, 12 swamp). Anything outside 0-12 is refused: `Sector type must be 0-12. dropped.` |
 | `/17` | Room level | 0-255 (anything else is refused). Its only game use is mortal `where`, which finds players in the same zone and the same room level. |
 | `/18` | Top room affect | `Enter room affect: type spell_number level room_flag_bits` with the current four values shown. Type 1 = spell. Blank keeps the values; 1-3 numbers print `four numbers required. dropped`. Duration is always permanent. |

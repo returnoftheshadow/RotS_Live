@@ -1927,7 +1927,7 @@ char* extra_bits[] = { "GLOW", "HUM", "DARK", "BREAKABLE", "EVIL", "INVISIBLE", 
 
 // const
 char* room_bits[] = { "DARK", "DEATH", "NO_MOB", "INDOORS", "NORIDE", "*PERM*",
-    "SHADOWY", "NO_MAGIC", "TUNNEL", "PRIVATE", "GODROOM", "",
+    "SHADOWY", "NO_BLINK", "TUNNEL", "PRIVATE", "GODROOM", "",
     "WATER", "POISON", "SECURITY", "PEACE", "NO_TELEPORT", "HIDE_VNUM",
     "\n" };
 char num_of_sector_types = 13;

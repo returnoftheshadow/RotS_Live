@@ -561,7 +561,7 @@ void shape_center_room(struct char_data* ch, char* arg)
                 send_to_char("   0 dark       4 noride        8 tunnel       12 water      16 no_teleport\n\r"
                              "   1 death      5 (internal)    9 private      13 poison     17 hide_vnum\n\r"
                              "   2 no_mob     6 shadowy      10 godroom      14 security\n\r"
-                             "   3 indoors    7 no_magic     11 (internal)   15 peace\n\r"
+                             "   3 indoors    7 no_blink     11 (internal)   15 peace\n\r"
                              "  N = set all, pN = set bit N, mN = clear bit N, e.g. p1 p7 m2\n\r\n\r",
                     ch);
             DIGITCHANGEL("room flags", mob->room_flags);

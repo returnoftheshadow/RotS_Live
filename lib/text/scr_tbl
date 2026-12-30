@@ -1,17 +1,21 @@
 INTRO
 
 Scripts are small sequences of COMMANDS which can be
-attached to mobs and objects (currently only mobs impl-
-emented) which execute under certain conditions called
-TRIGGERS: when somebody enters, when somebody speaks etc.
+attached to mobs and objects.  They execute under certain
+conditions called TRIGGERS: when somebody enters, when
+somebody speaks etc.
 A script may have many triggers contained within it.
 
-Currently scripts are implemented in a very paranoid way:
-any data that a script may have is lost as soon as it stops
-executing.  This includes delays, returns and other exits.
-This means that if a script's trigger sets some variable,
-say ch1, then ch1 will only be known to the script until it
-either pauses, delays or ends.
+Each time a script runs, chx, obx, rmx, str2 and str3 start
+out empty, apart from what the trigger sets.  Going on after
+a DO_WAIT counts as a new run, with only ch1 set.
+
+int1, int2, int3 and str1 are not emptied.  They keep their
+values over a DO_WAIT and from one run to the next, and all
+triggers of the same mob or object share them.  Set the intx
+variables before you test them, and do not count on them
+after a DO_WAIT: ON_DAMAGE can run during the wait and change
+them.  ON_HEAR_SAY and ON_HEAR_YELL replace str1 on each run.
 
 SEE ALSO: COMMANDS TRIGGERS VARIABLES "FLOW CONTROL" RETURN 
 #
@@ -152,22 +156,32 @@ SEE ALSO: INTRO COMMANDS VARIABLES "FLOW CONTROL" RETURN
 #
 "TRIGGER LIST"
 
-The following is simply a list of all triggers.  To learn more
-about a specific trigger, please refer to its manual page.
+All triggers, what their script can be attached to, and which
+variables are set when it starts.  Any variable not listed is
+empty, except int1-int3 and str1, which keep their old values.
+To learn more about a specific trigger, please refer to
+its manual page.
 
-    ON_ENTER
-    ON_BEFORE_ENTER
-    ON_DIE
-    ON_EXAMINE_OBJECT
-    ON_RECEIVE
-    ON_DAMAGE
-    ON_DRINK
-    ON_EAT
-    ON_HEAR_SAY
-    ON_HEAR_YELL  (runs on 'say' too; nothing calls it for yells)
-    ON_PATH_END   (a walker mob finished its route; MAN SHAPE WALKER)
-    ON_PULL
-    ON_WEAR
+Trigger            Runs on   Variables set
+ON_ENTER           mob       ch1 mob, ch2 enterer, rm1 room
+                   object    ob1 object, ch1 enterer
+ON_BEFORE_ENTER    mob       ch1 mob, ch2 enterer, rm1 room
+ON_DIE             mob       ch1 mob
+ON_RECEIVE         mob       ch1 mob, ch2 giver, ob1 item
+ON_DAMAGE          mob       ch1 mob, ch2 attacker
+                   weapon    ch1 victim, ch2 attacker, ob1 weapon
+ON_HEAR_SAY        mob       ch1 mob, ch2 speaker, str1 text
+ON_HEAR_YELL       mob       same as ON_HEAR_SAY
+ON_PATH_END        mob       ch1 mob
+ON_EXAMINE_OBJECT  object    ob1 object, ch1 examiner
+ON_DRINK           object    ob1 object, ch1 drinker
+ON_EAT             object    ob1 object, ch1 eater
+ON_PULL            object    ob1 lever, ch1 puller
+ON_WEAR            object    ob1 item, ch1 wearer
+
+ON_HEAR_YELL runs on 'say' too; nothing calls it for yells.
+ON_PATH_END runs when a walker mob finishes its route; see
+MAN SHAPE WALKER.
 
 SEE ALSO: TRIGGERS
 #
@@ -314,9 +328,13 @@ Mobiles:
 Objects:
     ob1   The object that owns the script
     ch1   The character who is entering the room.
-    rm1   The room that ch1 is entering.
+    rm1 is not set; use ch1.room.
 
-Return value: Ignored.
+Return value:
+  FALSE   The character still enters, but the ON_ENTER scripts of
+          the mobs and objects after this one in the room do not
+          run.
+   TRUE   The other ON_ENTER scripts in the room run as usual.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST" ON_BEFORE_ENTER
 #
@@ -326,14 +344,12 @@ This trigger is very much like ON_ENTER, except that it is
 called BEFORE the character is allowed to enter the room
 that it is trying to move into.
 
-Mobiles:
+Only runs on mobs.  An object's ON_BEFORE_ENTER never runs.
+
+Variables:
     ch1   The mobile that owns the script.
     ch2   The character who is entering the room.
     rm1   The room that ch2 is entering.
-Objects:
-    ob1   The object that owns the script
-    ch1   The character who is entering the room.
-    rm1   The room that ch1 is entering.
 
 Return value:
   FALSE   If the script returns FALSE, then the character
@@ -391,16 +407,13 @@ SEE ALSO: TRIGGERS
 #
 ON_RECEIVE
 
-This trigger is called just after a character receives a new
-object and it is added into his or her inventory.  Be careful
-to realize that this trigger may not always set ch2.  If the
-script is owned by an object, then the object may be picked
-up off of the ground, in which case there is no giving char-
-acter.
+Called just after somebody gives the mob an object, once it is
+in the mob's inventory.  Only runs on mobs.  An object's
+ON_RECEIVE never runs, and picking an object up does not run it.
 
 Variables:
-    ch1    The character receiving the object.
-    ch2    The character giving the object.  (Does not always exist)
+    ch1    The mob receiving the object (the script owner).
+    ch2    The character giving the object.
     ob1    The object being given.
 
 Return value: ignored.
@@ -553,6 +566,9 @@ Return values:
            allowed to wear ob1.  It is the script's job to
            send a message to ch1 as to why this is the case.
    TRUE    ch1 wears the object as usual.
+
+DO_WAIT here freezes the wearer for that long, and the rest
+of the script never runs.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST"
 #
@@ -843,14 +859,24 @@ nothing: the IF looks past it.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
-"EVERYTHING ELSE"
+DO_WAIT
 
 DO_WAIT - places ch1 on the waiting_list for a number of pulses
 (4 pulses = 1 second).  Script execution is halted, returning TRUE.
 When ch1 comes off the waiting_list, execution continues at the next
-command with only ch1 set again; every other variable is empty.  In
-an object script ch1 (the player) waits and the rest of the script
-does not run.
+command with ch1 set again.  int1-int3 and str1 are kept, but ON_DAMAGE
+may have changed them during the wait; every other variable is empty.
+
+In an object's script, DO_WAIT freezes ch1: whoever wears, eats, drinks,
+pulls or examines the object, or enters its room.  For a weapon's
+ON_DAMAGE that is the one being hit.  A frozen player's commands are held
+until the wait ends, and the rest of the script never runs.
+
+SEE ALSO: "EVERYTHING ELSE" ON_WEAR ON_DAMAGE
+#
+"EVERYTHING ELSE"
+
+DO_WAIT - see MAN SCRIPT DO_WAIT.
 
 
 EQUIP_CHAR - Loads up to 5 objects to a character and then performs "wear all".
@@ -869,7 +895,11 @@ room etc. No message is displayed.
 - Parameter: ob1, ob2, ob3 - the object to extract
 
 
-GAIN_EXP - gives/subtracts exp from a character.  Also deals with advance/losses of level.
+GAIN_EXP - gives/subtracts exp from a character.  Also deals with
+advance/losses of level.  Works on players only; mobs are ignored.
+Above level 30 the amount, gain or loss, is cut, more at each level:
+about 80% at level 31, 25% at level 40.  One use gives at most 7,000
+and takes at most 10,000.
 - Parameters: character, integer variable (eg ch1 int1)
 
 
@@ -1093,7 +1123,7 @@ In general, your conditional statements will look like this:
 [6] END
     ...
 
-In this case, IF_* could be IF_INT_EQUALS, IF_STR_EQUALS or
+In this case, IF_* could be IF_INT_EQUAL, IF_STR_EQUAL or
 any of the other commands beginning with IF_.  Note that the
 above code does not do anything if the IF_* statement is not
 satisfied.  If you would rather perform something when the
@@ -1109,7 +1139,7 @@ of ch2.race into int1 and the constant value 10 into int2.
 [7] SEND_TO_CHAR     "You are a darkie!" to: ch2
 [8] END
 
-Keep in mind thatt here is currently a bug with the
+Keep in mind that there is currently a bug with the
 END_ELSE_BEGIN command which keeps it from working in nested
 situations.  That means that if you are already inside of an
 IF statement, you cannot make another IF statement that uses
@@ -1144,19 +1174,25 @@ The following integer values correspond to equipment slots:
 #
 RACES
 
-The following integers correspond to races:
+The following integers correspond to races.
 
-    0    God
+Player races:
     1    Human
     2    Dwarf
     3    Wood elf
     4    Hobbit
-    5    High elf (Unused)
+    6    Beorning
    11    Uruk-hai
-   12    Haradrim (Unused)
    13    Orc
-   14    Easterling (Unused)
    15    Uruk-lhuth
+   17    Olog-hai
+   18    Haradrim
+
+Not player races (mobs only, except God):
+    0    God (immortals)
+    5    High elf
+   12    Harad
+   14    Easterling
    16    Undead
    20    Troll
 #
