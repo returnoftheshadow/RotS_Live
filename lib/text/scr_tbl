@@ -1,17 +1,22 @@
 INTRO
 
 Scripts are small sequences of COMMANDS which can be
-attached to mobs and objects (currently only mobs impl-
-emented) which execute under certain conditions called
-TRIGGERS: when somebody enters, when somebody speaks etc.
+attached to mobs and objects.  They execute under certain
+conditions called TRIGGERS: when somebody enters, when
+somebody speaks etc.
 A script may have many triggers contained within it.
 
-Currently scripts are implemented in a very paranoid way:
-any data that a script may have is lost as soon as it stops
-executing.  This includes delays, returns and other exits.
-This means that if a script's trigger sets some variable,
-say ch1, then ch1 will only be known to the script until it
-either pauses, delays or ends.
+Each time a script runs, chx, obx, rmx, str2 and str3 start
+out empty, apart from what the trigger sets.  Going on after
+a DO_WAIT counts as a new run, with only ch1 set.
+
+int1, int2, int3 and str1 are not emptied.  They keep their
+values over a DO_WAIT and from one run to the next, and all
+triggers of the same mob or object share them.  Set the intx
+variables before you test them, and do not count on them
+after a DO_WAIT: ON_DAMAGE can run during the wait and change
+them.  ON_HEAR_SAY, ON_HEAR_YELL and ON_HEAR_SIGNAL replace
+str1 on each run.
 
 SEE ALSO: COMMANDS TRIGGERS VARIABLES "FLOW CONTROL" RETURN 
 #
@@ -107,7 +112,7 @@ script, then you will need to use a SEND function.
     IF_INT_GREATER       DO_REMOVE           OBJ_TO_CHAR
     IF_INT_TRUE          DO_SAY              OBJ_TO_ROOM
     IF_INT_FALSE         DO_SOCIAL           IF_ROOM_SUNLIT
-
+                                             RESTYLE_OBJ
                          DO_WAIT
                          DO_YELL
 
@@ -116,12 +121,15 @@ script, then you will need to use a SEND function.
     SET_INT_SUM          ASSIGN_INV          SEND_TO_CHAR
     SET_INT_SUB          ASSIGN_ROOM         SEND_TO_ROOM
     SET_INT_MULT         EQUIP_CHAR          SEND_TO_ROOM_X
-    SET_INT_DIV          GAIN_EXP
-    SET_INT_RANDOM       TELEPORT_CHAR
+    SET_INT_DIV          GAIN_EXP            SIGNAL_CHAR
+    SET_INT_RANDOM       TELEPORT_CHAR       SIGNAL_ROOM
     SET_INT_VALUE        TELEPORT_CHAR_X
     SET_INT_WAR_STATUS   TELEPORT_CHAR_XL
     SET_EXIT_STATE       RAW_KILL
     CHANGE_EXIT_TO
+
+    Notes:
+    SECTION
 
 SEE ALSO: COMMANDS
 #
@@ -149,20 +157,35 @@ SEE ALSO: INTRO COMMANDS VARIABLES "FLOW CONTROL" RETURN
 #
 "TRIGGER LIST"
 
-The following is simply a list of all triggers.  To learn more
-about a specific trigger, please refer to its manual page.
+All triggers, what their script can be attached to, and which
+variables are set when it starts.  Any variable not listed is
+empty, except int1-int3 and str1, which keep their old values.
+To learn more about a specific trigger, please refer to
+its manual page.
 
-    ON_ENTER
-    ON_BEFORE_ENTER
-    ON_DIE
-    ON_EXAMINE_OBJECT
-    ON_RECEIVE
-    ON_DAMAGE
-    ON_DRINK
-    ON_EAT
-    ON_HEAR_SAY
-    ON_PULL
-    ON_WEAR
+Trigger            Runs on   Variables set
+ON_ENTER           mob       ch1 mob, ch2 enterer, rm1 room
+                   object    ob1 object, ch1 enterer
+ON_BEFORE_ENTER    mob       ch1 mob, ch2 enterer, rm1 room
+ON_DIE             mob       ch1 mob
+ON_RECEIVE         mob       ch1 mob, ch2 giver, ob1 item
+ON_DAMAGE          mob       ch1 mob, ch2 attacker
+                   weapon    ch1 victim, ch2 attacker, ob1 weapon
+ON_HEAR_SAY        mob       ch1 mob, ch2 speaker, str1 text
+ON_HEAR_YELL       mob       same as ON_HEAR_SAY
+ON_HEAR_SIGNAL     mob       ch1 mob, ch2 sender, str1 message
+ON_PATH_END        mob       ch1 mob
+ON_EXAMINE_OBJECT  object    ob1 object, ch1 examiner
+ON_DRINK           object    ob1 object, ch1 drinker
+ON_EAT             object    ob1 object, ch1 eater
+ON_PULL            object    ob1 lever, ch1 puller
+ON_WEAR            object    ob1 item, ch1 wearer
+
+ON_HEAR_YELL runs on 'say' too; nothing calls it for yells.
+ON_HEAR_SIGNAL runs when a script uses SIGNAL_ROOM or
+SIGNAL_CHAR.
+ON_PATH_END runs when a walker mob finishes its route; see
+MAN SHAPE WALKER.
 
 SEE ALSO: TRIGGERS
 #
@@ -187,6 +210,25 @@ Aside from the chx, obx and rmx variables, there are two
 other sets of variables available: the intx and strx var-
 iables.
 
+Only rm1 is ever set (by the mob ON_ENTER and ON_BEFORE_ENTER
+triggers); typing rm2 stores rm3.  Use chx.room for rooms.
+
+The variables belong to the one mob or object that owns the
+script.  They are not global: two mobs with the same script each
+have their own int1.  All triggers of one mob share them.
+
+How long they last:
+  int1-3         Kept when the script ends and after DO_WAIT, until
+                 a script changes them.  Set them before you test
+                 them: an old number may still be there.
+  str1           Kept too, until ASSIGN_STR or a trigger that sets
+                 it (such as ON_HEAR_SAY) changes it.
+  All others     Emptied at each new trigger, which then sets its
+                 own, and after DO_WAIT, when only ch1 is set.
+
+None of them are saved: they start empty, or at 0, when the mob or
+object is loaded, or when a zone command gives a mob its script.
+
 For more information on each of these type of variables, see
 the appropriate manual page.
 
@@ -201,12 +243,21 @@ characters.  The chx variables have the following fields:
     chx.room    (Room) The room the character is in.
     chx.level   (READ ONLY Integer) Character's level.
     chx.hit     (Integer) Character's current hit points.
+                A script cannot take anyone below 0, which stuns:
+                they wake up within about a minute.
     chx.race    (READ ONLY Integer) For example, 11 is Uruk-hai.
     chx.exp     (READ ONLY Integer) Character's total exp.
     chx.rank    (READ ONLY Integer) Character's rank.
+    chx.side    (READ ONLY Integer) Side of the character's race:
+                1 light, 2 dark, 3 third side, 4 Easterling, 0 gods.
 
 Fields marked as READ ONLY cannot be set by script
-commands such as SET_INT_VALUE or SET_INT_ADD.
+commands such as SET_INT_VALUE or SET_INT_SUM.
+
+Use chx.side to tell the sides apart, not a range of races:
+    IF_INT_EQUAL ch2.side 1           is ch2 on the light side?
+    IF_INT_EQUAL ch1.side ch2.side    are both on the same side?
+Side 3 is Uruk-lhuth and Haradrim.
 
 SEE ALSO: VARIABLES INTEGERS STRINGS OBJECTS ROOMS
 #
@@ -242,6 +293,11 @@ system.  If you feel like you need to store a decimal val-
 ue, then it is likely that you can do something similar by
 storing a much larger integer and dividing it into a smaller
 value later.
+
+int1, int2 and int3 belong to one mob or object and keep their
+number after the script ends.  To count, add to one of them:
+    SET_INT_SUM int1 int1 1
+See VARIABLES for how long each variable lasts.
 
 SEE ALSO: VARIABLES STRINGS CHARACTERS OBJECTS ROOMS
 #
@@ -306,9 +362,21 @@ Mobiles:
 Objects:
     ob1   The object that owns the script
     ch1   The character who is entering the room.
-    rm1   The room that ch1 is entering.
+    rm1 is not set; use ch1.room.
 
-Return value: Ignored.
+With several scripted mobs in the room, their scripts run one after
+another, in the order the mobs came in.  The mobs after one are
+skipped if its script moves it to another room or, more rarely,
+removes both it and the next mob in line.  To avoid that, put a
+DO_WAIT before such a row: the others then run first.  After the wait
+only ch1, str1 and int1-3 are still set, so the row cannot use ch2 or
+ch3.
+
+Return value:
+  FALSE   Does not keep the character out, but the mobs after this
+          one, and any objects in the room, do not run their
+          ON_ENTER.
+   TRUE   The others run as usual.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST" ON_BEFORE_ENTER
 #
@@ -318,14 +386,18 @@ This trigger is very much like ON_ENTER, except that it is
 called BEFORE the character is allowed to enter the room
 that it is trying to move into.
 
-Mobiles:
+Only runs on mobs.  An object's ON_BEFORE_ENTER never runs.
+
+Variables:
     ch1   The mobile that owns the script.
     ch2   The character who is entering the room.
     rm1   The room that ch2 is entering.
-Objects:
-    ob1   The object that owns the script
-    ch1   The character who is entering the room.
-    rm1   The room that ch1 is entering.
+
+With several scripted mobs in the room, some can be skipped, as in
+ON_ENTER.  One that is skipped cannot stop the character.
+
+Do not use DO_WAIT before a RETURN_FALSE here: the wait lets the
+character in at once.
 
 Return value:
   FALSE   If the script returns FALSE, then the character
@@ -337,9 +409,8 @@ SEE ALSO: TRIGGERS "TRIGGER LIST" ON_ENTER
 #
 ON_DIE
 
-Triggered when a character dies in the same room as the
-mob or object who owns the script.  The trigger works the
-same when it is owned by a mob or object.
+Triggered when the mob that owns the script is about to
+die.
 
 REMEMBER: Scripts cannot execute when a character is in
 the waiting state.  Thus, if this script resides on a mob,
@@ -347,7 +418,8 @@ the script will not execute if the mob is bashed, casting
 or otherwise delayed.
 
 Variables:
-    ch1    The character who is dying.
+    ch1    The mob who is dying (the script owner).  Nothing
+           else is set.
 
 Return value:
   FALSE    The MUD does NOT kill the character.  Be care-
@@ -383,16 +455,13 @@ SEE ALSO: TRIGGERS
 #
 ON_RECEIVE
 
-This trigger is called just after a character receives a new
-object and it is added into his or her inventory.  Be careful
-to realize that this trigger may not always set ch2.  If the
-script is owned by an object, then the object may be picked
-up off of the ground, in which case there is no giving char-
-acter.
+Called just after somebody gives the mob an object, once it is
+in the mob's inventory.  Only runs on mobs.  An object's
+ON_RECEIVE never runs, and picking an object up does not run it.
 
 Variables:
-    ch1    The character receiving the object.
-    ch2    The character giving the object.  (Does not always exist)
+    ch1    The mob receiving the object (the script owner).
+    ch2    The character giving the object.
     ob1    The object being given.
 
 Return value: ignored.
@@ -402,7 +471,7 @@ SEE ALSO: TRIGGERS "TRIGGER LIST"
 ON_DAMAGE
 
 If owned by a mobile, then this trigger will occur when the
-mobile damages another character.  If owned by an object, the
+mobile is damaged by another character.  If owned by an object, the
 script will trigger when some character damages another char-
 acter while WIELDING that object.  Keep in mind: if a mobile
 owns a script which triggers ON_DAMAGE and is wielding an
@@ -413,7 +482,7 @@ Also keep in mind that the trigger occurs before any damage
 is dealt and also before any messages are sent.
 
 Mobile:
-    ch1    The character being damaged
+    ch1    The character being damaged (the script owner)
     ch2    The character doing the damage
 Object:
     ch1    The character being damaged
@@ -471,9 +540,71 @@ Variables:
     ch1    The character who owns the script
     ch2    The character who is using 'say'
     str1   The text said by ch2.  This is only the text spoken,
-           not the "X says" part.  The commands IF_TEXT_EQUAL
-           and IF_TEXT_CONTAINS are commonly used to test what
+           not the "X says" part.  The commands IF_STR_EQUAL
+           and IF_STR_CONTAINS are commonly used to test what
            is in str1 after this trigger occurs.
+
+A 'say' also runs any ON_HEAR_YELL part of the script.
+
+With several listeners in the room, their scripts run one after
+another, in the order the mobs came in.  The listeners after one do
+not hear the 'say' if its script moves it to another room or, more
+rarely, removes both it and the next mob in line.  To avoid that, put
+a DO_WAIT before such a row: the others then hear it first.  After
+the wait only ch1, str1 and int1-3 are still set, so the row cannot
+use ch2 or ch3.  A signal does not have this problem: see SIGNAL_ROOM.
+
+Return value: ignored.
+
+SEE ALSO: TRIGGERS "TRIGGER LIST"
+#
+ON_HEAR_SIGNAL
+
+When a script signals the mob with SIGNAL_ROOM or SIGNAL_CHAR.  It
+works like ON_HEAR_SAY, but players see and hear nothing, and a
+player's 'say' never sets it off.  Mobs only, not objects.
+
+Variables:
+    ch1    The mob who owns the script
+    ch2    Who the signal is from
+    str1   The signal's message
+
+A mob that is waiting (DO_WAIT, bashed, casting) misses the signal,
+as it misses a 'say'.  It does not get it later.
+
+Do not use DO_WAIT here if the signal can come while another script of
+this mob is still running, such as an answer to a signal it sent.  See
+SIGNAL_ROOM.
+
+Return value: ignored.
+
+SEE ALSO: SIGNAL_ROOM SIGNAL_CHAR ON_HEAR_SAY TRIGGERS "TRIGGER LIST"
+#
+ON_PATH_END
+
+Triggered when a walker mob completes its route. A walker is a mob
+with walker_type=path or walker_type=loop in its options (see
+MAN SHAPE WALKER). Only a script owned by that mob runs.
+
+  path   Runs once, when the mob makes its first successful attempt
+         to leave the last room of its route. It runs before the mob
+         is removed (path_complete_extract=yes) and before the
+         path_complete_message line is shown.
+  loop   Runs each lap, right after the mob has stepped from the last
+         room of its route back into the first. The mob is in the
+         first room when it runs; the path_complete_message line is
+         shown in the last room. A step that fails runs nothing.
+
+ch1 is the mob. Nothing else is set.
+
+The script may remove the mob itself. With path_complete_extract=yes
+the mob is removed a moment after the script returns, once the game
+has finished that mob's turn, so a DO_WAIT in the script is cut short.
+
+The script does not run for a mob that is busy waiting (after a kick,
+for example). A mob that is waiting when its path or lap would end puts
+the end off to a later turn. A loop mob that becomes busy during the
+step that completes its lap skips the script for that lap only.
 
 Return value: ignored.
 
@@ -514,6 +645,9 @@ Return values:
            send a message to ch1 as to why this is the case.
    TRUE    ch1 wears the object as usual.
 
+DO_WAIT here freezes the wearer for that long, and the rest
+of the script never runs.
+
 SEE ALSO: TRIGGERS "TRIGGER LIST"
 #
 ABORT
@@ -544,18 +678,18 @@ Argument 3:
     acter's equipment has a corresponding number.  See the
     manual page for EQUIPMENT in the script chapter.
 Argument 4:
-    An integer: int1, int2 or int3.  The command will put a
-    value of 1 in this integer if the search succeeded.  Thus,
-    if this argument is set to 1, then you know that your obx
-    argument contains a valid object.
+    An integer: int1, int2 or int3 (anything else is ignored).
+    The command puts 1 in this integer if the search succeeded
+    and 0 if not.  Thus, if this argument is set to 1, then you
+    know that your obx argument contains a valid object.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
 ASSIGN_INV
 
 Search for an object in a character's inventory by virtual
-number.  This command also searches through any containers in
-the player's inventory.
+number.  This command also looks inside the first container
+the character carries.
 
 Argument 1:
     The virtual number of the object to look for.
@@ -564,13 +698,14 @@ Argument 2:
 Argument 3:
     The character to search.  Should be a chx variable.
 Argument 4:
-    An integer variable.  If the object is found, then this
-    variable is set to 1, if not it is set to 0.  Should be
-    an intx variable.
+    An intx variable.  It is set to how many copies the char-
+    acter carries (not counting ones inside containers), or 0.
+    An object found only inside a container is assigned, but
+    counts 0.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
-ASSSIGN_ROOM
+ASSIGN_ROOM
 
 Very similar to the ASSIGN_INV command, except this command
 searches a room, not a character's inventory.  The script must
@@ -583,12 +718,11 @@ Argument 1:
 Argument 2:
     An obx variable to store the object in, if it is found.
 Argument 3:
-    An rmx variable denoting which room is to be searched.
+    The room to search: a room vnum, rm1 or a chx.room
+    (e.g. 1120 or ch1.room).
 Argument 4:
-    An integer (intx should always be used) to store whether
-    the search failed or succeeded.  If the search was succ-
-    essful, then a 1 is stored in the int.  Otherwise 0 is
-    stored in the int.
+    An intx variable.  It is set to how many copies lie in
+    the room (0 if none).
 
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
@@ -600,19 +734,24 @@ string variable.  You cannot use this command to store, for
 example, the value of chx.name into the variable str1.  You
 can use this command to store the string "whitie" into str1.
 
+The variable must be str1, str2 or str3, or obx.name to
+rename an object.  The editor refuses anything else.
+
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
 CHANGE_EXIT_TO
 
-Change the room which an exit leads to.  The room should be
-supplied as an rmx variable, but the exit is an integer.
-See MAN SCRIPT EXITS to see which integers correspond to
-which exits.
+Change the room which an exit leads to.  Each room is a typed
+vnum or a variable (e.g. ch1.room), the exit is an integer.  See MAN
+SCRIPT EXITS to see which integers correspond to which
+exits.  The exit must already exist.
 
 Argument 1:
     The room the exit is in.
 Argument 2:
     The direction of the exit as an integer.
+Argument 3:
+    The room the exit should lead to.
 
 SEE ALSO: COMMANDS "COMMAND LIST" EXITS
 #
@@ -667,6 +806,8 @@ SEE ALSO: COMMANDS "COMMAND LIST"
 DO_GIVE
 
 Force a character to give an object to another character.
+The giver must carry the object.  The object variable is
+cleared afterwards either way.
 
 Argument 1:
     The character who will give the object.  Should be a
@@ -713,18 +854,14 @@ DO_SAY
 
 Force a character to say something.  This command allows you to
 insert one string inside of another before saying the string.
-The first argument is the string the character will say.  If
-it contains "%s" (lower case s), then before the character says
-the string, the MUD will insert another string where the %s is.
-The string that will be inserted is the second argument.
+If the text contains "%s" (lower case s), then before the char-
+acter says it, the MUD inserts another string where the %s is.
+Only one %s is allowed; type %% for a % sign.
 
+The editor asks for the text first, then for:
 Argument 1:
     The character who will speak.  This should be a chx variable.
 Argument 2:
-    The text to be spoken.  The %s placeholder should be put in
-    this argument if you wish to include another string inside
-    of this one.
-Argument 3:
     This argument is optional: it should be a variable with type
     STRING.  I.e., a strx variable or part of a chx, obx or rmx
     variable that is a string: like chx.name.
@@ -744,7 +881,7 @@ Argument 2:
     An optional character who will be the target of the social.
     For example, the "nod" social can be given a target, in
     which case the first character will nod at the second.
-    This should be a chx variable.
+    This should be a chx variable in the same room.
 Argument 3:
     This argument is the command for the social.  If you wish
     for the character to nod, then this argument must be "nod".
@@ -777,14 +914,48 @@ same as the DO_SAY command.  Please see MAN SCRIPT DO_SAY.
 
 SEE ALSO: COMMANDS "COMMAND LIST"
 #
+SECTION
+
+A section is a title row in the command list.  It does nothing
+when the script runs; it is there to split a long script into
+parts and to say what each part is for.
+
+It asks for a title, at most 66 characters (a longer one is
+cut), and then a comment.  Both may be left empty.  /4 changes
+the title later and /5 the comment.
+
+The list shows the title in the middle of a row of = signs.  A
+comment is shown under it, wrapped to the width of that row,
+followed by a closing row of = signs.
+
+A section with no title is a plain row of = signs.  Use one as
+a divider, or to mark where the part above it ends.  At the
+title prompt, %q removes a title.
+
+A section may sit anywhere.  One placed between an IF command
+and its BEGIN (or the one command the IF guards) changes
+nothing: the IF looks past it.
+
+SEE ALSO: COMMANDS "COMMAND LIST"
+#
+DO_WAIT
+
+DO_WAIT - places ch1 on the waiting_list for a number of pulses
+(4 pulses = 1 second).  Script execution is halted, returning TRUE.
+When ch1 comes off the waiting_list, execution continues at the next
+command with ch1 set again.  int1-int3 and str1 are kept, but ON_DAMAGE
+may have changed them during the wait; every other variable is empty.
+
+In an object's script, DO_WAIT freezes ch1: whoever wears, eats, drinks,
+pulls or examines the object, or enters its room.  For a weapon's
+ON_DAMAGE that is the one being hit.  A frozen player's commands are held
+until the wait ends, and the rest of the script never runs.
+
+SEE ALSO: "EVERYTHING ELSE" ON_WEAR ON_DAMAGE
+#
 "EVERYTHING ELSE"
 
-DO_WAIT - places ch1 on the waiting_list for a time period specified in the
-parameter. Script execution is halted, returning TRUE. When the character
-comes off the waiting_list, execution is continued at the next command. Note
-that all variables which might have been set from the trigger will be set to
-0. This is to ensure the script does not try to use pointers which are now
-invalid.
+DO_WAIT - see MAN SCRIPT DO_WAIT.
 
 
 EQUIP_CHAR - Loads up to 5 objects to a character and then performs "wear all".
@@ -799,11 +970,16 @@ script must handle this.
 
 
 EXTRACT_OBJ - extracts an object from the game - whether it is carried, in a
-room etc. No message is displayed.
+room etc. No message is displayed, except for a worn belt: what hangs on it
+goes into the wearer's inventory, with the usual "stop using" messages.
 - Parameter: ob1, ob2, ob3 - the object to extract
 
 
-GAIN_EXP - gives/subtracts exp from a character.  Also deals with advance/losses of level.
+GAIN_EXP - gives/subtracts exp from a character.  Also deals with
+advance/losses of level.  Works on players only; mobs are ignored.
+Above level 30 the amount, gain or loss, is cut, more at each level:
+about 80% at level 31, 25% at level 40.  One use gives at most 7,000
+and takes at most 10,000.
 - Parameters: character, integer variable (eg ch1 int1)
 
 
@@ -811,7 +987,8 @@ IF_INT_EQUAL - compares one integer with another. If they are equal the next
 command is executed, if not it is skipped. Use BEGIN as the next command to
 mark the beginning of a block of commands and END to mark their end. The
 script will skip the whole block if the integers are not equal.
-- Parameters: two integers (eg int1, ch1.hit, ch1.race...)
+- Parameters: two integers, each a typed number or a variable (eg int1,
+  ch1.hit, ch1.race...).  For example, ch1.level 31.
 
 
 IF_INT_LESS - compares two integers to see if one is less than the other.
@@ -822,70 +999,81 @@ IF_INT_GREATER - compares two integers to see if one is greater than the other.
 Works in the same way as above.
 
 
-IF_INT_TRUE - check if an integer is true.
+IF_INT_TRUE - true if an integer variable is above 0.
 
 
-IF_INT_FALSE - check if an integer is false.
+IF_INT_FALSE - true if an integer variable is 0 or less.
 
 
 IF_IS_NPC - if the character is an npc the next command is executed
-- Paramters: ch1, ch2, ch3
+- Parameters: ch1, ch2, ch3
 
 
 IF_ROOM_SUNLIT - if the room is lit by the sun the next command is executed
-- Paramters: room (ch1.room)
+- Parameters: a room vnum or a room variable (e.g. 1120 or ch1.room)
 
 
-IF_STR_CONTAINS - if a text field contains the specified text the next command is executed. Enter the specified text in UPPERCASE.
-- Parameters: ch1.name, ch2.name, txt1 etc.
-the text which is to be compared.
+IF_STR_CONTAINS - if a text variable contains the specified text the
+next command is executed.  The variable is uppercased first, so enter
+the specified text in UPPERCASE.
+- Parameters: a text variable (ch1.name, str1 etc.), then the text
+  to look for, typed in.
 
 
-IF_STR_EQUAL - as above, except the text must be equal
+IF_STR_EQUAL - as above, except the text must be equal (case does
+not matter here)
 
 
-LOAD_MOB - load a mobile and assign it to a chx variable
-- Paramters: vnum of mobile
+LOAD_MOB - load a mobile and assign it to a chx variable.  The mob is
+in no room until a TELEPORT_CHAR row places it.
+- Parameters: vnum of mobile
 ch1, ch2, ch3 (variable to assign new mob to)
 
 LOAD_OBJ - load an object and assign it to an obx variable
 - Parameters: vnum of object
 ob1, ob2, ob3 (variable to assign new obj to)
 
-LOAD_OBJ_X - copy loaded object and assign it to an obx variable
-- Parameters: obX.vnum of object to copy
+LOAD_OBJ_X - load another copy of the object in ob1 (always ob1) and
+assign it to an obx variable.  Skipped if ob1 is not set.
+- Parameters: (unused, type any non-zero number)
 ob1, ob2, ob3 (variable to assign new obj to)
 
 OBJ_FROM_CHAR - removes an object from a character's inventory and puts it into
-"limbo".  Useful for teleporting objects around.
+"limbo".  To move an object, OBJ_TO_CHAR or OBJ_TO_ROOM alone is enough.
 - Parameters: ob1, ob2, ob3 - object to remove
 ch1, ch2, ch3 - which character's inventory to move from
 
 
 OBJ_FROM_ROOM - removes an object from the contents of a room and puts it into
-"limbo".  Useful for teleporting objects around (eg combine this command with
-obj_to_room or obj_to_char to move an object from a room into a character's
-inventory or into another room).
+"limbo".  To move an object, OBJ_TO_ROOM or OBJ_TO_CHAR alone is enough.
 - Parameters: ob1, ob2, ob3 - object to remove
-rm1, rm2, rm3 - the room from which the object is to be moved
+the room it is in (a vnum, rm1 or chx.room); nothing happens if the object
+is not in that room
 
 
-OBJ_TO_CHAR - move an object which -mustn't- be in a character's inventory to
-a character
+OBJ_TO_CHAR - move an object to a character's inventory, from wherever it is:
+a room, someone's inventory or equipment, or a container.  An object is only
+ever in one place, so OBJ_FROM_CHAR or OBJ_FROM_ROOM first is not needed.
+A worn belt brings what hangs on it off too, into the wearer's inventory
+even when that is full; so do OBJ_TO_ROOM, OBJ_FROM_CHAR and EXTRACT_OBJ.
 - Parameters: ob1, ob2, ob3 - object to move
 ch1, ch2, ch3 - which inventory to move to
 
 
-OBJ_TO_ROOM - as obj_to_char except the object is placed in a room's contents
+OBJ_TO_ROOM - as obj_to_char except the object is placed in a room's contents.
+A lit light goes out when it is moved from one room to another.
 - Parameters: ob1, ob2, ob3
-rm1, rm2, rm3
+the room (a vnum, rm1 or chx.room)
 
 
 PAGE_ZONE_MAP - sends a zone map (as shaped by an immortal) to a character
 (mortal or otherwise). Used especially for maze maps.
-- Paramters: integer - the number of the zone
-ch1, ch2, ch2 - the character who is to see the map
+- Parameters: integer - the number of the zone (room vnum / 100)
+ch1, ch2, ch3 - the character who is to see the map
 
+The rest, RAW_KILL to TELEPORT_CHAR_XL, is in MAN SCRIPT MORE COMMANDS.
+#
+"MORE COMMANDS"
 
 RAW_KILL - kill a mobile or player (corpse is "silent" variety for now)
 - Parameters: ch1, ch2, ch3 (character to be killed)
@@ -902,64 +1090,149 @@ should at the very least return the mob's hitpoints to +ve and give a reason
 (send_to_room etc) as to why the mob is still alive.
 
 
-SEND_TO_CHAR - send text to a character
+SEND_TO_CHAR - send text to a character.  The text is the row's
+MESSAGE, asked for right after the parameters (%s inserts the text
+field, %% prints a %).
 - Parameters ch1, ch2, ch3 (the character to send the text to)
 Any text field to be inserted via %s (optional)
 
 
-SEND_TO_ROOM - send text to room
-- Parameters: rm1, rm2, rm3 (the room to send the text to)
+SEND_TO_ROOM - send text to room (MESSAGE as for SEND_TO_CHAR)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
 Any text field to be inserted via %s (optional)
 
 
 SEND_TO_ROOM_X - send text to room except ch
-- Parameters: rm1, rm3, rm3 (the room to send the text to)
-ch1, ch2, ch3 (the character who is not to recieve the text)
+- Parameters: the room to send the text to (a vnum, rm1 or chx.room)
+ch1, ch2, ch3 (the character who is not to receive the text; required)
 Any text field to be inserted via %s (optional)
 
 
 SET_EXIT_STATE - change exits (open, closed, locked) This command sends
 messages to the room(s) concerned and also deals with the "other side" of the
 door as in zone files.
-- Parameters: rm1, rm2, rm3 (the room with the exits)
-exit direction (0-5)
-exit state (0-2) (see zone help)
+- Parameters: the room with the exits (a vnum, rm1 or chx.room), then
+exit direction (0-5) and exit state (0 open, 1 closed, 2 locked)
 
 SET_INT_SUM - assigns the sum of two integers to an integer. For example, entering as values: ch1.hit ch1.hit int1 will add the value of int1 to ch1.hit; entering ch1.hit ch2.hit ch3.hit will make ch1's hit points equal to the sum of ch2 and ch3 (not very useful... ).
 - Parameters: integers: the int to assign to, and the two integers to sum.
+The two integers can be typed numbers or variables: int1 int1 5 adds 5
+to int1.  The result must be int1-3 or chx.hit.
 
 SET_INT_DIV - as above, except the 2nd integer is divided by the 3rd
 
-SET_INT_RANDOM - as above, except the 1st integer is set to a random number between the 2nd and 3rd
+SET_INT_RANDOM - as above, except the 1st integer is set to a random number
+between the 2nd and 3rd.  For example, int3 1 100 sets int3 to a number from
+1 to 100.
 
 SET_INT_SUB - as above, except the 3rd integer is subtracted from the 2nd
 
 SET_INT_MULT - as above, except the two integers are multiplied
 
 SET_INT_VALUE - set a value to an integer. This is one very powerful command!
-It only takes up a few lines of code, but since integer parameters can be
-pointers to for example, a character's hit points or level, great care must be
-exercised when using this command.
-- Parameters: integer variable (int1, int2, int3, ch1.hit.., ch1.level..,
-ch1.race)
-integer value (entered by script writer)
+Since it can set a character's hit points, great care must be exercised
+when using this command.
+- Parameters: integer variable (int1, int2, int3 or chx.hit; the other
+fields are read only), then the value (a typed number)
 
-SET_INT_WAR_STATUS - set an integer to a value which signifies the state of
-fame war.  
+Hit points set by a script, here or with the math commands, stop at 0,
+so a script cannot kill this way.  At 0 a character is stunned and
+helpless, and wakes up within about a minute; others can still finish
+them off.  To kill, use RAW_KILL.  Someone who would be dying at 0
+(constitution below 4) stops at 1.
 
-TELEPORT_CHAR - take a character and all npc followers from a room and move to another room. NB no
-messages are sent to the rooms - the script must handle messages.
-- Parameters: vnum of room to move to
+SET_INT_WAR_STATUS - set an integer to the state of the fame war:
+1 if the good side leads, -1 if the evil side leads, 0 if tied.
+
+TELEPORT_CHAR - take a character and its npc followers in the same room and
+move them to another room. NB no messages are sent to the rooms - the script
+must handle messages.
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 
 TELEPORT_CHAR_X - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: vnum of room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room)
 ch1, ch2, ch3 (the character to move)
 
 TELEPORT_CHAR_XL - take a character (leave followers behind) from a room and move to another room. NB no messages are sent to the rooms - the script must handle messages.
-- Parameters: chX.room as room to move to
+- Parameters: room to move to (a vnum, rm1 or chx.room); the same as
+  TELEPORT_CHAR_X
 ch1, ch2, ch3 (the character to move)
+#
+RESTYLE_OBJ
+
+Changes an object into another look of the same family (a base object
+and the skins made from it), wherever it is: worn, carried, in a
+container or in a room.  It stays the same object in the same place and
+keeps its state; it takes the new look's text, cost and material.
+
+Argument 1:
+    The object to restyle: ob1, ob2 or ob3.
+Argument 2:
+    The new look's vnum, typed (e.g. 4513), or taken from int1-3 or
+    obN.vnum (ob2.vnum gives ob1 the look of ob2).
+
+Nothing else is allowed in either place; the editor refuses it.  When
+the line runs, a target outside the family or a missing object does
+nothing and a SCRIPT ERROR is logged; the script carries on.
+
+SEE ALSO: COMMANDS "COMMAND LIST"
+#
+SIGNAL_ROOM
+
+Tells every mob in a room something, without players seeing or
+hearing it.  Each mob there with an ON_HEAR_SIGNAL script runs it.
+Use it where a script would need a helper mob to say a cue.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.  The listeners get this
+    character as ch2.  It need not be in the room, and may be a
+    player.  A mob never hears its own signal.
+Argument 2:
+    The room: a vnum, rm1 or chx.room.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  The listeners get it as str1.
+
+For example, a lever's ON_PULL script could have:
+    SIGNAL_ROOM ch1 1120     message: LEVER_PULLED
+and a mob in room 1120:
+    ON_HEAR_SIGNAL
+    IF_STR_EQUAL str1        text: LEVER_PULLED
+
+The listeners' scripts run at once, before the next row of this
+script.  A mob that is waiting misses the signal.
+
+A listener may signal back while this script is still running.  This
+mob's ON_HEAR_SIGNAL then runs at once, and afterwards this script
+goes on with its own ch, ob, rm and str variables.  int1-3 are shared,
+so the answer can leave a number there.  With DO_SAY this script's
+variables would be lost instead.
+
+Do not use DO_WAIT in an ON_HEAR_SIGNAL that answers a mob back while
+that mob's own script is still running.  The answer would lose its
+str1, and this script could lose its variables or stop at its next
+DO_WAIT.  Put the DO_WAIT in this script instead.
+
+SEE ALSO: SIGNAL_CHAR ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
+#
+SIGNAL_CHAR
+
+As SIGNAL_ROOM, but only one mob gets the signal, wherever it is.
+
+Argument 1:
+    Who the signal is from: ch1, ch2 or ch3.
+Argument 2:
+    The mob who gets it: ch1, ch2 or ch3.  A player gets nothing.
+Argument 3:
+    Optional text value, e.g. ch2.name, put where %s is in the message.
+
+The message is asked for next.  To answer a signal, send one to ch2:
+    SIGNAL_CHAR ch1 ch2      message: READY
+
+SEE ALSO: SIGNAL_ROOM ON_HEAR_SIGNAL COMMANDS "COMMAND LIST"
 #
 EXAMPLE
 
@@ -999,7 +1272,7 @@ In general, your conditional statements will look like this:
 [6] END
     ...
 
-In this case, IF_* could be IF_INT_EQUALS, IF_STR_EQUALS or
+In this case, IF_* could be IF_INT_EQUAL, IF_STR_EQUAL or
 any of the other commands beginning with IF_.  Note that the
 above code does not do anything if the IF_* statement is not
 satisfied.  If you would rather perform something when the
@@ -1015,7 +1288,7 @@ of ch2.race into int1 and the constant value 10 into int2.
 [7] SEND_TO_CHAR     "You are a darkie!" to: ch2
 [8] END
 
-Keep in mind thatt here is currently a bug with the
+Keep in mind that there is currently a bug with the
 END_ELSE_BEGIN command which keeps it from working in nested
 situations.  That means that if you are already inside of an
 IF statement, you cannot make another IF statement that uses
@@ -1050,19 +1323,25 @@ The following integer values correspond to equipment slots:
 #
 RACES
 
-The following integers correspond to races:
+The following integers correspond to races.
 
-    0    God
+Player races:
     1    Human
     2    Dwarf
     3    Wood elf
     4    Hobbit
-    5    High elf (Unused)
+    6    Beorning
    11    Uruk-hai
-   12    Haradrim (Unused)
    13    Orc
-   14    Easterling (Unused)
    15    Uruk-lhuth
+   17    Olog-hai
+   18    Haradrim
+
+Not player races (mobs only, except God):
+    0    God (immortals)
+    5    High elf
+   12    Harad
+   14    Easterling
    16    Undead
    20    Troll
 #

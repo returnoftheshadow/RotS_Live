@@ -7,13 +7,9 @@ driver `perform_violence:2716`, the fighting-list plumbing `combat_list:41` /
 **Status:** 🟡 swing resolution, damage, and attack-speed/energy documented. Armor reduction
 details and special attacks are partial (see Open questions).
 
-> ⚠️ **Which combat code is live.** There is a `combat_manager` class
-> (`combat_manager.cpp`: `roll_ob`, `offense_if_weapon_hits`, `calculate_hit_damage`, …) and a
-> matching OB/PB/DB set in `char_utils_combat.cpp`. **None of it is called** — `combat_manager`
-> is compiled but never instantiated. The real combat is `fight.cpp::hit()`. The two are nearly
-> identical in structure (this doc originally referenced the `combat_manager` versions); the
-> formulas below now follow the **live `fight.cpp`/`utility.cpp`** code, which differs in one
-> material way: the strength term sits *inside* the damage random factor (see §3).
+> **Where the combat code lives.** Melee combat is `fight.cpp::hit()`, with the OB, parry and
+> dodge math in `utility.cpp`. The formulas below follow that code; note that the strength term
+> sits *inside* the damage random factor (see §3).
 
 > **OB, PB, and DB (offensive / parry / dodge bonuses) are defined in
 > [`stats-and-character-power.md` §10](stats-and-character-power.md#10-offensive-ob-parry-pb--dodge-bonuses)** —
@@ -44,10 +40,9 @@ Working value starts at the rolled OB, then:
    natural 35, the swing **misses** — split into an *evade* or a *dodge* message by an
    evasion-vs-dodge roll.
 2. **Frenzy** (`is_frenzy_active`, `fight.cpp:2449`): if the attacker is in a frenzy, the roll
-   is forced to 35 — i.e. **treated as a critical**, which (per `roll_ob`) can't be dragged
+   is forced to 35 — i.e. **treated as a critical**, which (`fight.cpp:2706`) can't be dragged
    below 0 by dodge/parry. This is the live game's "guaranteed-hit" mechanism (there is *no*
-   accuracy/"accurate hit" system in the live code — that exists only in the unused
-   `combat_manager`).
+   accuracy/"accurate hit" system).
 3. **Position bonus:** if the victim is below `POSITION_FIGHTING`, `+10` per position step
    (helpless targets are easier).
 4. **Parry:** subtract `get_real_parry(victim)` (PB) × the victim's current-parry % (which
@@ -70,8 +65,7 @@ damage = base · (remaining_OB + 100) · F / 13,300,000
 Two things drive a hit's size: **`remaining_OB + 100`** (beating the defense by more does more
 damage — the channel through which OB, and the stats feeding it, raise damage) and **`F`**,
 which folds in the `d100²` roll *and* the attacker's **strength** (`133·bal_str`, doubled for
-two-handers). So unlike the unused `combat_manager` — where the strength term was added
-*outside* the product and was negligible — **STR contributes meaningfully here** (≈ +0.8 %/pt
+two-handers). So **STR contributes meaningfully here** (≈ +0.8 %/pt
 direct, on top of its OB channel; stats §10). Then:
 - **Find weakness** (`check_find_weakness:2051`, warrior-level × `EXTRA_DAMAGE` skill): ×1.5.
 - **Rush** (Wild-fighting spec only; chance 5/10/15 % by Normal/Aggressive/Berserk tactics):
@@ -109,7 +103,7 @@ that pushed past 90 damage after armor, often a crit and/or a found weakness sta
 
 ### Plain English: weapon damage and the shape of the formula
 
-**What "97/10" means.** `get_weapon_damage` (`object_utils.cpp:208`) returns the weapon's
+**What "97/10" means.** `get_weapon_damage` (`utility.cpp:495`) returns the weapon's
 damage rating **already multiplied by 10**, and `identify` prints it as `<value>/10`. So
 `97/10` is an *average raw weapon damage of 9.7*, `111/10` is 11.1. Inside the formula
 (`base = weapon_damage + points.damage·10`) the engine uses the un-divided number (97, 111),
@@ -118,7 +112,7 @@ so the `/10` is just a "move the decimal" readout for players. Typical weapons l
 
 **Where that number comes from (and why two weapons differ).** A weapon's damage rating isn't
 free — it's computed as a **trade-off** against the weapon's other properties
-(`damage_coef`, `object_utils.cpp:246`):
+(`dam_coef`, `utility.cpp:572`):
 ```
 damage ∝ (40 + item_level − parry_coef) · (50 − OB_coef) · (20 − |bulk − 3|) / energy_regen
 ```
@@ -280,7 +274,7 @@ global list is mutated.
 > (`comm.cpp:822`) → the energy loop below (`fight.cpp:2750`) → `get_energy_regen`
 > (`char_utils.cpp:1359`) → `points.ENE_regen`, which is set by `recalc_abilities`
 > (`profs.cpp:716`, called on equip/affect changes `handler.cpp:563`, level/start
-> `limits.cpp:899`, stat rolls `profs.cpp:710`). None of this touches the unused `combat_manager`.
+> `limits.cpp:899`, stat rolls `profs.cpp:710`).
 
 ### How energy becomes swings
 Each combat tick, a fighter in `POSITION_FIGHTING`+ who isn't waiting gains energy

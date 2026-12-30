@@ -24,7 +24,11 @@ struct GameAddr {
 
 impl GameAddr {
     async fn connect(&self) -> Result<TcpStream, Report> {
-        Ok(TcpStream::connect((self.hostname.as_str(), self.port)).await?)
+        let stream = TcpStream::connect((self.hostname.as_str(), self.port)).await?;
+        if let Err(err) = stream.set_nodelay(true) {
+            log::warn!("Failed to set TCP_NODELAY on game connection: {err}");
+        }
+        Ok(stream)
     }
 }
 
@@ -68,6 +72,10 @@ async fn handle_tcp(game: GameAddr, mut stream: TcpStream, addr: SocketAddr) -> 
         SocketAddr::V6(addr) => bail!("Unexpected IPv6: {addr}"),
     };
 
+    if let Err(err) = stream.set_nodelay(true) {
+        log::warn!("Failed to set TCP_NODELAY on client connection: {err}");
+    }
+
     // Connect to the game
     let mut game = game.connect().await?;
 
@@ -106,6 +114,10 @@ async fn handle_ws(
         SocketAddr::V6(addr) => bail!("Unexpected IPv6: {addr}"),
     };
 
+    if let Err(err) = stream.set_nodelay(true) {
+        log::warn!("Failed to set TCP_NODELAY on websocket connection: {err}");
+    }
+
     let mut ws = tokio_tungstenite::accept_hdr_async(stream, |req: &Request, res| {
         if let Some(header) = cloudflare
             .then_some(req.headers())
@@ -143,6 +155,7 @@ async fn handle_ws(
                     _ => continue,
                 }
             },
+            // EOF leaves the loop running, so select! can repeatedly poll the closed game stream.
             read = game.read(&mut buf) => {
                 let read = read?;
 

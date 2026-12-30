@@ -39,6 +39,9 @@ int social_command_number = -1;
 
 struct social_messg* soc_mess_list = 0;
 
+// Reads one social message line from fl, returning a heap copy or nullptr on a '#' sentinel.
+// Exits the process on unexpected EOF.
+// Bug: *(buf + strlen(buf) - 1) = '\0' underflows buf[-1] if fgets reads an empty string.
 char* fread_action(FILE* fl, int nr)
 {
     char buf[MAX_STRING_LENGTH], *rslt;
@@ -60,6 +63,11 @@ char* fread_action(FILE* fl, int nr)
     }
 }
 
+// Loads SOCMESS_FILE into the global soc_mess_list array and bubble-sorts entries by command.
+// Exits the process if the file cannot be opened or reallocation fails.
+// Note: the if (!tmp) format check is dead (tmp stays -1).
+// Bug: the sort compares only min(len1, len2) characters, leaving prefix pairs (e.g. "bow" and
+// "bowing") in file order.
 void boot_social_messages(void)
 {
     FILE* fl;
@@ -161,30 +169,10 @@ void boot_social_messages(void)
     //     printf("%s\n",soc_mess_list[nr].command);
 }
 
-int find_action_old(char* arg)
-{
-    int tmp, space_pos;
-    char space_char;
-
-    tmp = strlen(arg);
-    for (space_pos = 0; space_pos < tmp; space_pos++)
-        if (arg[space_pos] <= ' ')
-            break;
-    space_char = arg[space_pos];
-    arg[space_pos] = 0;
-
-    for (tmp = 0; tmp <= social_list_top; tmp++)
-        if (!strncmp(soc_mess_list[tmp].command, arg, strlen(arg)))
-            break;
-
-    arg[space_pos] = space_char;
-
-    if (tmp > social_list_top)
-        return -1;
-    return tmp;
-}
-
-int find_action(char* arg)
+// Binary-searches soc_mess_list for a social whose command starts with arg. Returns index or -1.
+// Bug: relies on boot_social_messages()'s min(len1, len2) sort and prefix strncmp, which can
+// return the wrong entry when one social name is a prefix of another.
+int find_action(const char* arg)
 {
     int bot, top, mid, len;
 
@@ -213,7 +201,7 @@ int find_action(char* arg)
 
 char action_arg[MAX_INPUT_LENGTH];
 
-int social_parser(char_data* ch, char* argument, waiting_type* wtl)
+int social_parser(char_data* ch, const char* argument, waiting_type* wtl)
 /*** returns the social info in wtl, and 1/0 if success/fail ***/
 {
     char* arg;
@@ -257,7 +245,7 @@ int social_parser(char_data* ch, char* argument, waiting_type* wtl)
     return 1;
 }
 
-void report_wrong_position(char_data* ch);
+void report_wrong_position(const char_data* ch);
 
 ACMD(do_action)
 {
@@ -329,7 +317,7 @@ ACMD(do_insult)
                 sprintf(buf, "You insult %s.\n\r", PERS(victim, ch, FALSE, FALSE));
                 send_to_char(buf, ch);
 
-                switch (random() % 3) {
+                switch (number(0, 2)) {
                 case 0:
                     if (GET_SEX(ch) == SEX_MALE) {
                         if (GET_SEX(victim) == SEX_MALE)

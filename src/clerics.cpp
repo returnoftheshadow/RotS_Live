@@ -7,6 +7,7 @@
 #include "color.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
@@ -18,6 +19,7 @@
 #include "char_utils.h"
 #include "char_utils_combat.h"
 #include "object_utils.h"
+#include "mob_progs/shopkeeper.h"
 #include "warrior_spec_handlers.h"
 #include <algorithm>
 
@@ -34,9 +36,9 @@ extern int mortal_start_room[];
 extern int r_mortal_start_room[];
 extern int r_immort_start_room;
 extern struct index_data* mob_index;
-extern int armor_absorb(struct obj_data* obj);
+extern int armor_absorb(const struct obj_data* obj);
 
-void group_gain(struct char_data*, struct char_data*);
+void group_gain(struct char_data*, const struct char_data*);
 char saves_power(const char_data*, sh_int power, sh_int bonus);
 int check_hallucinate(struct char_data*, struct char_data*);
 
@@ -51,14 +53,15 @@ const char* const stat_word[] = {
 };
 
 namespace {
-//============================================================================
+// Returns true if stat_num is a mental stat (1=int, 2=wil, 5=lea, 6=concentration).
 bool is_mental_stat(int stat_num)
 {
     return stat_num == 1 || stat_num == 2 || stat_num > 4;
 }
 } // end anonymous helper namespace
 
-//============================================================================
+// Rolls a 20% chance for SPELL_MIND_BLOCK to absorb a mental-stat attack, reducing its
+// duration by amount (breaking it at <= 0). Returns false if blocked, true otherwise.
 bool check_mind_block(char_data* character, char_data* attacker, int amount, int stat_num)
 {
     affected_type* mind_block_affect = affected_by_spell(character, SPELL_MIND_BLOCK);
@@ -82,10 +85,12 @@ bool check_mind_block(char_data* character, char_data* attacker, int amount, int
 }
 
 ACMD(do_flee);
-void report_char_mentals(struct char_data*, char*, int);
+void report_char_mentals(const struct char_data*, char*, int);
 void appear(struct char_data*);
 combat_result_struct damage_stat(struct char_data*, struct char_data*, int, int);
 
+// Executes a mental (willpower) combat round against a target, applying stat drain,
+// spell/prep interruption, flee checks, and self-damage on failed willpower rolls.
 void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, int cmd, int subcmd)
 {
     char_data* victim;
@@ -159,9 +164,42 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
         return;
     }
 
+    /* As a physical attack does before it engages (fight.cpp): a keeper - a
+     * mob whose program serves players and cancels damage - is not drawn
+     * into a mental fight either, and the attacker is not left fighting it.
+     * Once a keeper is fighting ch (it started the fight) it is fair game,
+     * mentally as physically. Only keepers are asked: for every other mob a
+     * program call here would be one more turn of its program on each mental
+     * round (see mob_is_keeper, mob_progs/shopkeeper.h). */
+    if (victim->specials.fighting != ch && mob_is_keeper(victim)) {
+        waiting_type guard;
+        guard.targ1.set_character(victim);
+        guard.targ2.ptr.other = NULL;
+        guard.targ2.type = TARGET_NONE;
+        // The keeper's procedure could remove either of them, whatever it returns.
+        freed_watch attacker_watch(ch);
+        freed_watch keeper_watch(victim);
+        const int refused = special(ch, 0, "", SPECIAL_DAMAGE, &guard);
+        if (attacker_watch.freed() || keeper_watch.freed()) {
+            return;
+        }
+
+        if (refused) {
+            if (ch->specials.fighting == victim) /* else it would be refused again every round */
+                stop_fighting(ch);
+            return;
+        }
+    }
+
     if (!ch->specials.fighting && IS_MENTAL(ch)) {
         set_fighting(ch, victim);
-        WAIT_STATE(ch, 2); /* HVORFOR DET?? */
+        // Ending ch's own delay runs the rest of a paused script, which can remove either.
+        freed_watch attacker_watch(ch);
+        freed_watch victim_watch(victim);
+        (void)WAIT_STATE(ch, 2);
+        if (attacker_watch.freed() || victim_watch.freed()) {
+            return;
+        }
     }
 
     set_mental_delay(ch, PULSE_MENTAL_FIGHT);
@@ -202,14 +240,35 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
         damg++;
 
     combat_result_struct damage_result;
+    // damage_stat can free either of them; see its comment.
+    freed_watch attacker_watch(ch);
+    freed_watch victim_watch(victim);
 
     /* Successful hit */
     if (damg) {
         player_spec::battle_mage_handler battle_mage_handler(victim);
-        tmp = number(0, 6);
+        /* Illusion resistance: when a hit rolls the Will stat, a one-in-three chance to
+           reroll it onto one of the other targets. The hit is NOT blocked - it always lands,
+           for the same damage; only which stat it drains changes. A reroll can land on 6
+           (concentration), which feeds the attacker spirits, so a resistant victim gives
+           spirits away very slightly more often (about one hit in 126). This is the only
+           place RESIST_ILLU does anything, since no illusion spell deals damage. */
+        const int will_stat = 2;
+        if (utils::is_resistant(*victim, RESIST_ILLU)) {
+            tmp = number(0, 6);
+            if (number(1, 3) > 2) {
+                while (tmp == will_stat)
+                    tmp = number(0, 6);
+            }
+        } else {
+            tmp = number(0, 6);
+        }
+
         if (tmp == 6) /* Hitting concentration */
             utils::add_spirits(ch, damg);
 
+        // Bug: damage_stat() also calls check_mind_block() for this same hit, giving two
+        // 20% block rolls and allowing the second call to break mind block after the first passed.
         if (!(check_mind_block(victim, ch, damg, tmp)))
             return;
 
@@ -222,8 +281,20 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
         sprintf(buf, "$n forces $s Will against $N's %s!", stat_word[tmp]);
         act(buf, TRUE, ch, 0, victim, TO_NOTVICT);
 
+        // Experience uses the victim's level before the hit, which can remove a mob it kills.
+        const int victim_level = GET_LEVEL(victim);
         damage_result = damage_stat(ch, victim, tmp, damg);
-        gain_exp(ch, (1 + GET_LEVEL(victim)) * std::min(20 + GET_LEVEL(ch) * 2, damg * 5) / (1 + GET_LEVEL(ch)));
+        if (attacker_watch.freed()) {
+            return;
+        }
+
+        const int hit_experience
+            = (1 + victim_level) * std::min(20 + GET_LEVEL(ch) * 2, damg * 5) / (1 + GET_LEVEL(ch));
+        gain_exp(ch, hit_experience);
+        if (victim_watch.freed()) {
+            return;
+        }
+
         if (!damage_result.will_die) {
             if (IS_AFFECTED(victim, AFF_WAITWHEEL) && victim->delay.priority <= 40) {
                 if (battle_mage_handler.does_mental_attack_interrupt_spell()) {
@@ -232,7 +303,12 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
             }
 
             if (damage_result.wants_to_flee) {
+                freed_watch fleeing_watch(victim);
                 do_flee(victim, "", NULL, 0, 0);
+                // Fleeing can remove the victim (a script where it arrives, a death room).
+                if (fleeing_watch.freed()) {
+                    return;
+                }
             }
 
             if (victim->delay.cmd == CMD_PREPARE && (victim->delay.targ1.type == TARGET_IGNORE)) {
@@ -254,10 +330,18 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
 
             char_data* damage_source = ch->specials.fighting ? ch->specials.fighting : ch;
             damage_result = damage_stat(damage_source, ch, number(0, 6), 2);
+            if (attacker_watch.freed()) {
+                return;
+            }
+
             if (!damage_result.will_die) {
                 check_break_prep(ch);
                 if (damage_result.wants_to_flee) {
+                    freed_watch fleeing_watch(ch);
                     do_flee(ch, "", NULL, 0, 0);
+                    if (fleeing_watch.freed()) {
+                        return;
+                    }
                 }
             }
 
@@ -266,6 +350,10 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
             act("$n tries $s Will against your mind, but you resist!", FALSE, ch, NULL, victim, TO_VICT);
             act("$n tries $s Will against $N's mind, but $E resists!", TRUE, ch, NULL, victim, TO_NOTVICT);
         }
+    }
+
+    if (victim_watch.freed()) {
+        return;
     }
 
     if (!damage_result.will_die) {
@@ -277,11 +365,9 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
     }
 }
 
-/*
- * returns 1 if the victim dies, else 0
- */
 void die(struct char_data* ch, struct char_data* killer, int attacktype);
 
+// Returns true if any of victim's six temporary stats has dropped below MIN_SAFE_STAT.
 bool is_stat_critical(const char_data* victim)
 {
     assert(victim);
@@ -291,17 +377,27 @@ bool is_stat_critical(const char_data* victim)
         || stats.dex < MIN_SAFE_STAT || stats.con < MIN_SAFE_STAT || stats.lea < MIN_SAFE_STAT;
 }
 
+// Drains <amount> from <victim>'s stat <stat_num> as <killer>'s mental attack, killing it at
+// zero. Either can be freed on return: a death removes a mob, and the victim's procedure, asked
+// first, can remove either of them (Thuringwethil leaves at 500 hit points), so a caller that
+// goes on to use them keeps a freed_watch on each.
 combat_result_struct damage_stat(struct char_data* killer, struct char_data* victim, int stat_num, int amount)
 {
     combat_result_struct combat_results;
 
     if (victim->specials.fighting != killer) {
         waiting_type wait_data;
-        wait_data.targ1.ptr.ch = victim;
-        wait_data.targ1.type = TARGET_CHAR;
+        wait_data.targ1.set_character(victim);
         wait_data.targ2.ptr.other = NULL;
         wait_data.targ2.type = TARGET_NONE;
+        // No stat is damaged once the procedure has removed either of them.
+        freed_watch killer_watch(killer);
+        freed_watch victim_watch(victim);
         int special_index = special(killer, 0, "", SPECIAL_DAMAGE, &wait_data);
+        if (killer_watch.freed() || victim_watch.freed()) {
+            return combat_results;
+        }
+
         if (special_index) {
             if (killer->specials.fighting == victim) {
                 stop_fighting(killer);
@@ -310,7 +406,7 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
         }
     }
 
-    // This isn't technically a curse, but it's close enough.
+    // Bug: sends the protection message ("protecting your target...") to victim instead of killer.
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(killer, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.  Your mind falters.\r\n", victim);
@@ -320,6 +416,9 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
     if (IS_AFFECTED(killer, AFF_SANCTUARY))
         appear(killer);
 
+    // Bug: for do_mental() hits this repeats the check_mind_block() roll do_mental() already made;
+    // do_mental() self-damage, do_concentrate(), weapon_willpower_damage(), and spell_curse() rely
+    // on this as their only mind-block check.
     if (!(check_mind_block(victim, killer, amount, stat_num)))
         return combat_results;
 
@@ -395,10 +494,7 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
             act("You turn to fight $N.", FALSE, victim, 0, killer, TO_CHAR);
         }
 
-        /*
-         * would_flee should not depend on a wimpy level, because that is for
-         * physical attacks.  ugh.  -- Seether
-         */
+        // PCs and MOB_WIMPY NPCs flee when any stat drops below MIN_SAFE_STAT.
         bool would_flee = (IS_NPC(victim) && MOB_FLAGGED(victim, MOB_WIMPY)) || !IS_NPC(victim);
         if (would_flee) {
             combat_results.wants_to_flee = would_flee && is_stat_critical(victim);
@@ -465,6 +561,8 @@ int restore_stat(char_data* character, int stat_num, int amount)
     return 0;
 }
 
+// Starts (subcmd != -1) or releases (subcmd == -1) mental concentration, unleashing
+// extra willpower stat-damage rolls when released in combat.
 ACMD(do_concentrate)
 {
     char str[255];
@@ -495,9 +593,21 @@ ACMD(do_concentrate)
             }
 
             bool victim_flees = false;
+            freed_watch attacker_watch(ch);
+            freed_watch victim_watch(victim);
             for (i = 0; i < 6; i++) {
                 if (stat_damage[i]) {
                     combat_result_struct combat_result = damage_stat(ch, victim, i, stat_damage[i]);
+                    if (attacker_watch.freed()) {
+                        return;
+                    }
+
+                    // A removed victim has nothing left to hit and does not flee.
+                    if (victim_watch.freed()) {
+                        victim_flees = false;
+                        break;
+                    }
+
                     if (combat_result.will_die) {
                         break;
                     } else {
@@ -508,6 +618,10 @@ ACMD(do_concentrate)
 
             if (victim_flees) {
                 do_flee(victim, "", NULL, 0, 0);
+                // The flight can set off a procedure or script that removes the attacker.
+                if (attacker_watch.freed()) {
+                    return;
+                }
             }
         } else {
             send_to_char("You release your concentration.\n\r", ch);
@@ -523,17 +637,17 @@ ACMD(do_concentrate)
         set_mental_delay(ch, -1 - GET_MENTAL_DELAY(ch));
         ch->delay.targ1.type = TARGET_NONE;
         ch->delay.targ2.type = TARGET_NONE;
-        WAIT_STATE_BRIEF(ch, -1, CMD_CONCENTRATE, -1, 50,
-            AFF_CONCENTRATION | AFF_WAITING | AFF_WAITWHEEL);
+        // Ending ch's own delay can remove it (the rest of a paused script).
+        if (!WAIT_STATE_BRIEF(ch, -1, CMD_CONCENTRATE, -1, 50,
+                AFF_CONCENTRATION | AFF_WAITING | AFF_WAITWHEEL)) {
+            return;
+        }
         send_to_char("You start focusing your mind.\n\r", ch);
         act("$n starts concentrating.", FALSE, ch, 0, 0, TO_ROOM);
     }
 }
 
-//============================================================================
-// Deals willpower based damage to the victim's stat.  If the attack was successful,
-// this function returns true.  Otherwise it weapons false.
-//============================================================================
+// Attempts willpower stat damage from an ITEM_WILLPOWER weapon; returns true on hit.
 bool weapon_willpower_damage(char_data* attacker, char_data* victim)
 {
     obj_data* weapon = attacker->equipment[WIELD];

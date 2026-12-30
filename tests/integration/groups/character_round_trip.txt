@@ -1,0 +1,1 @@
+A character comes back from each save path with everything it saved.

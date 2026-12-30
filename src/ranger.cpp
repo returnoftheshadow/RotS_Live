@@ -16,6 +16,7 @@
 
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
 #include "spells.h"
@@ -32,34 +33,36 @@
 #include <sstream>
 #include <vector>
 
-typedef char *string;
+typedef char* string;
 
 /*
  * External Variables and structures
  */
 
-extern struct char_data *character_list;
-extern struct char_data *waiting_list;
+extern struct char_data* character_list;
+extern struct char_data* waiting_list;
 extern struct room_data world;
 extern struct skill_data skills[];
-extern int find_door(struct char_data *ch, char *type, char *dir);
-extern int get_followers_level(struct char_data *);
-extern int old_search_block(char *, int, unsigned int, const char **, int);
-extern int get_number(char **name);
-extern int get_real_stealth(struct char_data *);
+extern int find_door(const struct char_data* ch, const char* type, char* dir);
+extern int get_followers_level(const struct char_data*);
+extern int old_search_block(const char*, int, unsigned int, const char**, int);
+extern int get_number(char** name);
+extern int get_real_stealth(const struct char_data*);
 extern int rev_dir[];
-extern int show_tracks(struct char_data *ch, char *name, int mode);
+extern int show_tracks(const struct char_data* ch, const char* name, int mode);
 extern int top_of_world;
-extern char *dirs[];
-extern void appear(struct char_data *ch);
-extern void check_break_prep(struct char_data *);
-extern void stop_hiding(struct char_data *ch, char);
-extern void update_pos(struct char_data *victim);
-int check_simple_move(struct char_data *ch, int cmd, int *move_cost, int mode);
-int check_hallucinate(struct char_data *ch, struct char_data *victim);
-extern void say_spell(char_data *caster, int spell_index);
+extern char* dirs[];
+extern void appear(struct char_data* ch);
+extern void check_break_prep(struct char_data*);
+extern void stop_hiding(struct char_data* ch, char);
+extern void update_pos(struct char_data* victim);
+int check_simple_move(struct char_data* ch, int cmd, int* move_cost, int mode);
+extern char_data* g_skip_next_before_enter_for;
+int check_hallucinate(struct char_data* ch, struct char_data* victim);
+extern void say_spell(char_data* caster, int spell_index);
 
 namespace Gather {
+// Object VNUMs for do_gather_food() (Poison and Antidote are currently unused).
 enum class Item : int {
     Food = 7218,
     Light = 7007,
@@ -74,12 +77,15 @@ enum class Item : int {
 ACMD(do_move);
 ACMD(do_hit);
 ACMD(do_gen_com);
+ACMD(do_flee);
 
-ACMD(do_ride) {
+// Mounts a following or named MOB_MOUNT NPC in ch->in_room.
+ACMD(do_ride)
+{
 
-    follow_type *tmpfol;
-    char_data *potential_mount;
-    char_data *mountch;
+    follow_type* tmpfol;
+    char_data* potential_mount;
+    char_data* mountch;
 
     if (char_exists(ch->mount_data.mount_number) && ch->mount_data.mount) {
         send_to_char("You are riding already.\n\r", ch);
@@ -100,8 +106,7 @@ ACMD(do_ride) {
     mountch = 0;
     if (!*argument) {
         for (tmpfol = ch->followers; tmpfol; tmpfol = tmpfol->next) {
-            if (char_exists(tmpfol->fol_number) && tmpfol->follower->in_room == ch->in_room &&
-                IS_NPC(tmpfol->follower) && IS_SET(tmpfol->follower->specials2.act, MOB_MOUNT)) {
+            if (char_exists(tmpfol->fol_number) && tmpfol->follower->in_room == ch->in_room && IS_NPC(tmpfol->follower) && IS_SET(tmpfol->follower->specials2.act, MOB_MOUNT)) {
                 break;
             }
         }
@@ -121,8 +126,7 @@ ACMD(do_ride) {
             return;
         }
 
-        if (IS_NPC(potential_mount) && !IS_SET(potential_mount->specials2.act, MOB_MOUNT) ||
-            !IS_NPC(potential_mount)) {
+        if (IS_NPC(potential_mount) && !IS_SET(potential_mount->specials2.act, MOB_MOUNT) || !IS_NPC(potential_mount)) {
             send_to_char("You can not ride this.\n\r", ch);
             return;
         }
@@ -146,13 +150,13 @@ ACMD(do_ride) {
             if (IS_NPC(ch) && MOB_FLAGGED(ch, MOB_ORC_FRIEND) && ch->master) {
                 if (!is_strong_enough_to_tame(ch->master, potential_mount, false)) {
                     send_to_char("Your skill with animals is insufficient to ride that beast.\r\n",
-                                 ch->master);
+                        ch->master);
                     return;
                 }
             } else {
                 if (!is_strong_enough_to_tame(ch, potential_mount, false)) {
                     send_to_char("Your skill with animals is insufficient to ride that beast.\r\n",
-                                 ch);
+                        ch);
                     return;
                 }
             }
@@ -190,8 +194,7 @@ ACMD(do_ride) {
         act("$n mounts $N.", FALSE, ch, 0, mountch, TO_ROOM);
 
         for (potential_mount = mountch->mount_data.rider;
-             potential_mount->mount_data.next_rider &&
-             char_exists(potential_mount->mount_data.next_rider_number);
+             potential_mount->mount_data.next_rider && char_exists(potential_mount->mount_data.next_rider_number);
              potential_mount = potential_mount->mount_data.next_rider)
             ;
 
@@ -201,7 +204,9 @@ ACMD(do_ride) {
     IS_CARRYING_W(mountch) += GET_WEIGHT(ch) + IS_CARRYING_W(ch);
 }
 
-ACMD(do_dismount) {
+// Dismounts ch from its current mount and re-attaches an NPC mount as a follower.
+ACMD(do_dismount)
+{
     if (ch == NULL) {
         sprintf(buf, "Dismount called without a character.  Exiting.");
         mudlog(buf, NRM, LEVEL_IMMORT, TRUE);
@@ -211,9 +216,9 @@ ACMD(do_dismount) {
     if (IS_RIDING(ch) == false) {
         send_to_char("You are not riding anything.\n\r", ch);
     } else {
-        char_data *mount = ch->mount_data.mount;
+        char_data* mount = ch->mount_data.mount;
         if (mount != NULL) {
-            char_data *were_rider = NULL;
+            char_data* were_rider = NULL;
             if (IS_RIDDEN(mount)) {
                 were_rider = mount->mount_data.rider;
             } else {
@@ -230,7 +235,9 @@ ACMD(do_dismount) {
     }
 }
 
-ACMD(do_track) {
+// Starts (subcmd == 0) or finishes (subcmd == 1) searching the room for tracks.
+ACMD(do_track)
+{
     int count;
 
     if (subcmd == -1) {
@@ -255,9 +262,9 @@ ACMD(do_track) {
         }
         send_to_char("You start searching the ground for tracks.\n\r", ch);
         act("$n searches the ground for tracks.", TRUE, ch, 0, 0, TO_ROOM);
-        WAIT_STATE_FULL(ch, skills[SKILL_TRACK].beats, CMD_TRACK, 1, 30, 0, 0,
-                        get_from_txt_block_pool(argument), AFF_WAITING | AFF_WAITWHEEL,
-                        TARGET_TEXT);
+        txt_block* tracked_keyword = get_from_txt_block_pool(argument);
+        (void)WAIT_STATE_FULL(ch, skills[SKILL_TRACK].beats, CMD_TRACK, 1, 30, 0, 0,
+            tracked_keyword, AFF_WAITING | AFF_WAITWHEEL, TARGET_TEXT);
         return;
     }
     if (ch->delay.targ1.type == TARGET_TEXT)
@@ -277,32 +284,24 @@ ACMD(do_track) {
  */
 int sector_variables[] = {
     -200, /*Floor*/
-    -70,  /*City*/
-    20,   /*Field*/
-    20,   /*Forest*/
-    0,    /*Hills*/
-    -20,  /*Mountains*/
+    -70, /*City*/
+    20, /*Field*/
+    20, /*Forest*/
+    0, /*Hills*/
+    -20, /*Mountains*/
     -200, /*Water*/
     -200, /*No_Swim Water*/
     -200, /*UnderWater*/
-    -30,  /*Road*/
+    -30, /*Road*/
     -200, /*Crack*/
-    20,   /*Dense Forest*/
-    20    /*Swamp*/
+    20, /*Dense Forest*/
+    20 /*Swamp*/
 };
 
-/*
- * This function checks the conditions needed to gather
- * with success.
- */
-int check_gather_conditions(struct char_data *ch, int percent, int gather_type) {
-
-    /*
-     * The way gather was originally implemented was terrible,
-     * because of this i have to but in a second checker for
-     * argument here to stop a bug. Nested switch statements
-     * using the same variable to switch is a bad idea. . .
-     */
+// Checks gather argument, cooldown, race, and room sector preconditions.
+int check_gather_conditions(const struct char_data* ch, int percent, int gather_type)
+{
+    // History: history/ranger.md#check-gather-conditions-nested-switch
     if (gather_type == 0) {
         send_to_char("You can gather food, healing, energy, bows, arrows, or light.\n\r", ch);
         return FALSE;
@@ -326,24 +325,24 @@ int check_gather_conditions(struct char_data *ch, int percent, int gather_type) 
     case SECT_CITY:
         send_to_char("You might have better luck "
                      "outside of city\n\r",
-                     ch);
+            ch);
         return FALSE;
     case SECT_FIELD:
         send_to_char("Learning how to gather herbs better or,"
                      " perhaps, going to the forest could help.\r\n",
-                     ch);
+            ch);
         return FALSE;
     case SECT_SWAMP:
         if (gather_type == 2) {
             send_to_char("Trying to gather dry kindle-wood in a swamp is"
                          " an exercise in futility.\r\n",
-                         ch);
+                ch);
             return FALSE;
         }
         if (GET_RACE(ch) < 9) {
             send_to_char("There are no plants or herbs of any value"
                          " to you here.\r\n",
-                         ch);
+                ch);
             return FALSE;
         } else
             return TRUE;
@@ -358,9 +357,13 @@ int check_gather_conditions(struct char_data *ch, int percent, int gather_type) 
     return TRUE;
 }
 
-ACMD(do_gather_food) {
-    struct obj_data *obj;
-    struct affected_type af;
+// Gathers food, torches, herbs (healing/energy), bows, arrows, or blinding dust.
+// Bug: gather_type[] accepts "poison" (8) and "antidote" (9), deducts move cost, and
+// has no switch cases for 8 or 9 when the gather completes.
+ACMD(do_gather_food)
+{
+    struct obj_data* obj;
+    struct affected_type af{};
     sh_int percent, move_use, GatherType;
     int affects_last, ranger_bonus;
 
@@ -370,8 +373,8 @@ ACMD(do_gather_food) {
      * a neat little array, and used search_block to get the desired
      * values.
      */
-    static char *gather_type[] = {"",       "food", "light",  "healing",  "energy", "bow",
-                                  "arrows", "dust", "poison", "antidote", "\n"};
+    static char* gather_type[] = { "", "food", "light", "healing", "energy", "bow",
+        "arrows", "dust", "poison", "antidote", "\n" };
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -400,22 +403,28 @@ ACMD(do_gather_food) {
         GatherType = search_block(arg, gather_type, 0);
         if (GatherType == -1) { /*If we can't find an argument */
             send_to_char("You can gather food, healing, energy, bows, arrows, dust, or light.\n\r",
-                         ch);
+                ch);
             return;
         }
         if (!check_gather_conditions(ch, percent,
-                                     GatherType)) /*Checks sector and race conditions */
+                GatherType)) /*Checks sector and race conditions */
             return;
 
         /*And we've passed our conditions so we're going on now to try and gather */
-        WAIT_STATE_FULL(ch, MIN(25, 40 - GET_SKILL(ch, SKILL_GATHER_FOOD) / 5), CMD_GATHER_FOOD,
-                        GatherType, 30, 0, 0, 0, AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
+        {
+            const int gathering_pulses = MIN(25, 40 - GET_SKILL(ch, SKILL_GATHER_FOOD) / 5);
+            if (!WAIT_STATE_FULL(ch, gathering_pulses, CMD_GATHER_FOOD, GatherType, 30, 0, 0, 0,
+                    AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE)) {
+                return;
+            }
+        }
+
         GET_MOVE(ch) -= move_use;
         break;
     default:
         if (number(0, 100) > (subcmd < 3 ? percent : percent - 10)) {
 
-            const char *gather_type = nullptr;
+            const char* gather_type = nullptr;
             switch (subcmd) {
             case 2:
                 gather_type = "a torch";
@@ -438,7 +447,7 @@ ACMD(do_gather_food) {
             }
 
             sprintf(buf, "You tried to gather %s, but could not find anything useful.\n\r",
-                    gather_type);
+                gather_type);
             send_to_char(buf, ch);
 
             return;
@@ -455,40 +464,38 @@ ACMD(do_gather_food) {
                 if ((obj = read_object(static_cast<int>(Gather::Item::Food), VIRT)) != NULL) {
                     send_to_char("You look around, and manage to find some edible"
                                  " roots and berries.\n\r",
-                                 ch);
+                        ch);
                     obj_to_char(obj, ch);
                 } else
                     send_to_char("Minor problem in gather food. Could not create item."
                                  " Please notify imps.\n\r",
-                                 ch);
+                        ch);
                 break;
             case 2:
                 if ((obj = read_object(static_cast<int>(Gather::Item::Light), VIRT)) != NULL) {
                     send_to_char("You gather some wood and fashion it into a"
                                  " crude torch.\n\r",
-                                 ch);
+                        ch);
                     obj_to_char(obj, ch);
                 } else
                     send_to_char("Problem in gather light.  Could not create item."
                                  "Please notify imps.\n\r",
-                                 ch);
+                        ch);
                 break;
             case 3:
-                GET_HIT(ch) = MIN(GET_HIT(ch) + GET_SKILL(ch, SKILL_GATHER_FOOD) / 3 +
-                                      GET_PROF_LEVEL(PROF_RANGER, ch),
-                                  GET_MAX_HIT(ch));
+                GET_HIT(ch) = MIN(GET_HIT(ch) + GET_SKILL(ch, SKILL_GATHER_FOOD) / 3 + GET_PROF_LEVEL(PROF_RANGER, ch),
+                    GET_MAX_HIT(ch));
                 send_to_char("You look around, and manage to find some healing"
                              " herbs.\n\r",
-                             ch);
+                    ch);
                 break;
             case 4:
-                GET_MOVE(ch) = MIN(GET_MOVE(ch) + GET_SKILL(ch, SKILL_GATHER_FOOD) * 2 / 3 +
-                                       GET_PROF_LEVEL(PROF_RANGER, ch),
-                                   GET_MAX_MOVE(ch));
+                GET_MOVE(ch) = MIN(GET_MOVE(ch) + GET_SKILL(ch, SKILL_GATHER_FOOD) * 2 / 3 + GET_PROF_LEVEL(PROF_RANGER, ch),
+                    GET_MAX_MOVE(ch));
 
                 send_to_char("You manage to find some herbs which have given you energy."
                              "\n\r",
-                             ch);
+                    ch);
                 break;
             case 5:
                 if ((obj = read_object(static_cast<int>(Gather::Item::Bow), VIRT)) != NULL) {
@@ -531,8 +538,7 @@ ACMD(do_gather_food) {
              * close to that mark.
              */
 
-            ranger_bonus =
-                number(GET_PROF_LEVEL(PROF_RANGER, ch) / 4, GET_PROF_LEVEL(PROF_RANGER, ch) / 3);
+            ranger_bonus = number(GET_PROF_LEVEL(PROF_RANGER, ch) / 4, GET_PROF_LEVEL(PROF_RANGER, ch) / 3);
             affects_last = 22 - ranger_bonus;
             if (subcmd == 3 || subcmd == 4) {
                 af.type = SKILL_GATHER_FOOD;
@@ -547,13 +553,15 @@ ACMD(do_gather_food) {
     } /*subcommand switch statement*/
 }
 
-ACMD(do_pick) {
+// Attempts to pick the lock on a container or door using SKILL_PICK_LOCK.
+ACMD(do_pick)
+{
     byte percent;
     int door, other_room;
     char type[MAX_INPUT_LENGTH], dir[MAX_INPUT_LENGTH];
-    struct room_direction_data *back;
-    struct obj_data *obj;
-    struct char_data *victim;
+    struct room_direction_data* back;
+    struct obj_data* obj;
+    struct char_data* victim;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -572,7 +580,9 @@ ACMD(do_pick) {
         send_to_char("Pick what?\n\r", ch);
     else if (generic_find(argument, FIND_OBJ_INV | FIND_OBJ_ROOM, ch, &victim, &obj))
 
-        if (obj->obj_flags.type_flag != ITEM_CONTAINER)
+        if (refuse_keyring(ch, obj, keyring_action::lock)) {
+            /* refuse_keyring told ch */
+        } else if (obj->obj_flags.type_flag != ITEM_CONTAINER)
             send_to_char("That's not a container.\n\r", ch);
         else if (!IS_SET(obj->obj_flags.value[1], CONT_CLOSED))
             send_to_char("Silly - it isn't even closed!\n\r", ch);
@@ -628,10 +638,9 @@ ACMD(do_pick) {
         }
 }
 
-void stop_hiding(struct char_data *ch, char mode) {
-    /*
-     *if mode is FALSE, then we don't send the "step" message
-     */
+// Clears AFF_HIDE, HIDING_SNUCK_IN, and GET_HIDING(ch); notifies ch if mode is non-zero.
+void stop_hiding(struct char_data* ch, char mode)
+{
     if (IS_SET(ch->specials.affected_by, AFF_HIDE) && mode)
         send_to_char("You step out of your cover.\r\n", ch);
 
@@ -640,21 +649,16 @@ void stop_hiding(struct char_data *ch, char mode) {
     GET_HIDING(ch) = 0;
 }
 
-ACMD(do_hide) {
+// Starts (subcmd == 0) or finishes (subcmd == 1) hiding (optionally "hide well").
+ACMD(do_hide)
+{
     sh_int hide_skill, hide_chance;
     char first_argument[260];
 
     one_argument(argument, first_argument);
 
-    /*
-     * We can't use an in-function `well' flag for this.  why?  because then
-     * we charge the player 5* as many beats for hide, then return.  we're
-     * then called again to perform the actual hide, but our well variable
-     * has been lost.  making `well' static well also not work, because then
-     * if two people hid on the same tick, we could confuse who hid well and
-     * who did not
-     */
-
+    // Persist "hide well" on ch->specials2.hide_flags across the hide wait delay.
+    // History: history/ranger.md#do-hide-well-flag-persistence
     if (!strcmp(first_argument, "well"))
         SET_BIT(ch->specials2.hide_flags, HIDING_WELL);
     else {
@@ -675,7 +679,7 @@ ACMD(do_hide) {
         if (GET_KNOWLEDGE(ch, SKILL_HIDE) <= 0)
             send_to_char("You cover your eyes with your hands and "
                          "hope you can't be seen.\n\r",
-                         ch);
+                ch);
         /*
          * The code below determines the beats taken to perform
          * a hide, based on whether or not people have snuck into
@@ -683,24 +687,31 @@ ACMD(do_hide) {
          * into the room, hiding times will be slightly faster
          */
         else {
-            if (IS_SET(ch->specials2.hide_flags, HIDING_SNUCK_IN))
-                if (IS_SET(ch->specials2.hide_flags, HIDING_WELL))
+            bool hider_remains = true;
+            if (IS_SET(ch->specials2.hide_flags, HIDING_SNUCK_IN)) {
+                if (IS_SET(ch->specials2.hide_flags, HIDING_WELL)) {
                     /* Hiding well after sneaking in -> 7 beats*/
-                    WAIT_STATE_BRIEF(ch,
-                                     skills[SKILL_HIDE].beats *
-                                             (IS_SET(ch->specials2.hide_flags, HIDING_WELL) * 2) -
-                                         1,
-                                     CMD_HIDE, 1, 30, AFF_WAITING | AFF_WAITWHEEL);
-                else
+                    const int hiding_pulses = skills[SKILL_HIDE].beats
+                        * (IS_SET(ch->specials2.hide_flags, HIDING_WELL) * 2) - 1;
+                    hider_remains = WAIT_STATE_BRIEF(ch, hiding_pulses, CMD_HIDE, 1, 30,
+                        AFF_WAITING | AFF_WAITWHEEL);
+                } else {
                     /* Hiding after sneaking in -> 3 beats*/
-                    WAIT_STATE_BRIEF(ch, skills[SKILL_HIDE].beats - 1, CMD_HIDE, 1, 30,
-                                     AFF_WAITING | AFF_WAITWHEEL);
-            else
+                    const int hiding_pulses = skills[SKILL_HIDE].beats - 1;
+                    hider_remains = WAIT_STATE_BRIEF(ch, hiding_pulses, CMD_HIDE, 1, 30,
+                        AFF_WAITING | AFF_WAITWHEEL);
+                }
+            } else {
                 /*Hiding well with no sneak -> 9 beats, with four being default for normal hide*/
-                WAIT_STATE_BRIEF(ch,
-                                 skills[SKILL_HIDE].beats *
-                                     (IS_SET(ch->specials2.hide_flags, HIDING_WELL) * 2 + 1),
-                                 CMD_HIDE, 1, 30, AFF_WAITING | AFF_WAITWHEEL);
+                const int hiding_pulses = skills[SKILL_HIDE].beats
+                    * (IS_SET(ch->specials2.hide_flags, HIDING_WELL) * 2 + 1);
+                hider_remains = WAIT_STATE_BRIEF(ch, hiding_pulses, CMD_HIDE, 1, 30,
+                    AFF_WAITING | AFF_WAITWHEEL);
+            }
+
+            if (!hider_remains) {
+                return;
+            }
 
             if (IS_SET(ch->specials2.hide_flags, HIDING_WELL))
                 send_to_char("You carefully choose a place to hide.\n\r", ch);
@@ -721,11 +732,11 @@ ACMD(do_hide) {
     hide_skill = hide_prof(ch);
     if (IS_SET(ch->specials2.hide_flags, HIDING_WELL)) {
         send_to_char("You carefully hide yourself.\r\n", ch);
-        hide_chance = number(hide_skill * 3 / 4, hide_skill);
+        hide_chance = hide_roll(hide_skill, true);
         REMOVE_BIT(ch->specials2.hide_flags, HIDING_WELL);
     } else {
         send_to_char("You hide yourself.\r\n", ch);
-        hide_chance = number(hide_skill / 2, hide_skill * 3 / 4);
+        hide_chance = hide_roll(hide_skill, false);
     }
     GET_HIDING(ch) = hide_chance;
 
@@ -733,7 +744,9 @@ ACMD(do_hide) {
         SET_BIT(ch->specials.affected_by, AFF_HIDE);
 }
 
-ACMD(do_sneak) {
+// Toggles AFF_SNEAK on a PC.
+ACMD(do_sneak)
+{
     if (IS_NPC(ch)) {
         send_to_char("Either you sneak or you don't.\r\n", ch);
         return;
@@ -753,8 +766,9 @@ ACMD(do_sneak) {
  * the intended victim is not a VALID victim, then we return
  * NULL.
  */
-struct char_data *ambush_get_valid_victim(struct char_data *ch, struct waiting_type *target) {
-    struct char_data *victim;
+struct char_data* ambush_get_valid_victim(struct char_data* ch, const struct waiting_type* target)
+{
+    struct char_data* victim = nullptr;
 
     if (target->targ1.type == TARGET_TEXT)
         victim = get_char_room_vis(ch, target->targ1.ptr.text->text);
@@ -768,8 +782,7 @@ struct char_data *ambush_get_valid_victim(struct char_data *ch, struct waiting_t
         return nullptr;
     }
 
-    if ((IS_AFFECTED(ch, AFF_CHARM) && ch->master == victim) ||
-        (IS_AFFECTED(victim, AFF_CHARM) && victim->master == ch)) {
+    if ((IS_AFFECTED(ch, AFF_CHARM) && ch->master == victim) || (IS_AFFECTED(victim, AFF_CHARM) && victim->master == ch)) {
         act("$N is just such a good friend, you simply can't hit $M.", FALSE, ch, 0, victim,
             TO_CHAR);
         return nullptr;
@@ -803,7 +816,8 @@ struct char_data *ambush_get_valid_victim(struct char_data *ch, struct waiting_t
  * the return value denotes how WELL the ambush succeeded.
  * Higher return values denote more successful ambushes.
  */
-int ambush_calculate_success(struct char_data *ch, struct char_data *victim) {
+int ambush_calculate_success(const struct char_data* ch, const struct char_data* victim)
+{
     int percent;
 
     percent = number(-100, 0);
@@ -822,7 +836,9 @@ int ambush_calculate_success(struct char_data *ch, struct char_data *victim) {
     return percent;
 }
 
-int calculate_ambush_damage_cap(const char_data *attacker) {
+// Returns the soft ambush damage cap scaled by attacker's PROF_RANGER level.
+int calculate_ambush_damage_cap(const char_data* attacker)
+{
     assert(attacker);
 
     int ranger_level = utils::get_prof_level(PROF_RANGER, *attacker);
@@ -840,7 +856,8 @@ int calculate_ambush_damage_cap(const char_data *attacker) {
  * against an opponent with no awareness, the modifier should be
  * on the order of 60.
  */
-int ambush_calculate_damage(char_data *attacker, char_data *victim, int modifier) {
+int ambush_calculate_damage(const char_data* attacker, const char_data* victim, int modifier)
+{
     if (modifier <= 0)
         return 0;
 
@@ -858,8 +875,7 @@ int ambush_calculate_damage(char_data *attacker, char_data *victim, int modifier
     damage_dealt *= std::min(GET_HIT(victim), GET_PROF_LEVEL(PROF_RANGER, attacker) * 20);
 
     /* Penalize for gear encumbrance and weapon encumbrance */
-    damage_dealt /= 400 + 5 * (utils::get_encumbrance(*attacker) +
-                               utils::get_leg_encumbrance(*attacker) + weapon_bulk * weapon_bulk);
+    damage_dealt /= 400 + 5 * (utils::get_encumbrance(*attacker) + utils::get_leg_encumbrance(*attacker) + weapon_bulk * weapon_bulk);
 
     /* Add a small constant amount of damage */
     damage_dealt += GET_PROF_LEVEL(PROF_RANGER, attacker) - GET_LEVELA(victim) + 10;
@@ -888,15 +904,17 @@ int ambush_calculate_damage(char_data *attacker, char_data *victim, int modifier
     return damage_dealt;
 }
 
-ACMD(do_ambush) {
-    struct char_data *victim;
+// Starts (subcmd == 0) or resolves (subcmd == 1) a SKILL_AMBUSH attack.
+ACMD(do_ambush)
+{
+    struct char_data* victim;
     int success;
     int dmg;
 
     if (IS_SHADOW(ch)) {
         send_to_char("Hmm, perhaps you've spent too much time in"
                      " mortal lands.\r\n",
-                     ch);
+            ch);
         return;
     }
 
@@ -908,7 +926,7 @@ ACMD(do_ambush) {
     if (IS_SET(world[ch->in_room].room_flags, PEACEROOM)) {
         send_to_char("A peaceful feeling overwhelms you, and you cannot bring"
                      " yourself to attack.\n\r",
-                     ch);
+            ch);
         return;
     }
 
@@ -917,7 +935,7 @@ ACMD(do_ambush) {
         return;
     }
 
-    struct obj_data *weapon;
+    struct obj_data* weapon;
     weapon = ch->equipment[WIELD];
     game_types::weapon_type w_type = weapon->get_weapon_type();
 
@@ -945,7 +963,7 @@ ACMD(do_ambush) {
         act("$n renouces $s sanctuary!", FALSE, ch, 0, 0, TO_ROOM);
     }
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
 
     switch (subcmd) {
     case -1:
@@ -964,18 +982,19 @@ ACMD(do_ambush) {
         if (!bb_instance.is_target_valid(ch, victim)) {
             send_to_char("You feel the Gods looking down upon you, and protecting your target.  "
                          "You don't leave your cover.\r\n",
-                         ch);
+                ch);
             return;
         }
 
         /* TARGET_CHAR stores the victim, TARGET_TEXT stores the keyword */
-        if (wtl->targ1.type == TARGET_CHAR)
-            WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats, CMD_AMBUSH, 1, 30, 0,
-                            GET_ABS_NUM(victim), victim, AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
-        else
-            WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats, CMD_AMBUSH, 1, 30, 0, 0,
-                            get_from_txt_block_pool(wtl->targ1.ptr.text->text),
-                            AFF_WAITING | AFF_WAITWHEEL, TARGET_TEXT);
+        if (wtl->targ1.type == TARGET_CHAR) {
+            (void)WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats, CMD_AMBUSH, 1, 30, 0,
+                GET_ABS_NUM(victim), victim, AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        } else {
+            txt_block* ambushed_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
+            (void)WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats, CMD_AMBUSH, 1, 30, 0, 0,
+                ambushed_keyword, AFF_WAITING | AFF_WAITWHEEL, TARGET_TEXT);
+        }
 
         return;
 
@@ -984,7 +1003,7 @@ ACMD(do_ambush) {
             vmudlog(BRF, "ERROR: ambush callback with no context");
             send_to_char("Error: ambush callback with no callback context.\r\n"
                          "Please report this to an immortal.\r\n",
-                         ch);
+                ch);
             return;
         }
 
@@ -995,7 +1014,7 @@ ACMD(do_ambush) {
         if (!bb_instance.is_target_valid(ch, victim)) {
             send_to_char("You feel the Gods looking down upon you, and protecting your target.  "
                          "You don't leave your cover.\r\n",
-                         ch);
+                ch);
             return;
         }
 
@@ -1030,9 +1049,10 @@ ACMD(do_ambush) {
  * optional trap target keyword, which is stored in
  * target->targ1.ptr.text->text.
  */
-struct char_data *trap_get_valid_victim(struct char_data *ch, struct waiting_type *target) {
-    char *keyword;
-    struct char_data *victim;
+struct char_data* trap_get_valid_victim(struct char_data* ch, const struct waiting_type* target)
+{
+    char* keyword;
+    struct char_data* victim = nullptr;
 
     if (target->targ1.type == TARGET_NONE)
         victim = target->targ2.ptr.ch;
@@ -1075,7 +1095,9 @@ struct char_data *trap_get_valid_victim(struct char_data *ch, struct waiting_typ
     return victim;
 }
 
-void trap_cleanup_quiet(struct char_data *ch) {
+// Clears ch's trap delay, target blocks, and store_prog_number 16 without messaging.
+void trap_cleanup_quiet(struct char_data* ch)
+{
     abort_delay(ch);
     ch->delay.targ1.cleanup();
     ch->delay.targ2.cleanup();
@@ -1084,7 +1106,9 @@ void trap_cleanup_quiet(struct char_data *ch) {
         ch->specials.store_prog_number = 0;
 }
 
-bool can_do_trap(char_data &character, int subcmd) {
+// Validates non-shadow state, SKILL_AMBUSH, and light wielded weapon (bulk <= 2) for trapping.
+bool can_do_trap(char_data& character, int subcmd)
+{
     const int max_trap_weapon_bulk = 2;
 
     if (IS_SHADOW(&character)) {
@@ -1102,7 +1126,7 @@ bool can_do_trap(char_data &character, int subcmd) {
         return false;
     }
 
-    const obj_data *weapon = character.equipment[WIELD];
+    const obj_data* weapon = character.equipment[WIELD];
     if (!weapon) {
         if (subcmd != 0) {
             if (subcmd == -1)
@@ -1137,14 +1161,16 @@ bool can_do_trap(char_data &character, int subcmd) {
     return true;
 }
 
-bool is_valid_subcommand(char_data &character, int sub_command, const waiting_type *wtl) {
+// Returns false (and logs) if a callback trap subcommand (> 0) lacks a waiting_type context.
+bool is_valid_subcommand(char_data& character, int sub_command, const waiting_type* wtl)
+{
     /* Sanity check ... All subcmds past 0 are callbacks and require a context */
     if (sub_command > 0 && wtl == NULL) {
         vmudlog(BRF, "do_trap: subcmd=%d, but the context is NULL!", sub_command);
         vsend_to_char(&character,
-                      "ERROR: trap subcommand is %d, but the context is null.\r\n"
-                      "Please report this message to an immortal.\r\n",
-                      sub_command);
+            "ERROR: trap subcommand is %d, but the context is null.\r\n"
+            "Please report this message to an immortal.\r\n",
+            sub_command);
 
         return false;
     }
@@ -1152,47 +1178,30 @@ bool is_valid_subcommand(char_data &character, int sub_command, const waiting_ty
     return true;
 }
 
+// Manages the trap state machine across subcmd -1 (cancel), 0 (start), 1 (armed),
+// 2 (triggered by react_trap in spec_pro.cpp), and 3 (spring trap for half ambush damage + bash).
 // drelidan:  Copied ACMD macro here so I could see the arguments.
 // void do_trap(struct char_data *ch, char *argument, struct waiting_type * wtl, int cmd, int
 // subcmd)
-ACMD(do_trap) {
+ACMD(do_trap)
+{
+    // Bug: ignore_recursion is a process-wide static flag shared across all characters.
     static int ignore_recursion = 0;
-    struct char_data *victim;
+    struct char_data* victim;
     int dmg;
     int success;
 
-    // Early out if some preconditions aren't met.
     if (!can_do_trap(*ch, subcmd))
         return;
 
-    // Perform a command sanity check.
     if (!is_valid_subcommand(*ch, subcmd, wtl))
         return;
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
 
-    /*
-     * Subcommand callbacks:
-     *  -1   Cancel the current trap.  See the SUPER HACK note in case 2 to
-     *       see what the purpose of ignore_recursion is.
-     *   0   Command issued by a player or mob.  Has either a text keyword
-     *       as an argument or has no argument.
-     *   1   Callback: trap setup complete.  We cheat a little and store
-     *       important target data on the character's waiting structure.
-     *       This may cause problems if some other wait activity happens,
-     *       because then the target data for our trap will be cleared.
-     *   2   do_trap was called from react_trap in spec_pro.cc.  This means
-     *       that someone has entered the room with ch.  If the person who
-     *       entered matches ch's target data, then ch will attempt to trap
-     *       them.  We delay ch's trap for 1 game tick before letting it go
-     *       off.
-     *   3   The trap is actually occurring.  Damage and bash the victim if
-     *       the trap is successful.  Damage and success percent are heavily
-     *       based on ambush success and damage.
-     */
+    // History: history/ranger.md#do-trap-subcommand-callbacks
     switch (subcmd) {
     case -1:
-        /* XXX: SUPER HACK */
         if (ignore_recursion) {
             ignore_recursion = 0;
             return;
@@ -1204,26 +1213,30 @@ ACMD(do_trap) {
     case 0:
         send_to_char("You begin setting up your trap...\r\n", ch);
 
-        /* If there's a target keyword, then store it */
+        // Bug: dereferences wtl->targ1 without checking wtl != nullptr.
         if (wtl->targ1.type == TARGET_TEXT) {
-            WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats * 2, CMD_TRAP, 1, 30, 0, 0,
-                            get_from_txt_block_pool(wtl->targ1.ptr.text->text),
-                            AFF_WAITING | AFF_WAITWHEEL, TARGET_TEXT);
+            txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
+            (void)WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats * 2, CMD_TRAP, 1, 30, 0, 0,
+                trapped_keyword, AFF_WAITING | AFF_WAITWHEEL, TARGET_TEXT);
         } else {
-            WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats * 2, CMD_TRAP, 1, 30, 0, 0, NULL,
-                            AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
+            (void)WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats * 2, CMD_TRAP, 1, 30, 0, 0,
+                nullptr, AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
         }
         break;
 
     case 1:
         send_to_char("You begin to wait patiently for your victim.\r\n", ch);
 
-        /* Use the wait state to store the target data */
+        // Use the wait state to store the target data.
         if (wtl->targ1.type == TARGET_TEXT) {
-            WAIT_STATE_FULL(ch, -1, CMD_TRAP, 2, 30, 0, 0,
-                            get_from_txt_block_pool(wtl->targ1.ptr.text->text), 0, TARGET_TEXT);
+            txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
+            if (!WAIT_STATE_FULL(ch, -1, CMD_TRAP, 2, 30, 0, 0, trapped_keyword, 0, TARGET_TEXT)) {
+                return;
+            }
         } else {
-            WAIT_STATE_FULL(ch, -1, CMD_TRAP, 2, 30, 0, 0, NULL, 0, TARGET_NONE);
+            if (!WAIT_STATE_FULL(ch, -1, CMD_TRAP, 2, 30, 0, 0, nullptr, 0, TARGET_NONE)) {
+                return;
+            }
         }
 
         /* We use spec_prog 16 for people with trap */
@@ -1237,26 +1250,20 @@ ACMD(do_trap) {
 
         ch->specials.store_prog_number = 0;
 
-        /*
-         * XXX: SUPER HACK.  If we are here, then case 1 has happened already.
-         * In case 1, we store trap's target information in the character's
-         * delay variable.  However, when we call WAIT_STATE_FULL, it will call
-         * complete_delay, which will then call do_trap with subcmd -1 to clear
-         * the data we stored there.  Once those targets are deleted, we're
-         * screwed.
-         *
-         * So what we have here is a static variable that we set to 1 when we
-         * know this screwball scenario is going to happen.  When ignore_recursion
-         * is 1, then case -1 above reacts accordingly and does not clear the
-         * target data.
-         */
+        // Suppress the subcmd -1 cancellation callback triggered when WAIT_STATE_FULL()
+        // replaces the armed wait state from case 1, preserving trap target data.
+        // History: history/ranger.md#do-trap-ignore-recursion-hack
         ignore_recursion = 1;
         if (wtl->targ1.type == TARGET_TEXT) {
-            WAIT_STATE_FULL(ch, 1, CMD_TRAP, 3, 40, 0, 0,
-                            get_from_txt_block_pool(wtl->targ1.ptr.text->text), AFF_WAITING,
-                            TARGET_TEXT);
+            txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
+            if (!WAIT_STATE_FULL(ch, 1, CMD_TRAP, 3, 40, 0, 0, trapped_keyword, AFF_WAITING,
+                    TARGET_TEXT)) {
+                return;
+            }
         } else {
-            WAIT_STATE_FULL(ch, 1, CMD_TRAP, 3, 40, 0, 0, NULL, AFF_WAITING, TARGET_NONE);
+            if (!WAIT_STATE_FULL(ch, 1, CMD_TRAP, 3, 40, 0, 0, nullptr, AFF_WAITING, TARGET_NONE)) {
+                return;
+            }
         }
 
         /* WAIT_STATE_FULL clobbers targ2 unconditionally, so we refill it */
@@ -1280,7 +1287,7 @@ ACMD(do_trap) {
         if (!bb_instance.is_target_valid(ch, victim)) {
             send_to_char("You feel the Gods looking down upon you, and protecting your target.  "
                          "You remain in wait...\r\n",
-                         ch);
+                ch);
 
             /* Reset the trap.  do_trap subcmd=1 does exactly this. */
             do_trap(ch, "", wtl, CMD_TRAP, 1);
@@ -1296,9 +1303,17 @@ ACMD(do_trap) {
             dmg = ambush_calculate_damage(ch, victim, success);
             dmg = dmg >> 1; // Cut the damage in half?  Easier ways to do this.  dmg = dmg >> 1;
 
-            // Set a bash affection on the victim
-            WAIT_STATE_FULL(victim, 5, CMD_BASH, 2, 80, 0, 0, 0, AFF_WAITING | AFF_BASH,
-                            TARGET_IGNORE);
+            // Set a bash affection on the victim; ending its own delay runs the rest of a paused
+            // script, which can remove the victim or the trapper.
+            freed_watch trapper_watch(ch);
+            if (!WAIT_STATE_FULL(victim, 5, CMD_BASH, 2, 80, 0, 0, 0, AFF_WAITING | AFF_BASH,
+                    TARGET_IGNORE)) {
+                return;
+            }
+
+            if (trapper_watch.freed()) {
+                return;
+            }
 
             damage(ch, victim, dmg, SKILL_TRAP, 0);
         }
@@ -1311,11 +1326,13 @@ ACMD(do_trap) {
     }
 }
 
-ACMD(do_calm) {
+// Calms an aggressive animal NPC (removing MOB_AGGRESSIVE and applying SKILL_CALM).
+ACMD(do_calm)
+{
     int calm_skill;
-    struct char_data *victim;
+    struct char_data* victim;
     struct waiting_type tmpwtl;
-    struct affected_type af;
+    struct affected_type af{};
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too airy for that.\r\n", ch);
@@ -1349,7 +1366,7 @@ ACMD(do_calm) {
             send_to_char("Your victim is no longer among us.\r\n", ch);
             return;
         }
-        victim = (struct char_data *)wtl->targ1.ptr.ch;
+        victim = (struct char_data*)wtl->targ1.ptr.ch;
         break;
     default:
         sprintf(buf2, "do_calm: illegal subcommand '%d'.\r\n", subcmd);
@@ -1376,6 +1393,7 @@ ACMD(do_calm) {
         return;
     } else if (GET_POS(victim) < POSITION_FIGHTING) {
         send_to_char("Your target needs to be standing.\r\n", ch);
+        // Bug: missing return here falls through to calm non-standing animals.
     }
     switch (subcmd) {
     case 0:
@@ -1383,15 +1401,20 @@ ACMD(do_calm) {
             send_to_char("Learn how to calm properly first!\n\r", ch);
             return;
         }
-        /* #define is here for readability only. */
+        {
+            // Confusion can drive calm_skill far enough below zero to cancel the ranger level,
+            // or outweigh it. A divisor below 1 counts as 1, the longest wait the formula gives
+            // otherwise: a negative one would give a negative wait, which never completes.
+            int calm_divisor = GET_PROF_LEVEL(PROF_RANGER, ch) + calm_skill / 15;
+            if (calm_divisor < 1) {
+                calm_divisor = 1;
+            }
 
-#define CALM_WAIT_BEATS                                                                            \
-    skills[SKILL_CALM].beats * 2 * GET_LEVEL(victim) /                                             \
-        (GET_PROF_LEVEL(PROF_RANGER, ch) + calm_skill / 15)
-
-        WAIT_STATE_FULL(ch, CALM_WAIT_BEATS, CMD_CALM, 1, 50, 0, GET_ABS_NUM(victim), victim,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
-#undef CALM_WAIT_BEATS
+            const int calm_wait_beats
+                = skills[SKILL_CALM].beats * 2 * GET_LEVEL(victim) / calm_divisor;
+            (void)WAIT_STATE_FULL(ch, calm_wait_beats, CMD_CALM, 1, 50, 0, GET_ABS_NUM(victim),
+                victim, AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        }
 
         break;
     case 1:
@@ -1429,11 +1452,13 @@ ACMD(do_calm) {
     }
 }
 
-bool is_strong_enough_to_tame(char_data *tamer, char_data *animal, bool include_current_followers) {
+// Returns true if tamer's ranger level and taming/animal skills are sufficient for animal.
+bool is_strong_enough_to_tame(const char_data* tamer, const char_data* animal, bool include_current_followers)
+{
     int tame_skill = GET_SKILL(tamer, SKILL_TAME) + GET_RAW_SKILL(tamer, SKILL_ANIMALS) / 2;
 
-    int levels_over_required =
-        (GET_PROF_LEVEL(PROF_RANGER, tamer) / 3 + tame_skill / 30 - GET_LEVEL(animal));
+    int levels_over_required = (GET_PROF_LEVEL(PROF_RANGER, tamer) / 3 + tame_skill / 30 - GET_LEVEL(animal));
+    // Bug: subtracts without assigning, making include_current_followers a no-op.
     if (include_current_followers) {
         levels_over_required - get_followers_level(tamer);
     }
@@ -1447,13 +1472,15 @@ bool is_strong_enough_to_tame(char_data *tamer, char_data *animal, bool include_
     return levels_over_required >= 0;
 }
 
-ACMD(do_tame) {
+// Attempts to tame a non-fighting animal NPC into a charmed MOB_PET follower.
+ACMD(do_tame)
+{
     int tame_skill, levels_over_required, tmp_abil;
     double tmp_skl;
-    struct char_data *victim = NULL;
+    struct char_data* victim = NULL;
     struct waiting_type tmpwtl;
-    struct affected_type af;
-    affected_type *existing_affect;
+    struct affected_type af{};
+    affected_type* existing_affect;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\r\n", ch);
@@ -1463,7 +1490,7 @@ ACMD(do_tame) {
     if (IS_NPC(ch) && IS_AFFECTED(ch, AFF_CHARM)) {
         send_to_char("Your superior would not approve of your building"
                      " an army.\n\r",
-                     ch);
+            ch);
         return;
     }
     tame_skill = GET_SKILL(ch, SKILL_TAME) + GET_RAW_SKILL(ch, SKILL_ANIMALS) / 2;
@@ -1489,12 +1516,13 @@ ACMD(do_tame) {
             send_to_char("Your victim is no longer among us.\r\n", ch);
             return;
         }
-        victim = (struct char_data *)wtl->targ1.ptr.ch;
+        victim = (struct char_data*)wtl->targ1.ptr.ch;
     }
 
     double ranger_level = (double)GET_PROF_LEVEL(PROF_RANGER, ch) / 3;
     double divided_tame_skill = (double)tame_skill / 30;
     double skill_total = ranger_level + divided_tame_skill;
+    // Bug: dereferences victim before validating subcmd (invalid subcmds leave victim null).
     levels_over_required = (int)skill_total - GET_LEVEL(victim) - get_followers_level(ch);
 
     if (affected_by_spell(victim, SKILL_CALM))
@@ -1550,11 +1578,10 @@ ACMD(do_tame) {
             return;
         }
 
-        WAIT_STATE_FULL(ch,
-                        skills[SKILL_TAME].beats * GET_LEVEL(victim) * 2 /
-                            (GET_PROF_LEVEL(PROF_RANGER, ch) + 1),
-                        CMD_TAME, 1, 50, 0, GET_ABS_NUM(victim), victim,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        (void)WAIT_STATE_FULL(ch,
+            skills[SKILL_TAME].beats * GET_LEVEL(victim) * 2 / (GET_PROF_LEVEL(PROF_RANGER, ch) + 1),
+            CMD_TAME, 1, 50, 0, GET_ABS_NUM(victim), victim,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
         return;
 
     case 1:
@@ -1590,7 +1617,14 @@ ACMD(do_tame) {
                 if (zone_table[GET_LOADZONE(victim)].cmd[GET_LOADLINE(victim) - 1].existing < 0) {
                     zone_table[GET_LOADZONE(victim)].cmd[GET_LOADLINE(victim) - 1].existing = 0;
                 }
+                /* Cut the tame loose from its zone line, or extract_char will
+                 * decrement existing a second time when it dies. */
+                GET_LOADLINE(victim) = 0;
             }
+
+            /* A tame no longer belongs to the zone command that loaded it,
+             * so implementing the zone must not count it there again. */
+            GET_MOB_LOADROOM(victim) = 0;
 
             affect_from_char(victim, SKILL_TAME);
             add_follower(victim, ch, FOLLOW_MOVE);
@@ -1640,10 +1674,12 @@ ACMD(do_tame) {
     }
 }
 
-ACMD(do_whistle) {
+// Whistles across ch's zone to disengage fighting pets or recall idle pets via AFF_HUNT.
+ACMD(do_whistle)
+{
     int rm_num, zone_num, cur_room_num;
-    struct room_data *rm;
-    struct char_data *tmpch;
+    struct room_data* rm;
+    struct char_data* tmpch;
 
     cur_room_num = ch->in_room;
     zone_num = world[cur_room_num].zone;
@@ -1655,8 +1691,8 @@ ACMD(do_whistle) {
 
     if (!subcmd) { /* setting a delay */
         send_to_char("You gather your breath.\r\n", ch);
-        WAIT_STATE_FULL(ch, skills[SKILL_WHISTLE].beats, CMD_WHISTLE, 1, 50, 0, 0, 0,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
+        (void)WAIT_STATE_FULL(ch, skills[SKILL_WHISTLE].beats, CMD_WHISTLE, 1, 50, 0, 0, 0,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
         return;
     } else if (subcmd == 1) {
         if ((GET_SKILL(ch, SKILL_WHISTLE) + (GET_RACE(ch) == 13 ? 99 : 0)) < number(0, 99)) {
@@ -1679,15 +1715,32 @@ ACMD(do_whistle) {
             else
                 act("You hear a powerful whistle nearby.", FALSE, ch, 0, 0, TO_ROOM);
 
-            for (tmpch = rm->people; tmpch; tmpch = tmpch->next_in_room) {
+            struct char_data* next_tmpch;
+
+            for (tmpch = rm->people; tmpch; tmpch = next_tmpch) {
+                next_tmpch = tmpch->next_in_room;
+
                 if (MOB_FLAGGED(tmpch, MOB_PET) && (tmpch->master == ch)) {
+                    if (GET_POS(tmpch) == POSITION_FIGHTING) {
+                        /* in combat: just try to disengage this whistle; the
+                         * normal recall runs next time it's whistled while not fighting */
+                        // The flee can set off scripts that destroy the one saved next.
+                        freed_watch next_pet_watch(next_tmpch);
+                        do_flee(tmpch, "", 0, 0, 0);
+                        if (next_pet_watch.freed()) {
+                            break;
+                        }
+
+                        continue;
+                    }
+
                     /*
                      * this is the guy we need to come to ch
                      * Make him stand up
                      */
                     GET_POS(tmpch) = POSITION_STANDING;
                     update_pos(tmpch);
-                    affected_type newaf;
+                    affected_type newaf{};
                     newaf.type = SPELL_ACTIVITY;
                     newaf.duration = 5;
                     newaf.modifier = 1;
@@ -1703,7 +1756,9 @@ ACMD(do_whistle) {
     }
 }
 
-ACMD(do_stalk) {
+// Moves discreetly in a direction (SCMD_STALK) after a SKILL_STALK delay to mask tracks.
+ACMD(do_stalk)
+{
     int dir;
 
     if (IS_SHADOW(ch)) {
@@ -1741,8 +1796,11 @@ ACMD(do_stalk) {
         return;
     }
 
-    WAIT_STATE_BRIEF(ch, skills[SKILL_STALK].beats, dir + 1, SCMD_STALK, 30,
-                     AFF_WAITING | AFF_WAITWHEEL);
+    if (!WAIT_STATE_BRIEF(ch, skills[SKILL_STALK].beats, dir + 1, SCMD_STALK, 30,
+            AFF_WAITING | AFF_WAITWHEEL)) {
+        return;
+    }
+
     ch->delay.targ1.type = TARGET_DIR;
     ch->delay.targ1.ch_num = dir;
 
@@ -1752,8 +1810,10 @@ ACMD(do_stalk) {
     return;
 }
 
-ACMD(do_cover) {
-    room_data *tmproom;
+// Ages or erases tracks in ch->in_room using SKILL_STALK.
+ACMD(do_cover)
+{
+    room_data* tmproom;
     int tmp, dir, dt, tr_time;
 
     if (IS_SHADOW(ch)) {
@@ -1771,8 +1831,11 @@ ACMD(do_cover) {
         if (GET_KNOWLEDGE(ch, SKILL_STALK) <= 0) {
             send_to_char("You fumble around, trying to tidy up the place.\r\n", ch);
         } else {
-            WAIT_STATE_BRIEF(ch, skills[SKILL_STALK].beats, CMD_COVER, 1, 30,
-                             AFF_WAITING | AFF_WAITWHEEL);
+            if (!WAIT_STATE_BRIEF(ch, skills[SKILL_STALK].beats, CMD_COVER, 1, 30,
+                    AFF_WAITING | AFF_WAITWHEEL)) {
+                return;
+            }
+
             send_to_char("You start covering up the tracks.\r\n", ch);
         }
         act("$n moves around, making small adjustments.", TRUE, ch, 0, 0, TO_ROOM);
@@ -1787,8 +1850,7 @@ ACMD(do_cover) {
     tmproom = &world[ch->in_room];
 
     for (tmp = 0; tmp < NUM_OF_TRACKS; tmp++) {
-        if (tmproom->room_track[tmp].char_number != 0 &&
-            GET_KNOWLEDGE(ch, SKILL_STALK) * 2 > number(1, 100)) {
+        if (tmproom->room_track[tmp].char_number != 0 && GET_KNOWLEDGE(ch, SKILL_STALK) * 2 > number(1, 100)) {
             dt = number(1, 20);
             tr_time = tmproom->room_track[tmp].condition;
             dir = tmproom->room_track[tmp].data & 7;
@@ -1806,7 +1868,9 @@ ACMD(do_cover) {
     send_to_char("You sweep over the room, getting rid of the tracks.\r\n", ch);
 }
 
-ACMD(do_hunt) {
+// Toggles AFF_HUNT so ch automatically notices fresh tracks while moving.
+ACMD(do_hunt)
+{
     if (IS_SHADOW(ch)) {
         send_to_char("You can't notice details like that.\r\n", ch);
         return;
@@ -1821,35 +1885,21 @@ ACMD(do_hunt) {
     }
 }
 
-/*
- * Used when a character successfully sneaks into a room
- * without anyone noticing.  As the name implies, `snuck_in'
- * assumes that `ch' has snuck into his new room successfully;
- * this, of course, assumes that `ch' is at least sneaking!
- * Note also that the small hide value awarded by snuck_in is
- * a normal hide value, and will vanish should the character
- * perform any revealing action; because of the HIDE_SNUCK_IN
- * bit, stop_hiding needs to unset this bit in addition to
- * removing the GET_HIDING level.  snuck_in also facilitates
- * the small delay associated with using sneak.
- * The purpose is to:
- *   - notify the player that he moved without catching attention,
- *     assuming that there is at least one visible character visible
- *     to `ch' in the room he is entering.
- *   - cause a regular hide (this is so that sneak can actually be
- *     used vs. mobs.)
- *   - set the SNUCK_IN bit in specials2, so that get_real_stealth
- *     calls can determine whether or not we should bonus this
- *     character for his sneaking
- */
-void snuck_in(struct char_data *ch) {
+// Applies post-sneak entry effects after ch sneaks unnoticed into ch->in_room:
+// - Sets a partial hide value, AFF_HIDE, and HIDING_SNUCK_IN.
+// - Notifies ch if another visible character is present in the room.
+// - Replaces any active delay (its command gets the -1 cancel) with a plain wait of its
+//   remaining time + 1-2 pulses; PS_Stealth halves the total.
+// History: history/ranger.md#snuck-in-design-notes
+void snuck_in(struct char_data* ch)
+{
     GET_HIDING(ch) = number(hide_prof(ch) / 3, hide_prof(ch) * 4 / 5);
     if (GET_HIDING(ch) > 0) {
         SET_BIT(ch->specials.affected_by, AFF_HIDE);
     }
     SET_BIT(ch->specials2.hide_flags, HIDING_SNUCK_IN);
 
-    char_data *observer = NULL;
+    char_data* observer = NULL;
     for (observer = world[ch->in_room].people; observer; observer = observer->next_in_room) {
         if (observer != ch && CAN_SEE(ch, observer)) {
             break;
@@ -1860,34 +1910,8 @@ void snuck_in(struct char_data *ch) {
         send_to_char("You managed to enter without anyone noticing.\r\n", ch);
     }
 
-    /*
-     * If you're hunting, we don't want sneak to make your hunt delay
-     * non-existent, so we add the hunt delay to the sneak delay if
-     * you're hunting.
-     *
-     * For those confused as to why we use the variable `wait': since
-     * macro expansion simply replaces the text in the macro with the
-     * text we send it as arguments, sending 'ch->delay.wait_value + 2'
-     * doesn't actually work.  WAIT_STATE is called, it calls
-     * WAIT_STATE_FULL, which will call abort_delay (in the case of
-     * hunt), which will set ch->delay.wait_value to 0.  Your wait time
-     * will still be using the simple ch->delay.wait_value + 2 syntax
-     * when it actually performs the wait_value assignment in
-     * WAIT_STATE_FULL, but the value in ch->delay.wait_value will
-     * already be 0.
-     *
-     * Another worthy thing to note is that the WAIT_STATE macros seem
-     * to go through a lot of angst to circumvent the buzz-worthy 'double
-     * delays'; a double delay is just what is happening here: the hunt
-     * delay is still active, and we're throwing another on top of it.
-     * I don't really see what the problem with this is, assuming both
-     * delays were set with WAIT_STATE (and they are, for this case).
-     * Notice that if anyone ever muddles any sort of delay, sneak won't
-     * destroy the delay's value, but it'll destroy its other info.. not
-     * quite sure what we should do about this.
-     */
-
-    // Characters that are stealth spec do not have a sneak delay.
+    // Compute wait before calling WAIT_STATE(), which aborts and zeroes ch->delay.wait_value.
+    // History: history/ranger.md#snuck-in-wait-state-and-double-delays
     int wait = ch->delay.wait_value + 2;
     if (GET_PROF_LEVEL(PROF_RANGER, ch) > number(0, 60))
         wait = wait - 1;
@@ -1896,7 +1920,7 @@ void snuck_in(struct char_data *ch) {
         wait = wait * 0.5;
     }
 
-    WAIT_STATE(ch, wait);
+    (void)WAIT_STATE(ch, wait);
 }
 
 /*
@@ -1906,8 +1930,9 @@ void snuck_in(struct char_data *ch) {
  * confirming a successful sneak.  Do note that snuck_in does
  * assume that the sneak was performed successfully.
  */
-void snuck_out(struct char_data *ch) {
-    struct char_data *t;
+void snuck_out(struct char_data* ch)
+{
+    struct char_data* t;
 
     for (t = world[ch->in_room].people; t; t = t->next_in_room)
         if (t != ch && CAN_SEE(ch, t))
@@ -1916,30 +1941,21 @@ void snuck_out(struct char_data *ch) {
         send_to_char("You seem to have left without raising any alarm.\r\n", ch);
 }
 
-/*
- * hide_prof calculates the level of GET_HIDING that `hider'
- * should be able to hide himsef at, using mainly the number
- * generated by get_real_stealth and `hider's hide skill.
- * See get_real_stealth to see what's involved in this.
- *
- * Numbers for non-30 ranger below are absolete
- * hide_chance for a level 30 ranger with 100% hide and 100%
- * stealth in the an average stealth-bonus area operates in the
- * range of [75, 125].  A level 36 ranger hobbit with 100% hide/
- * stealth in the highest stealth area pulls a hide_chance in the
- * range of [135, 180].  In all generality, it's pretty safe to
- * target the [110, 140] range as the "legend hide" range.
- *
- * Note: the low end of the ranges above assume the hider is
- * performing a normal hide; the high end assumes the hider is
- * performing a hide well.
- */
-int hide_prof(struct char_data *hider) {
-    int hide_value;
-    int get_real_stealth(struct char_data *);
+/* The cover a finished hide gives from hide prof `prof`: a hide well
+ * rolls [3/4, 1] of it, a plain hide [1/2, 3/4]. */
+int hide_roll(int prof, bool well)
+{
+    return well ? number(prof * 3 / 4, prof) : number(prof / 2, prof * 3 / 4);
+}
 
-    hide_value = GET_SKILL(hider, SKILL_HIDE) + get_real_stealth(hider) +
-                 GET_PROF_LEVEL(PROF_RANGER, hider) - 30;
+// Computes hider's baseline hide proficiency from SKILL_HIDE, stealth, and ranger level.
+// History: history/ranger.md#hide-prof-tuning-ranges
+int hide_prof(const struct char_data* hider)
+{
+    int hide_value;
+    int get_real_stealth(const struct char_data*);
+
+    hide_value = GET_SKILL(hider, SKILL_HIDE) + get_real_stealth(hider) + GET_PROF_LEVEL(PROF_RANGER, hider) - 30;
 
     return hide_value;
 }
@@ -1953,7 +1969,8 @@ int hide_prof(struct char_data *hider) {
  *  - the specialization of `seeker' (stealth spec gets a bonus)
  *  - the race of `seeker' (elves get a bonus)
  */
-int see_hiding(struct char_data *seeker) {
+int see_hiding(const struct char_data* seeker)
+{
     int can_see, awareness;
 
     if (IS_NPC(seeker))
@@ -1972,21 +1989,24 @@ int see_hiding(struct char_data *seeker) {
     return can_see;
 }
 
-bool check_archery_accuracy(const char_data &archer, const char_data &victim) {
+// Rolls whether archer's shot bypasses chain/metal armor via SKILL_ACCURACY.
+bool check_archery_accuracy(const char_data& archer, const char_data& victim)
+{
     using namespace utils;
 
     double probability = get_prof_level(PROF_RANGER, archer) * 0.01; // 30% chance at 30r
-    probability -= get_skill_penalty(archer) * 0.0001;               // minus any skill penalty
-    probability -= get_dodge_penalty(archer) * 0.0001;               // minus any dodge penalty
-    probability *=
-        get_skill(archer, SKILL_ACCURACY) * 0.01; // scaled by skill - 100% gives us the above
+    probability -= get_skill_penalty(archer) * 0.0001; // minus any skill penalty
+    probability -= get_dodge_penalty(archer) * 0.0001; // minus any dodge penalty
+    probability *= get_skill(archer, SKILL_ACCURACY) * 0.01; // scaled by skill - 100% gives us the above
 
     double roll = number();
 
     return roll < probability;
 }
 
-int shoot_calculate_success(const char_data &archer) {
+// Returns archer's percentage hit chance (SKILL_ARCHERY + SKILL_ACCURACY / 10).
+int shoot_calculate_success(const char_data& archer)
+{
     int success_chance = 0;
     success_chance += utils::get_skill(archer, SKILL_ARCHERY);
     success_chance += utils::get_skill(archer, SKILL_ACCURACY) / 10;
@@ -1994,12 +2014,14 @@ int shoot_calculate_success(const char_data &archer) {
     return success_chance;
 }
 
-int get_hit_location(const char_data &victim) {
+// Rolls a weighted bodypart hit location for victim from bodyparts[].
+int get_hit_location(const char_data& victim)
+{
     int hit_location = 0;
 
     int body_type = victim.player.bodytype;
 
-    const race_bodypart_data &body_data = bodyparts[body_type];
+    const race_bodypart_data& body_data = bodyparts[body_type];
     if (body_data.bodyparts != 0) {
         int roll = number(1, 100);
         while (roll > 0 && hit_location < MAX_BODYPARTS) {
@@ -2013,15 +2035,17 @@ int get_hit_location(const char_data &victim) {
     return hit_location;
 }
 
-int apply_armor_to_arrow_damage(char_data &archer, char_data &victim, int damage, int location) {
-    /* Bogus hit location */
+// Reduces arrow damage by victim's chain/metal armor at location (min 1), unless accurate.
+int apply_armor_to_arrow_damage(char_data& archer, char_data& victim, int damage, int location)
+{
+    // Bug: checks location > MAX_WEAR instead of >= MAX_WEAR, allowing OOB read at MAX_WEAR.
     if (location < 0 || location > MAX_WEAR)
         return 0;
 
     /* If they've got armor, let's let it do its thing */
-    obj_data *armor = victim.equipment[location];
+    obj_data* armor = victim.equipment[location];
     if (armor) {
-        const obj_flag_data &obj_flags = armor->obj_flags;
+        const obj_flag_data& obj_flags = armor->obj_flags;
         if (obj_flags.is_chain() || obj_flags.is_metal()) {
             // The target has armor, but we made an accurate shot.
             if (check_archery_accuracy(archer, victim)) {
@@ -2056,7 +2080,8 @@ int apply_armor_to_arrow_damage(char_data &archer, char_data &victim, int damage
 //============================================================================
 // Returns a multiplier to archery damage based on ranger level.
 //============================================================================
-double get_ranger_level_multiplier(int ranger_level) {
+double get_ranger_level_multiplier(int ranger_level)
+{
     const double base_multiplier = 0.8;
 
     if (ranger_level <= 20)
@@ -2064,26 +2089,15 @@ double get_ranger_level_multiplier(int ranger_level) {
 
     // ranger level > 20
     int num_steps = ranger_level - 20;
-    return base_multiplier +
-           num_steps * 0.02; // ranger level 20 is 80% damage, 25 is 90% damage, 30 is base damage
+    return base_multiplier + num_steps * 0.02; // ranger level 20 is 80% damage, 25 is 90% damage, 30 is base damage
 }
 
-/*
- * shoot_calculate_damage
- *
- * Damage should be based on the archer's ranger level, dexterity modifier,
- *  the arrows that they are using, and the bow that they are using.
- *
- * If the archer performs an accurate shot, the target's armor is ignored.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 24, 2017 - Created function
- * drelidan: Jan 31, 2017 - First pass implementation.  Doesn't take weapon or
- *   arrow type into account.
- * slyon: Feb 3, 2017 - Added arrowto_dam into the equation
- * drelidan: Feburary 7, 2017 - Add weapon damage into the equation.
- */
-int shoot_calculate_damage(char_data *archer, char_data *victim, const obj_data *arrow,
-                           int &hit_location) {
+// Computes arrow damage from ranger level, strength, bow/arrow damage, and victim armor,
+// writing the rolled bodypart index into hit_location.
+// History: history/ranger.md#shoot-calculate-damage-history
+int shoot_calculate_damage(char_data* archer, char_data* victim, const obj_data* arrow,
+    int& hit_location)
+{
     using namespace utils;
 
     int ranger_level = get_prof_level(PROF_RANGER, *archer);
@@ -2092,10 +2106,9 @@ int shoot_calculate_damage(char_data *archer, char_data *victim, const obj_data 
 
     int arrow_todam = arrow->obj_flags.value[1];
 
-    obj_data *bow = archer->equipment[WIELD];
+    obj_data* bow = archer->equipment[WIELD];
     double weapon_damage = get_weapon_damage(bow);
-    double random_cap =
-        (arrow_todam + weapon_damage) * 1.25; // should be between ~4 and 30 at the ABSOLUTE max
+    double random_cap = (arrow_todam + weapon_damage) * 1.25; // should be between ~4 and 30 at the ABSOLUTE max
 
     double random_factor_1 = number(random_cap);
 
@@ -2107,7 +2120,7 @@ int shoot_calculate_damage(char_data *archer, char_data *victim, const obj_data 
     int arrow_hit_location = get_hit_location(*victim);
 
     int body_type = victim->player.bodytype;
-    const race_bodypart_data &body_data = bodyparts[body_type];
+    const race_bodypart_data& body_data = bodyparts[body_type];
 
     // Apply damage reduction.
     int armor_location = body_data.armor_location[arrow_hit_location];
@@ -2117,7 +2130,9 @@ int shoot_calculate_damage(char_data *archer, char_data *victim, const obj_data 
     return damage;
 }
 
-int shoot_calculate_wait(const char_data *archer) {
+// Computes bow draw wait delay in pulses from ENE_regen, ranger level, race, and shooting mode.
+int shoot_calculate_wait(const char_data* archer)
+{
     const int base_beats = 12;
     int min_beats = 4;
 
@@ -2141,25 +2156,25 @@ int shoot_calculate_wait(const char_data *archer) {
     return total_beats;
 }
 
-/*
- * This function will determine if an arrow breaks based on the
- * victims armor and percentage on arrows themself.
- * --------------------------- Change Log --------------------------------
- * drelidan: Jan 26, 2017 - Created function
- */
-bool does_arrow_break(const char_data *archer, const char_data *victim, obj_data *arrow,
-                      int hit_location) {
+// Destroys arrow and returns true if it breaks against chain/metal armor at hit_location.
+bool does_arrow_break(const char_data* archer, const char_data* victim, obj_data* arrow,
+    int hit_location)
+{
+    // Bug: on_arrow_hit passes a body-part index, which this uses as a WEAR_* slot without
+    // mapping it through armor_location[] as shoot_calculate_damage does, so it checks the
+    // wrong item. Also checks > MAX_WEAR instead of >= MAX_WEAR; not reachable from
+    // on_arrow_hit, whose index stays below MAX_BODYPARTS.
     if (hit_location < 0 || hit_location > MAX_WEAR) {
         return false;
     }
 
-    obj_data *armor = victim->equipment[hit_location];
+    obj_data* armor = victim->equipment[hit_location];
 
     if (armor == nullptr) {
         return false;
     }
 
-    const obj_flag_data &obj_flags = armor->obj_flags;
+    const obj_flag_data& obj_flags = armor->obj_flags;
 
     if (obj_flags.is_chain() || obj_flags.is_metal()) {
         int break_percentage = arrow->obj_flags.value[3];
@@ -2182,26 +2197,42 @@ bool does_arrow_break(const char_data *archer, const char_data *victim, obj_data
     return false;
 }
 
-/*
- * move_arrow_to_victim will take the arrow out of the shooters quiver and
- * tag the arrow with their character_id. After that it will move the arrow
- * into the victims inventory. We tag the arrow so the shooter can type recover
- * after the kill, and it will return all arrows with his character_id on it.
- *
- * This function will also handle the breaking of arrows based on the
- * victims armor and percentage on arrows themselves.
- *
- * Returns true if the arrow was moved to the victim, false if it was destroyed.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created function
- * drelidan: Jan 26, 2017 - Implemented function logic.
- */
-bool move_arrow_to_victim(char_data *archer, char_data *victim, obj_data *arrow) {
-    // Remove object from the character.
+/* The arrow <archer> shoots next: the first in the quiver it wears, or, for an NPC wearing none
+ * (a follower), the first missile in its own inventory. Null if it has none. */
+static obj_data* find_archer_arrow(const char_data* archer)
+{
+    const obj_data* quiver = archer->equipment[WEAR_BACK];
+    if (quiver && quiver->is_quiver()) {
+        return quiver->contains;
+    }
+    if (utils::is_pc(*archer)) {
+        return nullptr;
+    }
+    for (obj_data* item = archer->carrying; item; item = item->next_content) {
+        if (item->obj_flags.type_flag == ITEM_MISSILE) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+/* Puts <arrow>, from <archer>'s quiver or inventory (find_archer_arrow), in its inventory: one in
+ * the quiver is taken out of it, and one already in the inventory is left where it is, never put
+ * on that list a second time. */
+static void take_arrow_into_inventory(char_data* archer, obj_data* arrow)
+{
     if (arrow->in_obj) {
         obj_from_obj(arrow);
+        obj_to_char(arrow, archer);
     }
-    obj_to_char(arrow, archer); // Move it into his inventory.
+}
+
+// Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID for
+// do_recover(), and moves arrow into victim's inventory. Returns true.
+// History: history/ranger.md#move-arrow-to-victim-design
+bool move_arrow_to_victim(char_data* archer, char_data* victim, obj_data* arrow)
+{
+    take_arrow_into_inventory(archer, arrow);
     // tag arrow in value slot 2 of the shooter
     if (!IS_NPC(archer)) {
         arrow->obj_flags.value[2] = (int)archer->specials2.idnum;
@@ -2218,101 +2249,67 @@ bool move_arrow_to_victim(char_data *archer, char_data *victim, obj_data *arrow)
     return true;
 }
 
-/*
- * move_arrow_to_room will take the arrow out of the shooters quiver and
- * tag the arrow with their character_id. After that it will deposit the arrow
- * on the ground. We tag the arrow so the shooter can type recover
- * after the kill and it will return all arrows with his character_id on it.
- *
- * This function will also handle the breaking of arrows based on the
- * victims armor and percentage on arrows themself.
- *
- * Returns true if the arrow was moved to the victim, false if it was destroyed.
- * --------------------------- Change Log --------------------------------
- * drelidan: Feb 07, 2017 - Created function
- */
-void move_arrow_to_room(char_data *archer, obj_data *arrow, int room_num) {
-    // Remove object from the character.
-    if (arrow->in_obj) {
-        obj_from_obj(arrow);
-    }
-
-    obj_to_char(arrow, archer); // Move it into his inventory.
+// Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID, and drops
+// arrow into room_num.
+// History: history/ranger.md#move-arrow-to-room-design
+void move_arrow_to_room(char_data* archer, obj_data* arrow, int room_num)
+{
+    take_arrow_into_inventory(archer, arrow);
 
     // tag arrow in value slot 2 of the shooter
-    arrow->obj_flags.value[2] =
-        utils::is_pc(*archer) ? (int)archer->specials2.idnum : (int)archer->abs_number;
+    arrow->obj_flags.value[2] = utils::is_pc(*archer) ? (int)archer->specials2.idnum : (int)archer->abs_number;
 
     // Move the arrow to the room.
     obj_from_char(arrow);
     obj_to_room(arrow, room_num);
 }
 
-/*
- * can_ch_shoot will check all the prereqs for shooting a bow
- *  -- Does the ch have the correct equipment
- *  -- Does the ch have SKILL_ARCHERY prac'd
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 24, 2017 - Created function
- * slyon: Jan 25, 2017 - Renamed function to better reflect what it's doing
- */
-bool can_ch_shoot(char_data *archer) {
+// Validates bow, quiver/arrows, two-handed grip, SKILL_ARCHERY, and room flags for shooting.
+bool can_ch_shoot(char_data* archer)
+{
     using namespace utils;
 
     if (is_shadow(*archer)) {
         send_to_char("Hmm, perhaps you've spent too much time in the "
                      " mortal lands.\r\n",
-                     archer);
+            archer);
         return false;
     }
 
     if (is_npc(*archer) && is_mob_flagged(*archer, MOB_ORC_FRIEND)) {
         int dex = archer->get_cur_dex();
         if (dex < 18) {
-            char_data *receiver = archer->master ? archer->master : archer;
+            char_data* receiver = archer->master ? archer->master : archer;
             send_to_char("Your clumsy follower lacks the dexterity to use a bow.", receiver);
             return false;
         }
     }
 
-    const room_data &room = world[archer->in_room];
+    const room_data& room = world[archer->in_room];
     if (is_set(room.room_flags, (long)PEACEROOM)) {
         send_to_char("A peaceful feeling overwhelms you, and you cannot bring"
                      " yourself to attack.\r\n",
-                     archer);
+            archer);
         return false;
     }
 
-    const obj_data *weapon = archer->equipment[WIELD];
+    const obj_data* weapon = archer->equipment[WIELD];
     if (!weapon || !isname("bow", weapon->name)) {
         send_to_char("You must be wielding a bow to shoot.\r\n", archer);
         return false;
     }
 
-    const obj_data *quiver = archer->equipment[WEAR_BACK];
-    if (!quiver || !quiver->is_quiver()) {
-        if (is_pc(*archer)) {
-            send_to_char("You must be wearing a quiver on your back.\r\n", archer);
-            return false;
-        } else {
-            // Ensure that the NPC has an arrow.
-            obj_data *arrow = NULL;
+    const obj_data* quiver = archer->equipment[WEAR_BACK];
+    if (is_pc(*archer) && (!quiver || !quiver->is_quiver())) {
+        send_to_char("You must be wearing a quiver on your back.\r\n", archer);
+        return false;
+    }
 
-            // Must be a follower and shooting from their inventory.  Find the first missile they
-            // have.
-            for (obj_data *item = archer->carrying; item; item = item->next) {
-                if (item->obj_flags.type_flag == ITEM_MISSILE) {
-                    arrow = item;
-                    break;
-                }
-            }
-
-            if (arrow == NULL) {
-                char_data *receiver = archer->master ? archer->master : archer;
-                send_to_char("Your follower is out of arrows.", receiver);
-                return false;
-            }
-        }
+    // An NPC shoots from its quiver, or from its inventory if it wears none.
+    if (is_npc(*archer) && find_archer_arrow(archer) == nullptr) {
+        char_data* receiver = archer->master ? archer->master : archer;
+        send_to_char("Your follower is out of arrows.", receiver);
+        return false;
     }
 
     if (is_pc(*archer) && !quiver->contains) {
@@ -2333,14 +2330,11 @@ bool can_ch_shoot(char_data *archer) {
     return true;
 }
 
-/*
- * is_targ_valid will check to see if the target the shoot is a valid
- * one and return true if so and false if not.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created function
- */
-char_data *is_target_valid(char_data *archer, waiting_type *target) {
-    char_data *victim = nullptr;
+// Resolves and validates a shooting target from target->targ1 (or archer's current opponent);
+// returns the victim pointer or nullptr.
+char_data* is_target_valid(char_data* archer, const waiting_type* target)
+{
+    char_data* victim = nullptr;
 
     if (target->targ1.type == TARGET_TEXT) {
         victim = get_char_room_vis(archer, target->targ1.ptr.text->text);
@@ -2380,7 +2374,8 @@ char_data *is_target_valid(char_data *archer, waiting_type *target) {
 //============================================================================
 // Moves the arrow to the room specified.
 //============================================================================
-void do_move_arrow_to_room(char_data *archer, obj_data *arrow, int room_num) {
+void do_move_arrow_to_room(char_data* archer, obj_data* arrow, int room_num)
+{
     send_to_char("Your arrow harmlessly flies past your target.\r\n", archer);
     move_arrow_to_room(archer, arrow, room_num);
 }
@@ -2389,7 +2384,8 @@ void do_move_arrow_to_room(char_data *archer, obj_data *arrow, int room_num) {
 // Handles an arrow hitting a target - calculating and applying damage, and
 // moving the arrow to that target.
 //============================================================================
-void on_arrow_hit(char_data *archer, char_data *victim, obj_data *arrow) {
+void on_arrow_hit(char_data* archer, char_data* victim, obj_data* arrow)
+{
     int hit_location = 0;
     int damage_dealt = shoot_calculate_damage(archer, victim, arrow, hit_location);
     if (!does_arrow_break(archer, victim, arrow, hit_location)) {
@@ -2401,7 +2397,7 @@ void on_arrow_hit(char_data *archer, char_data *victim, obj_data *arrow) {
         damage_dealt = damage_dealt * 2;
     }
     sprintf(buf, "%s archery damage of %3d to %s.", GET_NAME(archer), damage_dealt,
-            GET_NAME(victim));
+        GET_NAME(victim));
     mudlog(buf, NRM, LEVEL_GRGOD, TRUE);
 
     damage(archer, victim, damage_dealt, SKILL_ARCHERY, hit_location);
@@ -2411,15 +2407,16 @@ void on_arrow_hit(char_data *archer, char_data *victim, obj_data *arrow) {
 // Handles the arrow hitting another target.  Currently only considers characters
 // in combat with the victim as potential targets.
 //============================================================================
-void change_arrow_target(char_data *archer, char_data *victim, obj_data *arrow) {
-    const room_data &room = world[archer->in_room];
+void change_arrow_target(char_data* archer, const char_data* victim, obj_data* arrow)
+{
+    const room_data& room = world[archer->in_room];
 
     // Get the list of people that are in-combat with the victim, and
     // ensure that the archer isn't in the list of potential targets.
 
-    typedef std::vector<char_data *>::iterator iter;
+    typedef std::vector<char_data*>::iterator iter;
 
-    std::vector<char_data *> potential_targets = utils::get_engaged_characters(victim, room);
+    std::vector<char_data*> potential_targets = utils::get_engaged_characters(victim, room);
 
     iter archer_iter = std::remove(potential_targets.begin(), potential_targets.end(), archer);
     if (archer_iter != potential_targets.end()) {
@@ -2436,7 +2433,7 @@ void change_arrow_target(char_data *archer, char_data *victim, obj_data *arrow) 
         do_move_arrow_to_room(archer, arrow, archer->in_room);
     } else {
         int target_roll = number(0, potential_targets.size() - 1);
-        char_data *new_victim = potential_targets.at(target_roll);
+        char_data* new_victim = potential_targets.at(target_roll);
 
         send_to_char("Your shot misses your target and flies into someone else!\r\n", archer);
         on_arrow_hit(archer, new_victim, arrow);
@@ -2446,14 +2443,15 @@ void change_arrow_target(char_data *archer, char_data *victim, obj_data *arrow) 
 //============================================================================
 // Gets the room that the arrow will land in.
 //============================================================================
-int get_arrow_landing_location(const room_data &room) {
+int get_arrow_landing_location(const room_data& room)
+{
     // The arrow flies into an adjacent room.
     // Build the possible exit list...
     int valid_dirs = 0;
-    int exit_indices[NUM_OF_DIRS] = {-1};
+    int exit_indices[NUM_OF_DIRS] = { -1 };
     for (int i = 0; i < NUM_OF_DIRS; ++i) {
         // The room exit exits and goes somewhere.
-        room_direction_data *dir = room.dir_option[i];
+        room_direction_data* dir = room.dir_option[i];
         if (dir && dir->to_room != NOWHERE) {
             // The exit has a door...
             if (utils::is_set(dir->exit_info, EX_ISDOOR)) {
@@ -2470,7 +2468,8 @@ int get_arrow_landing_location(const room_data &room) {
     }
 
     if (valid_dirs == 0) {
-        // The arrow has to fall in the room passed in.
+        // Bug: returns room.number (VNUM) instead of a real world[] index like the else branch,
+        // which on_arrow_miss() passes to move_arrow_to_room() -> obj_to_room().
         return room.number;
     } else {
         int random_exit = number(0, valid_dirs - 1);
@@ -2486,8 +2485,9 @@ int get_arrow_landing_location(const room_data &room) {
 // The arrow may impact into someone else, go into a separate room, or land
 // harmlessly on the ground (if it doesn't break).
 //============================================================================
-void on_arrow_miss(char_data *archer, char_data *victim, obj_data *arrow) {
-    const room_data &room = world[archer->in_room];
+void on_arrow_miss(char_data* archer, char_data* victim, obj_data* arrow)
+{
+    const room_data& room = world[archer->in_room];
 
     double roll = number();
     roll -= 0.20;
@@ -2510,19 +2510,14 @@ void on_arrow_miss(char_data *archer, char_data *victim, obj_data *arrow) {
     damage(archer, victim, 0, SKILL_ARCHERY, hit_location);
 }
 
-/*
- * do_shoot will attempt to shoot the victim with a bow or crossbow
- * There is a lot of things going on with this ACMD so just read through it.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created ACMD
- */
-ACMD(do_shoot) {
+// Draws (subcmd == 0) and fires (subcmd == 1) an arrow at a target using SKILL_ARCHERY.
+ACMD(do_shoot)
+{
     one_argument(argument, arg);
 
     if (subcmd == -1) {
         send_to_char("You could not concentrate on shooting anymore!\r\n", ch);
-        ch->specials.ENERGY =
-            std::min(ch->specials.ENERGY, 0); // reset swing timer after interruption.
+        ch->specials.ENERGY = std::min(ch->specials.ENERGY, 0); // reset swing timer after interruption.
 
         // Clean-up targets.
         wtl->targ1.cleanup();
@@ -2533,16 +2528,17 @@ ACMD(do_shoot) {
     if (!can_ch_shoot(ch))
         return;
 
-    char_data *victim = is_target_valid(ch, wtl);
+    char_data* victim = is_target_valid(ch, wtl);
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.  You "
                      "lower your bow.\r\n",
-                     ch);
+            ch);
         return;
     }
 
+    // Bug: strips AFF_SANCTUARY and runs check_hallucinate() before checking victim == NULL.
     if (utils::is_affected_by(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your sanctuary!\r\n", ch);
@@ -2579,8 +2575,8 @@ ACMD(do_shoot) {
 
         int wait_delay = shoot_calculate_wait(ch);
         SET_CURRENT_PARRY(ch) = 0;
-        WAIT_STATE_FULL(ch, wait_delay, CMD_SHOOT, 1, 30, 0, victim->abs_number, victim,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        (void)WAIT_STATE_FULL(ch, wait_delay, CMD_SHOOT, 1, 30, 0, victim->abs_number, victim,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
     } break;
     case 1: {
         if (victim == NULL) {
@@ -2597,21 +2593,8 @@ ACMD(do_shoot) {
             return;
         }
 
-        // Get the arrow.
-        obj_data *arrow = NULL;
-        obj_data *quiver = ch->equipment[WEAR_BACK];
-        if (quiver) {
-            arrow = quiver->contains;
-        } else {
-            // Must be a follower and shooting from their inventory.  Find the first missile they
-            // have.
-            for (obj_data *item = ch->carrying; item; item = item->next) {
-                if (item->obj_flags.type_flag == ITEM_MISSILE) {
-                    arrow = item;
-                    break;
-                }
-            }
-        }
+        // can_ch_shoot found it.
+        obj_data* arrow = find_archer_arrow(ch);
         send_to_char("You release your arrow and it goes flying!\r\n", ch);
 
         byte sex = ch->player.sex;
@@ -2625,14 +2608,20 @@ ACMD(do_shoot) {
 
         int roll = number(0, 99);
         int target_number = shoot_calculate_success(*ch);
+        // The arrow's blow can remove the archer (a script it sets off, a death that runs one),
+        // and with it the delay <wtl> is part of.
+        freed_watch archer_watch(ch);
         if (roll < target_number) {
             on_arrow_hit(ch, victim, arrow);
         } else {
             on_arrow_miss(ch, victim, arrow);
         }
 
-        ch->specials.ENERGY =
-            std::min(ch->specials.ENERGY, 0); // reset swing timer after loosing an arrow.
+        if (archer_watch.freed()) {
+            return;
+        }
+
+        ch->specials.ENERGY = std::min(ch->specials.ENERGY, 0); // reset swing timer after loosing an arrow.
 
         // Clean-up targets.
         wtl->targ1.cleanup();
@@ -2652,7 +2641,8 @@ ACMD(do_shoot) {
 // back.
 //============================================================================
 
-void put_arrow_quiver(char_data *character, obj_data *arrow, obj_data *quiver) {
+void put_arrow_quiver(char_data* character, obj_data* arrow, obj_data* quiver)
+{
     if (GET_OBJ_WEIGHT(quiver) + GET_OBJ_WEIGHT(arrow) > quiver->obj_flags.value[0]) {
         act("$p won't fit in $P.", FALSE, character, arrow, quiver, TO_CHAR);
     } else {
@@ -2665,10 +2655,11 @@ void put_arrow_quiver(char_data *character, obj_data *arrow, obj_data *quiver) {
 // Gets all arrows in the object list that are tagged to the character.  These
 // arrows are placed in the 'arrows' vector.
 //============================================================================
-void get_tagged_arrows(const char_data *character, obj_data *obj_list,
-                       std::vector<obj_data *> &arrows) {
+void get_tagged_arrows(const char_data* character, obj_data* obj_list,
+    std::vector<obj_data*>& arrows)
+{
     // Iterate through items in the list.
-    for (obj_data *item = obj_list; item; item = item->next_content) {
+    for (obj_data* item = obj_list; item; item = item->next_content) {
         if (item->obj_flags.type_flag == ITEM_MISSILE) {
             if (!IS_NPC(character)) {
                 if (item->obj_flags.value[2] == character->specials2.idnum) {
@@ -2686,9 +2677,10 @@ void get_tagged_arrows(const char_data *character, obj_data *obj_list,
 //============================================================================
 // Gets all arrows in the room that are tagged to the character passed in.
 //============================================================================
-void get_room_tagged_arrows(const char_data *character, std::vector<obj_data *> &arrows) {
-    const room_data &room = world[character->in_room];
-    obj_data *obj_list = room.contents;
+void get_room_tagged_arrows(const char_data* character, std::vector<obj_data*>& arrows)
+{
+    const room_data& room = world[character->in_room];
+    obj_data* obj_list = room.contents;
 
     return get_tagged_arrows(character, obj_list, arrows);
 }
@@ -2697,12 +2689,13 @@ void get_room_tagged_arrows(const char_data *character, std::vector<obj_data *> 
 // Gets all arrows from the corpses in the room that are tagged to the
 // character passed in.
 //============================================================================
-void get_corpse_tagged_arrows(const char_data *character, std::vector<obj_data *> &arrows) {
-    const room_data &room = world[character->in_room];
-    obj_data *obj_list = room.contents;
+void get_corpse_tagged_arrows(const char_data* character, std::vector<obj_data*>& arrows)
+{
+    const room_data& room = world[character->in_room];
+    obj_data* obj_list = room.contents;
 
     // Iterate through items in the list.
-    for (obj_data *item = obj_list; item; item = item->next_content) {
+    for (obj_data* item = obj_list; item; item = item->next_content) {
         if (strstr(item->name, "corpse") != NULL) {
             get_tagged_arrows(character, item->contains, arrows);
         }
@@ -2713,13 +2706,14 @@ void get_corpse_tagged_arrows(const char_data *character, std::vector<obj_data *
 // Recovers arrows that have been tagged by a player from the room that the
 // player is in, and any corpses within the room.
 //============================================================================
-void do_recover(char_data *character, char *argument, waiting_type *wait_list, int command,
-                int sub_command) {
+void do_recover(char_data* character, char* argument, waiting_type* wait_list, int command,
+    int sub_command)
+{
     if (character == NULL)
         return;
 
     bool has_quiver;
-    obj_data *quiver = character->equipment[WEAR_BACK];
+    obj_data* quiver = character->equipment[WEAR_BACK];
     if (!quiver || !quiver->is_quiver()) {
         has_quiver = false;
     } else {
@@ -2741,7 +2735,7 @@ void do_recover(char_data *character, char *argument, waiting_type *wait_list, i
     int max_inventory = utils::get_carry_item_limit(*character);
     int max_carry_weight = utils::get_carry_weight_limit(*character);
 
-    std::vector<obj_data *> arrows_to_get;
+    std::vector<obj_data*> arrows_to_get;
     get_room_tagged_arrows(character, arrows_to_get);
     get_corpse_tagged_arrows(character, arrows_to_get);
 
@@ -2752,13 +2746,13 @@ void do_recover(char_data *character, char *argument, waiting_type *wait_list, i
 
     int num_recovered = 0;
 
-    typedef std::vector<obj_data *>::iterator iter;
+    typedef std::vector<obj_data*>::iterator iter;
     for (iter arrow_iter = arrows_to_get.begin(); arrow_iter != arrows_to_get.end(); ++arrow_iter) {
-        obj_data *arrow = *arrow_iter;
+        obj_data* arrow = *arrow_iter;
         if (character->specials.carry_items < max_inventory) {
             if (character->specials.carry_weight + arrow->get_weight() < max_carry_weight) {
                 ++num_recovered;
-                obj_data *arrow_container = arrow->in_obj;
+                obj_data* arrow_container = arrow->in_obj;
                 if (arrow_container) {
                     obj_from_obj(arrow);
                 }
@@ -2788,23 +2782,24 @@ void do_recover(char_data *character, char *argument, waiting_type *wait_list, i
     act("$n recovers some arrows.\n\r", FALSE, character, NULL, NULL, TO_ROOM);
 }
 
-/*=================================================================================
-   do_scan:
-   This will scan all rooms in a straight line from the player and report back
-   all mobs in the rooms. The characters ranger level determines how far they
-   can scan. There are two hard stops for the loop one is if the room is dark and
-   the player doesn't have infravision and two is if the direction is a door.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Documented
-==================================================================================*/
-void do_scan(char_data *character, char *argument, waiting_type *wait_list, int command,
-             int sub_command) {
-    struct char_data *i;
+// Scans outward in straight lines along each direction up to maxdis rooms (stopping at
+// closed/unpassable exits, loops back to origin, or EX_NO_LOOK) and lists visible occupants.
+// History: history/ranger.md#do-scan-design-notes
+void do_scan(char_data* character, char* argument, waiting_type* wait_list, int command,
+    int sub_command)
+{
+    struct char_data* i;
     int is_in, dir, dis, maxdis, found = 0;
 
-    const char *distance[] = {
-        "right here", "immediately ", "nearby ",        "a ways ",
-        "far ",       "very far ",    "extremely far ", "impossibly far ",
+    const char* distance[] = {
+        "right here",
+        "immediately ",
+        "nearby ",
+        "a ways ",
+        "far ",
+        "very far ",
+        "extremely far ",
+        "impossibly far ",
     };
 
     if (character == NULL)
@@ -2842,22 +2837,22 @@ void do_scan(char_data *character, char *argument, waiting_type *wait_list, int 
             if (((dis == 0) && (dir == 0)) || (dis > 0)) {
                 for (i = world[character->in_room].people; i; i = i->next_in_room) {
                     if ((!((character == i) && (dis == 0))) && CAN_SEE(character, i)) {
+                        // Bug: skips printing when dis == 0 so distance[0] ("right here")
+                        // is never printed, while still incrementing found++.
                         if (dis > 0) {
                             sprintf(buf, "%33s: %s%s%s%s",
-                                    (IS_NPC(i) ? GET_NAME(i) : pc_star_types[i->player.race]),
-                                    distance[dis],
-                                    ((dis > 0) && (dir < (NUM_OF_DIRS - 2))) ? "to the " : "",
-                                    (dis > 0) ? dirs[dir] : "",
-                                    ((dis > 0) && (dir > (NUM_OF_DIRS - 3))) ? "wards" : "");
+                                (IS_NPC(i) ? GET_NAME(i) : pc_star_types[i->player.race]),
+                                distance[dis],
+                                ((dis > 0) && (dir < (NUM_OF_DIRS - 2))) ? "to the " : "",
+                                (dis > 0) ? dirs[dir] : "",
+                                ((dis > 0) && (dir > (NUM_OF_DIRS - 3))) ? "wards" : "");
                             act(buf, TRUE, character, 0, 0, TO_CHAR);
                         }
                         found++;
                     }
                 }
             }
-            if (!CAN_GO(character, dir) ||
-                (world[character->in_room].dir_option[dir]->to_room == is_in) ||
-                (IS_SET(EXIT(character, dir)->exit_info, EX_NO_LOOK)))
+            if (!CAN_GO(character, dir) || (world[character->in_room].dir_option[dir]->to_room == is_in) || (IS_SET(EXIT(character, dir)->exit_info, EX_NO_LOOK)))
                 break;
             else
                 character->in_room = world[character->in_room].dir_option[dir]->to_room;
@@ -2868,30 +2863,23 @@ void do_scan(char_data *character, char *argument, waiting_type *wait_list, int 
     character->in_room = is_in;
 }
 
-/*=================================================================================
-   mark_calculate_duration:
-   The duration for mark is ranger level - 10 and then ranger_level / 2 *
-   sec_per_mud_hour(60) * 4 / pulse_fast_update (12)
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
-int mark_calculate_duration(char_data *marker) {
+// Computes SKILL_MARK duration in fast-update ticks from marker's ranger level.
+// History: history/ranger.md#mark-calculate-duration-formula
+int mark_calculate_duration(const char_data* marker)
+{
     int mark_duration = utils::get_prof_level(PROF_RANGER, *marker) - 10;
     mark_duration = mark_duration / 2 * (SECS_PER_MUD_HOUR * 4) / PULSE_FAST_UPDATE;
     return mark_duration;
 }
 
-/*=================================================================================
-   mark_calculate_damage:
-   Here we do a simple damage calculation on mark. It's damage is similar to
-   magic missile. The mark ability isn't meant to do that much damage.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
-int mark_calculate_damage(char_data *marker, char_data *victim) {
+// Computes SKILL_MARK initial hit damage from ranger level, strength, and dexterity.
+// History: history/ranger.md#mark-calculate-damage-rationale
+int mark_calculate_damage(const char_data* marker, const char_data* victim)
+{
     int ranger_level = utils::get_prof_level(PROF_RANGER, *marker);
     int str_factor = marker->tmpabilities.str / 5;
     int dex_factor = marker->tmpabilities.dex / 3;
+    // The chance of an extra point drops back to zero every 15 dexterity points.
     if (number(0, dex_factor % 5) > 0) {
         ++dex_factor;
     }
@@ -2901,15 +2889,10 @@ int mark_calculate_damage(char_data *marker, char_data *victim) {
     return damage;
 }
 
-/*=================================================================================
-   on_mark_hit:
-   When a harads mark is successful and hits the target it will apply the mark
-   affection and do small damage to them.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
-void on_mark_hit(char_data *marker, char_data *victim) {
-    struct affected_type af;
+// Applies SKILL_MARK affect (if not already marked) and deals mark hit damage to victim.
+void on_mark_hit(char_data* marker, char_data* victim)
+{
+    struct affected_type af{};
     int damage_dealt = mark_calculate_damage(marker, victim);
     if (!utils::is_affected_by_spell(*victim, SKILL_MARK)) {
         af.type = SKILL_MARK;
@@ -2923,27 +2906,17 @@ void on_mark_hit(char_data *marker, char_data *victim) {
     damage(marker, victim, damage_dealt, SKILL_MARK, 0);
 }
 
-/*=================================================================================
-   on_mark_miss:
-   If the harad archer misses his mark it moves the arrow they used to shoot
-   to the room they are in.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
-void on_mark_miss(char_data *marker, char_data *victim) {
+// Registers a zero-damage SKILL_MARK miss against victim.
+// History: history/ranger.md#on-mark-miss-original-archery-design
+void on_mark_miss(char_data* marker, char_data* victim)
+{
     damage(marker, victim, 0, SKILL_MARK, 0);
 }
 
-/*=================================================================================
-   mark_calculate_success:
-   Here we calculate the success chance of the Haradrim using the mark skill. Current
-   forumla is ranger level + (ranger dex / 2) + (mark skill / 2)
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Created
-   slyon: June 12, 2018 - Remove archery and make success based on touch attack
-   slyon: April 21, 2020 - Changes success rate to a better formula
-==================================================================================*/
-int mark_calculate_success(char_data *marker, char_data *victim) {
+// Computes Haradrim SKILL_MARK hit score (> 0 hits) from skill, OB, ranger level, and defense.
+// History: history/ranger.md#mark-calculate-success-history
+int mark_calculate_success(char_data* marker, char_data* victim)
+{
     int prob = GET_SKILL(marker, SKILL_MARK);
     prob -= get_real_dodge(victim);
     prob -= get_real_parry(victim) / 2;
@@ -2954,16 +2927,10 @@ int mark_calculate_success(char_data *marker, char_data *victim) {
     return prob;
 }
 
-/*=================================================================================
-   can_ch_mark:
-   Check to see if the archer is a Haradrim and they have the skill mark.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Created
-   slyon: June 12, 2018 - Redesigned check
-==================================================================================*/
-bool can_ch_mark(char_data *ch) {
+// Validates Haradrim race, SKILL_MARK knowledge, non-shadow, non-peace room, and mana.
+bool can_ch_mark(const char_data* ch)
+{
     using namespace utils;
-    // Check to see if archer is a player haradrim
     if (GET_RACE(ch) != RACE_HARADRIM) {
         send_to_char("Unrecognized command.\r\n", ch);
         return false;
@@ -2993,14 +2960,10 @@ bool can_ch_mark(char_data *ch) {
     return true;
 }
 
-/*=================================================================================
-   is_targ_valid_mark:
-   Check to see if the mark target is valid and return NULL if not
-   ------------------------------Change Log---------------------------------------
-   slyon: June 12, 2018 - Created
-==================================================================================*/
-char_data *is_targ_valid_mark(char_data *marker, waiting_type *target) {
-    char_data *victim = NULL;
+// Resolves and validates a SKILL_MARK target from target->targ1 (or current opponent), or NULL.
+char_data* is_targ_valid_mark(char_data* marker, const waiting_type* target)
+{
+    char_data* victim = NULL;
 
     if (target->targ1.type == TARGET_TEXT) {
         victim = get_char_room_vis(marker, target->targ1.ptr.text->text);
@@ -3037,13 +3000,9 @@ char_data *is_targ_valid_mark(char_data *marker, waiting_type *target) {
     return victim;
 }
 
-/*=================================================================================
-   mark_calculate_wait:
-   Figure out how long the wait wheel should be for the Haradrim
-   ------------------------------Change Log---------------------------------------
-   slyon: June 12, 2018 - Created
-==================================================================================*/
-int mark_calculate_wait(const char_data *marker) {
+// Computes SKILL_MARK preparation delay in pulses (minimum 6) from ENE_regen and ranger level.
+int mark_calculate_wait(const char_data* marker)
+{
     const int base_beats = 12;
     const int min_beats = 6;
 
@@ -3054,23 +3013,15 @@ int mark_calculate_wait(const char_data *marker) {
     return total_beats;
 }
 
-/*=================================================================================
-   do_mark:
-   This is a race specific harad ability. It will mark the victim and they
-   will leave a blood trail as they enter and leave rooms. It will also
-   slow down movement regeneration. When the harad is shooting a marked target they
-   will receive a bonus on damage and their success rate.
-   Cure self and regeneration will reduce the duration of the mark ability.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
-ACMD(do_mark) {
+// Haradrim SKILL_MARK command: marks victim with a blood trail and movement-regen penalty.
+// History: history/ranger.md#do-mark-ability-design
+ACMD(do_mark)
+{
     one_argument(argument, arg);
 
     if (subcmd == -1) {
         send_to_char("You lost your concentration and miss your target!\r\n", ch);
-        ch->specials.ENERGY =
-            std::min(ch->specials.ENERGY, 0); // reset swing timer after interruption.
+        ch->specials.ENERGY = std::min(ch->specials.ENERGY, 0); // reset swing timer after interruption.
 
         // Clean-up targets.
         wtl->targ1.cleanup();
@@ -3081,16 +3032,17 @@ ACMD(do_mark) {
     if (!can_ch_mark(ch))
         return;
 
-    char_data *victim = is_targ_valid_mark(ch, wtl);
+    char_data* victim = is_targ_valid_mark(ch, wtl);
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.  You "
                      "lower your bow.\r\n",
-                     ch);
+            ch);
         return;
     }
 
+    // Bug: strips AFF_SANCTUARY before checking victim == NULL.
     if (utils::is_affected_by(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your sanctuary!\r\n", ch);
@@ -3113,8 +3065,8 @@ ACMD(do_mark) {
         wtl->targ2.cleanup();
 
         int wait_delay = mark_calculate_wait(ch);
-        WAIT_STATE_FULL(ch, wait_delay, CMD_MARK, 1, 30, 0, victim->abs_number, victim,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        (void)WAIT_STATE_FULL(ch, wait_delay, CMD_MARK, 1, 30, 0, victim->abs_number, victim,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
     } break;
     case 1: {
         if (victim == NULL) {
@@ -3131,16 +3083,23 @@ ACMD(do_mark) {
             return;
         }
 
-        // Reduce mana for using the skill.
+        // Note: hardcoded 20 matches skills[SKILL_MARK].min_usesmana today (drift hazard if the
+        // skills table changes).
         ch->tmpabilities.mana -= 20;
 
         // Did we land our touch attack???
         int target_number = mark_calculate_success(ch, victim);
         say_spell(ch, SKILL_MARK);
+        // As for an arrow (do_shoot).
+        freed_watch marker_watch(ch);
         if (target_number > 0) {
             on_mark_hit(ch, victim);
         } else {
             on_mark_miss(ch, victim);
+        }
+
+        if (marker_watch.freed()) {
+            return;
         }
 
         wtl->targ1.cleanup();
@@ -3155,9 +3114,11 @@ ACMD(do_mark) {
     }
 }
 
-bool can_ch_blind(char_data *ch, int mana_cost) {
-    const room_data &room = world[ch->in_room];
-    obj_data *dust = NULL;
+// Validates Haradrim PC, non-shadow, non-peace room, SKILL_BLINDING, mana, and blinding dust.
+bool can_ch_blind(char_data* ch, int mana_cost)
+{
+    const room_data& room = world[ch->in_room];
+    obj_data* dust = NULL;
 
     if (GET_RACE(ch) != RACE_HARADRIM) {
         send_to_char("Unrecognized Command.\r\n", ch);
@@ -3170,7 +3131,7 @@ bool can_ch_blind(char_data *ch, int mana_cost) {
     }
 
     if (utils::is_npc(*ch)) {
-        char_data *receiver = ch->master ? ch->master : ch;
+        char_data* receiver = ch->master ? ch->master : ch;
         send_to_char("Your follower lacks the knowledge to blind a target.\r\n", receiver);
         return false;
     }
@@ -3191,8 +3152,9 @@ bool can_ch_blind(char_data *ch, int mana_cost) {
         return false;
     }
 
+    // Bug: skips the dust check when ch->carrying == NULL, returning true with empty inventory.
     if (ch->carrying != NULL) {
-        for (obj_data *item = ch->carrying; item; item = item->next_content) {
+        for (obj_data* item = ch->carrying; item; item = item->next_content) {
             if (item->item_number == real_object(static_cast<int>(Gather::Item::Dust))) {
                 dust = item;
                 break;
@@ -3201,7 +3163,7 @@ bool can_ch_blind(char_data *ch, int mana_cost) {
 
         if (dust == NULL) {
             send_to_char("You do not possess the appropriate materials to blind your target.\r\n",
-                         ch);
+                ch);
             return false;
         }
     }
@@ -3209,8 +3171,10 @@ bool can_ch_blind(char_data *ch, int mana_cost) {
     return true;
 }
 
-char_data *is_targ_blind_valid(char_data *ch, waiting_type *target) {
-    char_data *victim = NULL;
+// Resolves and validates a SKILL_BLINDING target from target->targ1 (or current opponent).
+char_data* is_targ_blind_valid(char_data* ch, const waiting_type* target)
+{
+    char_data* victim = NULL;
 
     if (target->targ1.type == TARGET_TEXT) {
         victim = get_char_room_vis(ch, target->targ1.ptr.text->text);
@@ -3247,7 +3211,9 @@ char_data *is_targ_blind_valid(char_data *ch, waiting_type *target) {
     return victim;
 }
 
-int harad_skill_calculate_save(char_data *ch, char_data *victim, int skill_check) {
+// Computes attack_dc - victim_save for Haradrim skills (>= 0 hits, < 0 victim saves).
+int harad_skill_calculate_save(const char_data* ch, const char_data* victim, int skill_check)
+{
     int random_roll = number(0, 99);
 
     // Attacker calculations
@@ -3268,16 +3234,20 @@ int harad_skill_calculate_save(char_data *ch, char_data *victim, int skill_check
     return attack_dc - victim_save;
 }
 
-void on_dust_miss(char_data *ch, char_data *victim, int mana_cost) {
+// Deducts half mana cost and registers a zero-damage SKILL_BLINDING miss.
+void on_dust_miss(char_data* ch, char_data* victim, int mana_cost)
+{
     byte sex = ch->player.sex;
 
     GET_MANA(ch) -= (mana_cost >> 1);
     damage(ch, victim, 0, SKILL_BLINDING, 0);
 }
 
-void on_dust_hit(char_data *ch, char_data *victim, int mana_cost) {
+// Deducts mana, deals 1 SKILL_BLINDING damage, and applies AFF_BLIND | AFF_HAZE if victim lives.
+void on_dust_hit(char_data* ch, char_data* victim, int mana_cost)
+{
     int ranger_bonus = 15; // Setting this as a default for now.
-    struct affected_type af;
+    struct affected_type af{};
     int affects_last = 22 - ranger_bonus;
 
     af.type = SKILL_BLINDING;
@@ -3294,14 +3264,10 @@ void on_dust_hit(char_data *ch, char_data *victim, int mana_cost) {
     }
 }
 
-/*=================================================================================
-  do_blinding:
-  This is a race specific harad ability. It will blind the target provided the harad
-  has GATHER_DUST in his inventory and the target fails their dex and con save.
-  ------------------------------Change Log---------------------------------------
-  slyon: Sept 27, 2017 - Created
-==================================================================================*/
-ACMD(do_blinding) {
+// Haradrim SKILL_BLINDING command: consumes Gather::Item::Dust to blind and haze a target.
+// History: history/ranger.md#do-blinding-ability-design
+ACMD(do_blinding)
+{
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
 
     one_argument(argument, arg);
@@ -3319,16 +3285,16 @@ ACMD(do_blinding) {
         return;
     }
 
-    char_data *victim = is_targ_blind_valid(ch, wtl);
+    char_data* victim = is_targ_blind_valid(ch, wtl);
 
     if (victim == NULL) {
         return;
     }
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.\r\n",
-                     ch);
+            ch);
         return;
     }
 
@@ -3338,6 +3304,7 @@ ACMD(do_blinding) {
         act("$n renounces $s sanctuary!", FALSE, ch, 0, 0, TO_ROOM);
     }
 
+    // Bug: passes AFF_BLIND bitvector instead of SKILL_BLINDING to affected_by_spell().
     if (affected_by_spell(victim, AFF_BLIND)) {
         act("$N is already blind.\r\n", FALSE, ch, 0, victim, TO_CHAR);
         return;
@@ -3352,8 +3319,8 @@ ACMD(do_blinding) {
         wtl->targ1.cleanup();
         wtl->targ2.cleanup();
 
-        WAIT_STATE_FULL(ch, skills[SKILL_BLINDING].beats, CMD_BLINDING, 1, 30, 0,
-                        victim->abs_number, victim, AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
+        (void)WAIT_STATE_FULL(ch, skills[SKILL_BLINDING].beats, CMD_BLINDING, 1, 30, 0,
+            victim->abs_number, victim, AFF_WAITING | AFF_WAITWHEEL, TARGET_CHAR);
     } break;
 
     case 1: {
@@ -3371,8 +3338,8 @@ ACMD(do_blinding) {
             return;
         }
 
-        obj_data *dust = NULL;
-        for (obj_data *item = ch->carrying; item; item = item->next_content) {
+        obj_data* dust = NULL;
+        for (obj_data* item = ch->carrying; item; item = item->next_content) {
             if (item->item_number == real_object(static_cast<int>(Gather::Item::Dust))) {
                 dust = item;
                 break;
@@ -3386,10 +3353,16 @@ ACMD(do_blinding) {
 
         int percent_hit = harad_skill_calculate_save(ch, victim, SKILL_BLINDING);
         say_spell(ch, SKILL_BLINDING);
+        // As for an arrow (do_shoot); a freed blinder's dust stays where its death left it.
+        freed_watch blinder_watch(ch);
         if (percent_hit < 0) {
             on_dust_miss(ch, victim, mana_cost);
         } else {
             on_dust_hit(ch, victim, mana_cost);
+        }
+
+        if (blinder_watch.freed()) {
+            return;
         }
 
         extract_obj(dust);
@@ -3408,8 +3381,11 @@ ACMD(do_blinding) {
     }
 }
 
-bool can_harad_use_skill(char_data *ch, int mana_cost, int move_cost, int skill) {
-    const room_data &room = world[ch->in_room];
+// Validates Haradrim PC, non-shadow, non-peace room, skill knowledge, mana, and move cost.
+// Bug: NPC and unlearned-skill error messages hardcode "bend time" for all skills.
+bool can_harad_use_skill(char_data* ch, int mana_cost, int move_cost, int skill)
+{
+    const room_data& room = world[ch->in_room];
     if (GET_RACE(ch) != RACE_HARADRIM) {
         send_to_char("Unrecognized command.\r\n", ch);
         return false;
@@ -3421,7 +3397,7 @@ bool can_harad_use_skill(char_data *ch, int mana_cost, int move_cost, int skill)
     }
 
     if (utils::is_npc(*ch)) {
-        char_data *receiver = ch->master ? ch->master : ch;
+        char_data* receiver = ch->master ? ch->master : ch;
         send_to_char("Your follower lacks the knowledge to bend time.\r\n", receiver);
         return false;
     }
@@ -3450,7 +3426,9 @@ bool can_harad_use_skill(char_data *ch, int mana_cost, int move_cost, int skill)
     return true;
 }
 
-bool check_skill_success(char_data *ch, int skill) {
+// Rolls a 1..99 check against ch's skill percentage; returns true if roll <= skill.
+bool check_skill_success(const char_data* ch, int skill)
+{
     int skill_percent = utils::get_skill(*ch, skill);
     int roll = number(1, 99);
     if (roll > skill_percent)
@@ -3459,11 +3437,13 @@ bool check_skill_success(char_data *ch, int skill) {
         return true;
 }
 
-void on_bend_success(char_data *ch, int mana_cost, int move_cost) {
+// Deducts mana/move cost and applies SKILL_BEND_TIME (APPLY_BEND +20 for 15 ticks).
+void on_bend_success(char_data* ch, int mana_cost, int move_cost)
+{
     GET_MANA(ch) -= mana_cost;
     GET_MOVE(ch) -= move_cost;
 
-    struct affected_type af;
+    struct affected_type af{};
 
     af.type = SKILL_BEND_TIME;
     af.duration = 15;
@@ -3475,15 +3455,11 @@ void on_bend_success(char_data *ch, int mana_cost, int move_cost) {
     act("$n starts to blur in and out of existance.\r\n", FALSE, ch, 0, 0, TO_ROOM);
 }
 
-/*=================================================================================
-  do_bendtime:
-  This is a race specific harad ability. It will allow the Haradrim to double it's
-  current energy and increase their temporary ob by 20, for a short duration.
-  The cost of this skill is the players max mana and 100 moves.
-  ------------------------------Change Log---------------------------------------
-  slyon: Oct 04, 2018 - Created
-==================================================================================*/
-ACMD(do_bendtime) {
+// Haradrim SKILL_BEND_TIME command: spends max mana and 100 moves to apply APPLY_BEND
+// (+50% energy regen and +20 OB).
+// History: history/ranger.md#do-bendtime-ability-design
+ACMD(do_bendtime)
+{
     const int mana_cost = ch->abilities.mana;
     const int move_cost = 100;
 
@@ -3515,8 +3491,8 @@ ACMD(do_bendtime) {
         act("$n begins quietly muttering some strange, foreign powerful words.\n\r", FALSE, ch, 0,
             0, TO_ROOM);
 
-        WAIT_STATE_FULL(ch, skills[SKILL_BEND_TIME].beats, CMD_BENDTIME, 1, 30, 0, 0, 0,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
+        (void)WAIT_STATE_FULL(ch, skills[SKILL_BEND_TIME].beats, CMD_BENDTIME, 1, 30, 0, 0, 0,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
     } break;
     case 1: {
         say_spell(ch, SKILL_BEND_TIME);
@@ -3537,9 +3513,11 @@ ACMD(do_bendtime) {
     }
 }
 
-void on_windblast_hit(char_data *ch) {
+// Dismounts ch and attempts to push non-berserk standing targets out a random safe exit.
+void on_windblast_hit(char_data* ch)
+{
     int i, attempt, res, die, move_cost = 0;
-    struct char_data *tmpch;
+    struct char_data* tmpch;
     stop_riding(ch);
     if (GET_TACTICS(ch) == TACTICS_BERSERK) {
         send_to_char("You stand your ground against the blast of thunderous force!", ch);
@@ -3552,23 +3530,22 @@ void on_windblast_hit(char_data *ch) {
 
     for (i = 0; i < 6; i++) {
         attempt = number(0, NUM_OF_DIRS - 1);
-        res = CAN_GO(ch, attempt) && !IS_SET(EXIT(ch, attempt)->exit_info, EX_NOFLEE) &&
-              !IS_SET(EXIT(ch, attempt)->exit_info, EX_NOWALK);
+        res = CAN_GO(ch, attempt) && !IS_SET(EXIT(ch, attempt)->exit_info, EX_NOFLEE) && !IS_SET(EXIT(ch, attempt)->exit_info, EX_NOWALK);
 
         if (res) {
             res = !IS_SET(world[EXIT(ch, attempt)->to_room].room_flags, DEATH);
             if (IS_NPC(ch)) {
-                res =
-                    res && ((!IS_SET(ch->specials2.act, MOB_STAY_ZONE) ||
-                             (world[EXIT(ch, attempt)->to_room].zone == world[ch->in_room].zone)) &&
-                            (!IS_SET(ch->specials2.act, MOB_STAY_TYPE) ||
-                             (world[EXIT(ch, attempt)->to_room].sector_type ==
-                              world[ch->in_room].sector_type)));
+                res = res && ((!IS_SET(ch->specials2.act, MOB_STAY_ZONE) || (world[EXIT(ch, attempt)->to_room].zone == world[ch->in_room].zone)) && (!IS_SET(ch->specials2.act, MOB_STAY_TYPE) || (world[EXIT(ch, attempt)->to_room].sector_type == world[ch->in_room].sector_type)));
             }
         }
 
         if (res) {
+            freed_watch pushed_watch(ch);
             die = check_simple_move(ch, attempt, &move_cost, SCMD_FLEE);
+            /* An ON_BEFORE_ENTER script where it was pushed to removed it. */
+            if (pushed_watch.freed()) {
+                return;
+            }
 
             if (!die) {
                 if (ch->specials.fighting) {
@@ -3588,6 +3565,7 @@ void on_windblast_hit(char_data *ch) {
                 act("$n gets sweep out from the wave of thunderous force!", FALSE, ch, 0, 0,
                     TO_ROOM);
 
+                g_skip_next_before_enter_for = ch;
                 do_move(ch, dirs[attempt], 0, attempt + 1, SCMD_FLEE);
                 return;
             }
@@ -3599,10 +3577,12 @@ void on_windblast_hit(char_data *ch) {
     return;
 }
 
-void on_windblast_success(char_data *ch, int mana_cost, int move_cost) {
+// Deducts mana/move and blasts every other occupant in ch->in_room with SKILL_WINDBLAST.
+void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
+{
     int dam_value, tmp, power_level;
     struct char_data *tmpch, *tmpch_next;
-    room_data *cur_room;
+    room_data* cur_room;
 
     GET_MANA(ch) -= mana_cost;
     GET_MOVE(ch) -= move_cost;
@@ -3616,11 +3596,14 @@ void on_windblast_success(char_data *ch, int mana_cost, int move_cost) {
 
     dam_value = number(1, 30) + power_level;
 
-    game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
+    game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
 
     send_to_char("Vile black wind eminates from you, slamming into all!\r\n", ch);
 
-    for (tmpch = world[ch->in_room].people; tmpch; tmpch = tmpch_next) {
+    // A push or a blow can remove the one hit (a script where it lands or that it sets off, a
+    // death room) or, through a script, the caster.
+    freed_watch caster_watch(ch);
+    for (tmpch = cur_room->people; tmpch; tmpch = tmpch_next) {
         tmpch_next = tmpch->next_in_room;
         if (tmpch != ch) {
             if (!bb_instance.is_target_valid(ch, tmpch)) {
@@ -3629,28 +3612,40 @@ void on_windblast_success(char_data *ch, int mana_cost, int move_cost) {
                 continue;
             }
 
+            freed_watch target_watch(tmpch);
+            freed_watch next_target_watch(tmpch_next);
+            // Bug: calls harad_skill_calculate_save() with skill 0 instead of SKILL_WINDBLAST,
+            // evaluates dam_value >> 1 without assigning, and calls on_windblast_hit(tmpch)
+            // (moving tmpch out of the room) before damage().
             int saved = harad_skill_calculate_save(ch, tmpch, 0);
             if (saved < 0) {
                 dam_value >> 1;
                 damage(ch, tmpch, dam_value, SKILL_WINDBLAST, 0);
             } else {
                 on_windblast_hit(tmpch);
-                damage(ch, tmpch, dam_value, SKILL_WINDBLAST, 0);
+                if (!target_watch.freed()) {
+                    damage(ch, tmpch, dam_value, SKILL_WINDBLAST, 0);
+                }
+            }
+
+            if (caster_watch.freed()) {
+                return;
+            }
+
+            // The blast goes on to the one saved before, unless the blow destroyed it too.
+            if (next_target_watch.freed()) {
+                return;
             }
         }
     }
 }
 
-/*=================================================================================
-  do_windblast:
-  This is a race specific harad ability. Each creature in the room must make a
-  saving throw. Any creature that fails their saving throw takes damage and are
-  pushed out of the room, random directions. On a successful save, they take reduced
-  damage.
-  ------------------------------Change Log---------------------------------------
-  slyon: Feb 17, 2019 - Created
-==================================================================================*/
-ACMD(do_windblast) {
+// Haradrim SKILL_WINDBLAST command: damages and pushes occupants out of ch->in_room.
+// History: history/ranger.md#do-windblast-ability-design
+ACMD(do_windblast)
+{
+    // Note: reads skills[SKILL_BLINDING].min_usesmana instead of SKILL_WINDBLAST; both are 20
+    // today (copy-paste drift hazard).
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
     const int move_cost = 40;
 
@@ -3676,8 +3671,8 @@ ACMD(do_windblast) {
         send_to_char("You start to draw powers from the land and gods of old.\r\n", ch);
         act("$n begins quietly muttering some strange, foreign powerful words.\r\n", FALSE, ch, 0,
             0, TO_ROOM);
-        WAIT_STATE_FULL(ch, skills[SKILL_WINDBLAST].beats, CMD_WINDBLAST, 1, 30, 0, 0, 0,
-                        AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
+        (void)WAIT_STATE_FULL(ch, skills[SKILL_WINDBLAST].beats, CMD_WINDBLAST, 1, 30, 0, 0, 0,
+            AFF_WAITING | AFF_WAITWHEEL, TARGET_NONE);
     } break;
     case 1: {
         say_spell(ch, SKILL_WINDBLAST);

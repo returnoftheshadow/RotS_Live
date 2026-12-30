@@ -6,6 +6,7 @@
 struct char_data;
 
 namespace game_timer {
+// Tracks per-player skill cooldowns and a shared global cooldown across game ticks.
 class skill_timer : public world_singleton<skill_timer> {
 public:
     // Called to add player and skill to cooldown list.

@@ -8,9 +8,6 @@ warrior handlers `wild_fighting_handler.cpp`, `weapon_master_handler.cpp`,
 `utility.cpp` (the light-fighting / weapon-master terms inside `get_real_OB`), `char_utils.cpp`
 (encumbrance), `act_offe.cpp` (kick/swing/defend/maul/rescue), and `profs.cpp` (HP). Active spec
 read via `utils::get_specialization`.
-> ⚠️ `combat_manager.cpp` also contains spec hooks but is **dead code** — compiled, never
-> invoked (see CLAUDE.md). Earlier drafts cited it for Protection's dodge bonus; the live path
-> is `get_evasion_malus` in `fight.cpp`. Don't trust `combat_manager.cpp` line numbers.
 **Status:** ✅ the five requested warrior-side specs detailed; others stubbed.
 
 ## What a specialization is
@@ -161,7 +158,6 @@ Kept here only to complete the set; it belongs in the caster/cleric doc.
   it widens the dodge bonus the EVASION affect already grants. It is **not** an always-on flat
   +3 dodge, and it does nothing without the EVASION effect active.
 - Strengthens protective spell effects in the caster paths above (exact magnitudes → magic doc).
-- ⚠️ The mirror in `combat_manager.cpp:237` is **dead code** — ignore it.
 
 ### Defender (`PS_Defender`) — the shield tank
 **Role:** the survivability/peel specialist — soak hits behind a shield and protect allies.

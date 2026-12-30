@@ -8,21 +8,25 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+#include <iterator>
 #include <stdio.h>
 
 #include "comm.h"
 #include "db.h"
+#include "game_time_text.h"
 #include "interpre.h"
 #include "protocol.h"
 #include "structs.h"
 #include "utils.h"
+#include "weather.h"
 
 #define WEATHER_MESSAGE_RISE 0
 #define WEATHER_MESSAGE_SET 1
 
 extern struct room_data world;
 
-int sun_events[12][2] = { // Each month has two variables - sunrise and sunset
+// Sunrise and sunset hour per game month (0..11): [month][0] = rise, [month][1] = set.
+int sun_events[12][2] = {
     { 9, 17 }, // The default value for any month is set here.
     { 8, 18 },
     { 7, 19 },
@@ -39,9 +43,8 @@ int sun_events[12][2] = { // Each month has two variables - sunrise and sunset
 
 extern struct time_info_data time_info;
 
-// Weather messages should be moved to a special file like spell messages
-// once this code is settled.
-
+// Per-sector weather broadcast strings indexed by [event/sky row 0..7][sector_type 0..12]
+// (rows 0-1: sunrise/sunset; rows 2-7: SKY_CLOUDLESS through SKY_BLIZZARD).
 const char* weather_messages[8][13] = {
     { "", // Indoors - no message
         "The sun rises behind the buildings.\n\r",
@@ -153,27 +156,24 @@ const char* weather_messages[8][13] = {
 void weather_and_time(int mode);
 void another_hour(int mode);
 void weather_change(void);
-void weather_to_char(char_data* ch);
+void weather_to_char(const char_data* ch);
 
 extern char* moon_phase[];
 
-void send_msdp_function(void (*func)(descriptor_data* desc))
+// weather_messages[] entries end in "\n\r" for direct display to the
+// terminal; MSDP values are discrete data, not display text, so strip it.
+// The result views text.
+std::string_view strip_trailing_line_break(std::string_view text)
 {
-    extern struct descriptor_data *descriptor_list;
-
-    for(auto desc = descriptor_list; desc; desc = desc->next) {
-        if (!desc->character || IS_NPC(desc->character)) {
-            continue;
-        }
-
-        if (!desc->pProtocol) {
-            continue;
-        }
-
-        func(desc);
+    std::string_view result = text;
+    while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) {
+        result.remove_suffix(1);
     }
+    return result;
 }
 
+// Computes sunlight intensity for room from time of day, sector, snow, sky, and SHADOWY flag.
+// Bug: does not bounds-check room or world[room].sector_type.
 int get_sun_level(int room)
 {
     int level;
@@ -214,6 +214,7 @@ int get_sun_level(int room)
     return level;
 }
 
+// Advances game time by one hour and, when mode is non-zero, updates weather.
 void weather_and_time(int mode)
 {
     another_hour(mode);
@@ -221,6 +222,7 @@ void weather_and_time(int mode)
         weather_change();
 }
 
+// Broadcasts weather_messages[message_type] to all outdoor non-underwater sectors (1..12).
 void weather_message(int message_type)
 {
     int count;
@@ -230,6 +232,8 @@ void weather_message(int message_type)
             send_to_sector(weather_messages[message_type][count], count);
 }
 
+// Advances SUN_RISE -> SUN_LIGHT or SUN_SET -> SUN_DARK, broadcasting to outdoor rooms.
+// Returns 1 if sunlight transitioned, 0 otherwise.
 int check_sun_change()
 {
     if (weather_info.sunlight == SUN_RISE) {
@@ -245,6 +249,7 @@ int check_sun_change()
     return 0;
 }
 
+// Updates weather_info.sunlight at sunrise/sunset hours and completes pending transitions.
 void set_sun_info(int rise, int set)
 {
 
@@ -260,6 +265,7 @@ void set_sun_info(int rise, int set)
     }
 }
 
+// Maps time_info.month (0..11) to SEASON_WINTER/SPRING/SUMMER/AUTUMN, or -1 if out of range.
 int get_season()
 {
     switch (time_info.month) {
@@ -284,6 +290,7 @@ int get_season()
     }
 }
 
+// Returns how fast tracks age per hour in sector_type based on current sky conditions.
 int sector_age_value(int sector_type)
 {
     switch (sector_type) {
@@ -314,18 +321,70 @@ int sector_age_value(int sector_type)
     }
 }
 
-void weather_to_char(char_data* ch)
+const char* weather_message_for_sector(int sector_type)
 {
-    int sector_type, weather_type;
+    constexpr int SECTOR_COUNT = static_cast<int>(std::size(weather_info.sky));
+    constexpr int MESSAGE_ROWS = static_cast<int>(std::size(weather_messages));
+    static_assert(std::size(weather_info.sky) == std::size(weather_messages[0]),
+        "weather_messages needs one column per sector");
 
-    sector_type = world[ch->in_room].sector_type;
-    weather_type = weather_info.sky[world[ch->in_room].sector_type];
-    if (OUTSIDE(ch))
-        send_to_char(weather_messages[weather_type + 2][sector_type], ch);
-    else
-        send_to_char("You can have no feeling about the weather here.\n\r", ch);
+    if (sector_type < 0 || sector_type >= SECTOR_COUNT) {
+        char complaint[MAX_STRING_LENGTH];
+        snprintf(complaint, sizeof(complaint), "SYSERR: weather_message_for_sector: sector type %d is not a sector.",
+            sector_type);
+        log(complaint);
+        return NULL;
+    }
+
+    // Sky values start at SKY_CLOUDLESS (0); the rows before it are sunrise and sunset.
+    constexpr int FIRST_SKY_ROW = WEATHER_MESSAGE_SET + 1;
+    const int message_row = weather_info.sky[sector_type] + FIRST_SKY_ROW;
+    if (message_row < FIRST_SKY_ROW || message_row >= MESSAGE_ROWS) {
+        char complaint[MAX_STRING_LENGTH];
+        snprintf(complaint, sizeof(complaint), "SYSERR: weather_message_for_sector: sector %d has sky value %d.",
+            sector_type, weather_info.sky[sector_type]);
+        log(complaint);
+        return NULL;
+    }
+    return weather_messages[message_row][sector_type];
 }
 
+// Sends the current sector weather description to ch (or a fallback message if indoors).
+void weather_to_char(const char_data* ch)
+{
+    const char* const NO_FEELING = "You can have no feeling about the weather here.\n\r";
+    if (!OUTSIDE(ch)) {
+        send_to_char(NO_FEELING, ch);
+        return;
+    }
+
+    const char* message = weather_message_for_sector(world[ch->in_room].sector_type);
+    if (message == NULL) {
+        send_to_char(NO_FEELING, ch);
+        return;
+    }
+    send_to_char(message, ch);
+}
+
+std::string_view msdp_weather_value(const char_data* character)
+{
+    constexpr std::string_view no_feeling = "You can have no feeling about the weather here.";
+    if (character == NULL) {
+        log("SYSERR: msdp_weather_value: no character");
+        return no_feeling;
+    }
+    if (!OUTSIDE(character)) {
+        return no_feeling;
+    }
+
+    const char* message = weather_message_for_sector(world[character->in_room].sector_type);
+    if (message == NULL) {
+        return no_feeling;
+    }
+    return strip_trailing_line_break(message);
+}
+
+// Increments condition (age) on all blood trails across every room in world[].
 void age_bleed_tracks()
 {
     room_data* tmproom;
@@ -341,6 +400,7 @@ void age_bleed_tracks()
     }
 }
 
+// Increments condition (age) on all movement tracks across every room in world[].
 void age_room_tracks()
 {
     room_data* tmproom;
@@ -355,6 +415,7 @@ void age_room_tracks()
     }
 }
 
+// Advances game clock by one hour (mode == -1 skips sun/moon broadcasts and track aging for boot).
 void another_hour(int mode)
 {
     int new_moon_phase, moon_rise, bootup;
@@ -414,17 +475,11 @@ void another_hour(int mode)
     age_room_tracks();
     age_bleed_tracks();
 
-    send_msdp_function([](descriptor_data* desc) {
-        char time[64];
-        sprintf(time, "It is about %d:00 %s on ",
-        time_info.hours % 12 == 0 ? 12 : time_info.hours % 12,
-        time_info.hours >= 12 ? "PM" : "AM");
-
-        MSDPSetString(desc, eMSDP_WORLD_TIME, time);
-        MSDPSend(desc, eMSDP_WORLD_TIME);
-    });
+    game_time_text::refresh();
 }
 
+// Updates barometric pressure and per-sector sky and snow depth, then broadcasts each sector's
+// current sky message.
 void weather_change(void)
 {
     int diff = 0, change, SectorType;
@@ -545,22 +600,12 @@ void weather_change(void)
     for (SectorType = 1; SectorType < 13; SectorType++)
         send_to_sector(weather_messages[weather_info.sky[SectorType] + 2][SectorType], SectorType);
 
-    extern struct descriptor_data *descriptor_list;
-
-    send_msdp_function([](descriptor_data* desc) {
-        auto sector_type = world[desc->character->in_room].sector_type;
-        auto weather_type = weather_info.sky[sector_type];
-        if (OUTSIDE(desc->character)) {
-            MSDPSetString(desc, eMDSP_WEATHER, weather_messages[weather_type + 2][sector_type]);
-        } else {
-            MSDPSetString(desc, eMDSP_WEATHER, "You can have no feeling about the weather here.");
-        }
-        MSDPSend(desc, eMDSP_WEATHER);
-    });
+    // WEATHER MSDP is recomputed and sent on the same pulse by msdp_update() (weather_and_time()
+    // runs before msdp_update() in game_heartbeat.cpp); an immediate push here would duplicate
+    // the send because MSDPSend() takes a const descriptor and does not clear the dirty flag.
 }
 
-
-//=============================================================================
+// Returns SUN_RISE, SUN_SET, SUN_LIGHT, or SUN_DARK for current_time given sunrise/sunset hours.
 int get_sunlight_level(int current_time, int sun_rise_time, int sun_set_time)
 {
     if (current_time == sun_rise_time) {
@@ -574,7 +619,7 @@ int get_sunlight_level(int current_time, int sun_rise_time, int sun_set_time)
     }
 }
 
-//=============================================================================
+// Rolls initial seasonal pressure offset (1d50 for months 7..12, 1d80 otherwise).
 int get_seasonal_pressure(int month)
 {
     int max_pressure = 80;
@@ -585,7 +630,7 @@ int get_seasonal_pressure(int month)
     return dice(1, max_pressure);
 }
 
-//=============================================================================
+// Maps barometric pressure to an initial SKY_* condition.
 int get_sky_conditions(int pressure)
 {
     if (pressure <= 980) {
@@ -599,10 +644,10 @@ int get_sky_conditions(int pressure)
     }
 }
 
-//=============================================================================
+// Initializes weather_info pressure, sky, and sunlight at server boot.
 void initialize_weather()
 {
-    // Initialize everything to 0.
+    // Bug: loop condition count > 13 is false initially, so this zero-init loop never executes.
     for (int count = 1; count > 13; count++) {
         weather_info.sky[count] = 0;
         weather_info.snow[count] = 0;

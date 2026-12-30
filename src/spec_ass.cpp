@@ -8,11 +8,15 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+// Special procedure assignments for mobiles, objects, and rooms (spec_ass.cpp).
+
 #include <stdio.h>
 
 #include "comm.h"
 #include "db.h"
 #include "interpre.h"
+#include "mob_progs/banker.h"
+#include "mob_progs/shopkeeper.h"
 #include "platdef.h"
 #include "structs.h"
 #include "utils.h"
@@ -29,11 +33,7 @@ void boot_ferries();
 SPECIAL(postmaster);
 SPECIAL(receptionist);
 SPECIAL(guild);
-SPECIAL(puff);
-SPECIAL(doorgod);
 SPECIAL(snake);
-SPECIAL(thief);
-SPECIAL(magic_user);
 SPECIAL(intelligent);
 SPECIAL(gatekeeper);
 SPECIAL(gatekeeper_no_knock);
@@ -67,7 +67,6 @@ SPECIAL(mob_magic_user_spec);
 
 SPECIAL(gen_board);
 
-SPECIAL(pet_shop);
 SPECIAL(kit_room);
 SPECIAL(room_temple);
 
@@ -75,11 +74,11 @@ SPECIAL(vortex_elevator); // Vortex elevating player on mob-death
 SPECIAL(wolf_summoner);
 SPECIAL(reciter);
 SPECIAL(herald);
-SPECIAL(drake_one);
 /*  SPECIAL declarations for objects */
 SPECIAL(obj_willpower);
 
-/* assign special procedures to mobiles */
+// Assigns hardcoded mobile special procedures (receptionists, guildmasters, postmaster, ferry
+// captain, dragon) by mobile vnum at boot.
 void assign_mobiles(void)
 {
     ASSIGNMOB(1105, receptionist);
@@ -210,7 +209,8 @@ void assign_mobiles(void)
     ASSIGNMOB(32800, receptionist); // Olog-Hai Rent
 }
 
-/* assign special procedures to objects */
+// Boots ferries, assigns gen_board and ferry_boat special procedures by object vnum, and
+// initializes the shared generic_water and generic_poison fountain templates.
 void assign_objects(void)
 {
     boot_ferries();
@@ -259,7 +259,7 @@ void assign_objects(void)
     generic_poison.obj_flags.value[3] = 1;
 }
 
-/* assign special procedures to rooms */
+// Assigns hardcoded room special procedures (kit_room, room_temple, pet_shops) by room vnum.
 void assign_rooms(void)
 {
     SPECIAL(pet_shops);
@@ -303,9 +303,13 @@ char* spec_pro_message[] = {
     "",
     "", // 30
     "",
-    ""
+    "",
+    "", // 33 barter vendor
+    "" // 34 banker
 };
 
+// Maps a numeric mobile special-procedure ID (0..34) to its function pointer as void*, or
+// nullptr (logging on unknown IDs).
 void* virt_program_number(int number)
 {
     switch (number) {
@@ -375,6 +379,10 @@ void* virt_program_number(int number)
         return (void*)mob_magic_user_spec;
     case 32:
         return (void*)mob_ranger_new;
+    case 33:
+        return (void*)barter_vendor;
+    case 34:
+        return (void*)banker;
     default:
         log("Virt_assign: unknown prog_number for special mob.");
         return 0;
@@ -382,82 +390,8 @@ void* virt_program_number(int number)
     }
 }
 
-special_func_ptr get_special_function(int number)
-{
-    switch (number) {
-    case 0:
-        return 0;
-    case 1:
-        return &snake;
-    case 2:
-        return &gatekeeper;
-    case 3:
-        return &mob_cleric;
-    case 4:
-        return &mob_magic_user;
-    case 5:
-        return &mob_warrior;
-    case 6:
-        return &gatekeeper2;
-    case 7:
-        return &mob_jig;
-    case 8:
-        return &block_exit_north;
-    case 9:
-        return &block_exit_east;
-    case 10:
-        return &block_exit_south;
-    case 11:
-        return &block_exit_west;
-    case 12:
-        return &block_exit_up;
-    case 13:
-        return &block_exit_down;
-    case 14:
-        return &resetter;
-    case 15:
-        return &mob_ranger;
-    case 16:
-        return &react_trap;
-    case 17:
-        return &gatekeeper_no_knock;
-    case 18:
-        return &ar_tarthalon;
-    case 19:
-        return &ghoul;
-    case 20:
-        return &vampire_huntress;
-    case 21:
-        return &thuringwethil;
-    case 22:
-        return &vampire_doorkeep;
-    case 23:
-        return &vampire_killer;
-    case 24:
-        return &healing_plant;
-    case 25:
-        return &vortex_elevator;
-    case 26:
-        return &wolf_summoner;
-    case 27:
-        return &reciter;
-    case 28:
-        return &herald;
-    case 29:
-        return &postmaster;
-    case 30:
-        return &dragon;
-    case 31:
-        return &mob_magic_user_spec;
-    case 32:
-        return &mob_ranger_new;
-    default:
-        log("Virt_assign: unknown prog_number for special mob.");
-        return 0;
-        break;
-    }
-}
-
+// Maps a numeric object special-procedure ID (currently only 1 = obj_willpower) to void*, or
+// nullptr (logging on unknown IDs).
 void* virt_obj_program_number(int number)
 {
     switch (number) {
@@ -471,7 +405,9 @@ void* virt_obj_program_number(int number)
     }
 }
 
-void virt_assignmob(struct char_data* mob)
+// Assigns mob->specials.store_prog_number to mob_index[mob->nr].func if MOB_SPEC is set and no
+// boot-time special procedure is already attached.
+void virt_assignmob(const struct char_data* mob)
 {
     void* tmpptr;
     SPECIAL(*tmpfunc);
@@ -486,17 +422,3 @@ void virt_assignmob(struct char_data* mob)
     }
 }
 
-void virt_assignobj(struct obj_data* obj)
-{
-    void* tmpptr;
-    SPECIAL(*tmpfunc);
-
-    if (obj_index[obj->item_number].func)
-        return;
-
-    tmpptr = virt_obj_program_number(obj->obj_flags.prog_number);
-    tmpfunc = (SPECIAL(*))tmpptr;
-    ASSIGNREALOBJ(obj, tmpfunc);
-
-    return;
-}
