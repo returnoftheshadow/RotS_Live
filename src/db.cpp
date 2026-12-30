@@ -675,7 +675,9 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
     if (listed_index >= 0) {
         const player_index_element& listed = player_table[listed_index];
         if (has_suffix(listed.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
-            fail_duplicate_player_index_entry(stored_character.name, listed.ch_file, character_path.c_str());
+            // The paths are left out of the log, because they hold email addresses.
+            const std::string this_account = "account '" + account_name + "'";
+            fail_duplicate_player_index_entry(stored_character.name, "an earlier account", this_account.c_str());
         }
         report_old_player_file(listed, stored_character, account_name);
     }
@@ -940,7 +942,29 @@ int read_filename_field(int pos, char* field, const char* fname)
     return pos;
 }
 
-// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames.
+// Orders the old player files of one character from the least to the most trusted: any other file
+// whose name starts with the character's, a file without version numbers, then the versions
+// (<name>.<level>.<race>.<player ID>.<time>.<flags>) by the time they were saved.
+static std::pair<int, long> old_file_rank(const std::string& file_name, const std::string& character_name)
+{
+    if (rots::storage_keys::is_saved_version(file_name, character_name)) {
+        const std::size_t time_dot = file_name.rfind('.', file_name.rfind('.') - 1);
+        return { 2, std::strtol(file_name.c_str() + time_dot + 1, nullptr, 10) };
+    }
+    return { file_name == character_name ? 1 : 0, 0 };
+}
+
+// Tells staff that the boot found two old player files of one name and reads only used_file.
+static void report_second_old_player_file(const std::string& character_name, const std::string& used_file,
+    const std::string& unused_file)
+{
+    account_errors::record(account_errors::Source::Boot, "", character_name,
+        "Two old player files have this name. '" + used_file + "' is used, as the newer one. Check '" + unused_file
+            + "', then move it out of players/.");
+}
+
+// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames. Of
+// two files with one name, the newer one is used (old_file_rank).
 void build_directory(const char* TheDir)
 {
     DIR* dp;
@@ -968,30 +992,39 @@ void build_directory(const char* TheDir)
             dentry = readdir(dp);
             continue;
         }
-        if (find_player_table_index_by_name(tmpch) >= 0)
-            fail_duplicate_player_index_entry(tmpch, "legacy player index", dentry->d_name);
-        create_entry(tmpch);
+        const int listed_index = find_player_table_index_by_name(tmpch);
+        if (listed_index >= 0) {
+            const std::string found_file = dentry->d_name;
+            const std::string listed_file = std::filesystem::path(player_table[listed_index].ch_file).filename().string();
+            if (old_file_rank(found_file, tmpch) <= old_file_rank(listed_file, tmpch)) {
+                report_second_old_player_file(tmpch, listed_file, found_file);
+                dentry = readdir(dp);
+                continue;
+            }
+            report_second_old_player_file(tmpch, found_file, listed_file);
+        }
+        const int entry_index = listed_index >= 0 ? listed_index : create_entry(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].level = atoi(tmpch);
+        player_table[entry_index].level = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].race = atoi(tmpch);
+        player_table[entry_index].race = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].idnum = atoi(tmpch);
+        player_table[entry_index].idnum = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].log_time = atoi(tmpch);
+        player_table[entry_index].log_time = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].flags = atoi(tmpch);
+        player_table[entry_index].flags = atoi(tmpch);
 
         // Bug: unchecked sprintf into ch_file[160].
-        sprintf(player_table[top_of_p_table].ch_file, "%s%s", TheDir,
+        sprintf(player_table[entry_index].ch_file, "%s%s", TheDir,
             dentry->d_name);
 
-        top_idnum = MAX(top_idnum, player_table[top_of_p_table].idnum);
+        top_idnum = MAX(top_idnum, player_table[entry_index].idnum);
 
         dentry = readdir(dp);
     } // while (dentry)

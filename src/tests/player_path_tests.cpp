@@ -221,7 +221,7 @@ TEST(PlayerPaths, TheBootIndexPrefersAVersionedFileEvenWithEmptyNumbers)
         EXPECT_EQ(player_table[0].idnum, version_case.idnum) << version_case.version;
     }
 
-    // Both files are indexed when the second is not a version, and the boot stops on the pair.
+    // A file that only looks like a version neither stops the boot nor takes the flat one's place.
     for (const std::string version : { ".1.2.77.4.", ".x.2.77.4.5", ".1.2.77.4", ".1.2.77.4.5.6",
              ".1.2.77.4.-5", ".bak" }) {
         const rots_tests::TemporaryWorkingDirectory directory;
@@ -229,7 +229,9 @@ TEST(PlayerPaths, TheBootIndexPrefersAVersionedFileEvenWithEmptyNumbers)
         write_file("players/A-E/bob", "flat");
         write_file("players/A-E/bob" + version, "not a version");
         const ScopedPlayerTableReset player_table_reset;
-        EXPECT_EXIT(build_directory("players/A-E/"), testing::ExitedWithCode(1), "") << version;
+        build_directory("players/A-E/");
+        ASSERT_EQ(top_of_p_table, 0) << version;
+        EXPECT_STREQ(player_table[0].ch_file, "players/A-E/bob") << version;
     }
 }
 

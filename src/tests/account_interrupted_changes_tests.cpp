@@ -231,6 +231,92 @@ TEST_F(InterruptedAccountChanges, ACharacterWithItsOwnFileNeverGetsAnOlderOnesOb
     EXPECT_EQ(contents("legolas.objects.json"), "");
 }
 
+TEST_F(InterruptedAccountChanges, ACharacterWhoseObjectsCannotBePutBackStaysOut)
+{
+    stop_during_delete(FILE_ENDINGS.size());
+    std::ofstream(folder / "legolas.objects.json") << "someone else's";
+
+    const std::vector<account::SettledChange> changes = settle();
+
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_FALSE(changes.front().settled);
+    EXPECT_EQ(contents("legolas.objects.json"), "someone else's");
+    EXPECT_EQ(contents("legolas.character.json"), "") << "with it back, he would play with the wrong objects";
+    EXPECT_NE(contents("legolas.character.json.delete-pending"), "");
+}
+
+TEST_F(InterruptedAccountChanges, ObjectsInAFolderOfTheirOwnArePutBackAndCleanedUpToo)
+{
+    account::AccountData account_data = saved_account();
+    ASSERT_EQ(account_data.character_links.size(), 1u);
+    account_data.character_links.front().object_path = "old/legolas.objects.json";
+    std::error_code error;
+    fs::create_directory(folder / "old", error);
+    ASSERT_FALSE(error) << error.message();
+    stop_during_delete(1);
+    move("legolas.objects.json", "old/legolas.objects.json.delete-pending");
+
+    const std::vector<account::SettledChange> put_back = account::settle_interrupted_changes(".", account_data);
+
+    ASSERT_EQ(put_back.size(), 1u);
+    EXPECT_TRUE(put_back.front().settled);
+    EXPECT_EQ(contents("old/legolas.objects.json"), "his own.objects.json");
+
+    move("old/legolas.objects.json", "old/legolas.objects.json.delete-pending");
+    account_data.characters.clear();
+    account_data.character_links.clear();
+
+    const std::vector<account::SettledChange> cleaned_up = account::settle_interrupted_changes(".", account_data);
+
+    EXPECT_EQ(cleaned_up.size(), 1u);
+    EXPECT_TRUE(fs::is_empty(folder / "old", error)) << error.message();
+}
+
+TEST_F(InterruptedAccountChanges, AnUnsafeStoredPathIsNeverFollowed)
+{
+    account::AccountData account_data = saved_account();
+    ASSERT_EQ(account_data.character_links.size(), 1u);
+    account_data.character_links.front().object_path = "../legolas.objects.json";
+    stop_during_delete(1);
+    std::ofstream(folder.parent_path() / "legolas.objects.json.delete-pending") << "outside";
+
+    account::settle_interrupted_changes(".", account_data);
+
+    std::error_code error;
+    EXPECT_TRUE(fs::exists(folder.parent_path() / "legolas.objects.json.delete-pending", error)) << error.message();
+}
+
+TEST_F(InterruptedAccountChanges, ACharacterWithAnOldPlayerFileIsNeitherRenamedNorDeleted)
+{
+    // Without its account's entry, the old file would be a character of its own.
+    std::error_code error;
+    fs::create_directories("players/K-O", error);
+    ASSERT_FALSE(error) << error.message();
+    std::ofstream("players/K-O/legolas.20.2.222.1700010000.0") << "old";
+    std::string rename_error;
+    std::string delete_error;
+
+    EXPECT_FALSE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "legolas", "gimli", CREATED_AT, nullptr, &rename_error));
+    EXPECT_FALSE(account::admin_delete_linked_character(".", ACCOUNT_NAME, "legolas", CREATED_AT, nullptr, &delete_error));
+
+    EXPECT_NE(rename_error.find("legolas.20.2.222.1700010000.0"), std::string::npos) << rename_error;
+    EXPECT_NE(delete_error.find("legolas.20.2.222.1700010000.0"), std::string::npos) << delete_error;
+    EXPECT_TRUE(has_character("legolas", "his own"));
+    EXPECT_EQ(files(), whole_account);
+}
+
+TEST_F(InterruptedAccountChanges, ANameAnotherAccountHasIsRefusedEvenWithoutItsFiles)
+{
+    std::string error_message;
+    ASSERT_TRUE(account::create_account(".", "other", "other@example.com", "ValidPass1", CREATED_AT, nullptr, &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_link_character(".", "other", "gimli", CREATED_AT, nullptr, &error_message)) << error_message;
+
+    EXPECT_FALSE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "legolas", "gimli", CREATED_AT, nullptr, &error_message));
+
+    EXPECT_NE(error_message.find("Another account"), std::string::npos) << error_message;
+    EXPECT_EQ(files(), whole_account);
+}
+
 TEST_F(InterruptedAccountChanges, ARenameLeavesNoRecordOfItself)
 {
     std::string error_message;
@@ -268,6 +354,7 @@ TEST_F(InterruptedAccountChanges, ARenameThatCannotBeRecordedMovesNothing)
     EXPECT_FALSE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "legolas", "gimli", CREATED_AT, nullptr, &error_message));
 
     EXPECT_FALSE(error_message.empty());
+    EXPECT_EQ(error_message.find("player@example.com"), std::string::npos) << error_message;
     EXPECT_TRUE(has_character("legolas", "his own"));
     EXPECT_TRUE(account::account_has_character(saved_account(), "legolas"));
 }

@@ -303,7 +303,7 @@ void Crash_listrent(const struct char_data* ch, const char* name);
 // or the account's copy, could not be written.
 bool Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
 // Saves ch's aliases with no gear and no followers, as it is once it has dropped everything.
-// Returns false when that could not be written; the saved belongings are then as they were.
+// Returns false when that could not be written; a login then still finds the belongings.
 [[nodiscard]] bool Crash_save_without_belongings(struct char_data* ch);
 // Saves an idled-out character's rentable gear with RENT_TIMEDOUT and extracts carried items.
 void Crash_idlesave(struct char_data* ch);

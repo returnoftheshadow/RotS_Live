@@ -2,6 +2,7 @@
 
 #include "account_management.h"
 #include "account_management_error_message.h"
+#include "account_management_legacy_conversion.h"
 #include "account_management_stored_paths.h"
 #include "rots/storage_keys/player_paths.h"
 
@@ -111,6 +112,14 @@ namespace {
         return std::nullopt;
     }
 
+    // Whether the file paths the account stores for character_name stay in its folder.
+    bool has_safe_paths(const AccountData& account, const std::string& character_name)
+    {
+        return validate_account_owned_character_path(account, character_name, nullptr)
+            && validate_account_owned_object_path(account, character_name, nullptr)
+            && validate_account_owned_exploits_path(account, character_name, nullptr);
+    }
+
     // Undoes the recorded rename when the account still lists the old name.
     void settle_rename(const std::string& root_directory, const AccountData& account,
         std::vector<SettledChange>& changes)
@@ -122,12 +131,12 @@ namespace {
 
         const std::optional<PendingRename> rename = read_rename_record(record_path);
         if (!rename) {
-            changes.push_back({ "", "The record of an interrupted rename, " + quoted_file_name(record_path) + ", cannot be read.", false });
+            changes.push_back({ "", "The record of an interrupted rename, " + quoted_file_name(record_path) + ", cannot be read. Check the account's files, then remove it.", false });
             return;
         }
 
         const bool renamed = account_has_character(account, rename->new_name);
-        if (!renamed && account_has_character(account, rename->old_name)) {
+        if (!renamed && account_has_character(account, rename->old_name) && has_safe_paths(account, rename->old_name)) {
             const FileReturns returns { {
                 { resolved_exploits_path(account, root_directory, rename->new_name),
                     resolved_exploits_path(account, root_directory, rename->old_name) },
@@ -139,7 +148,7 @@ namespace {
             bool moved = false;
             const std::string what = "The server stopped while renaming " + rename->old_name + " to " + rename->new_name;
             if (const std::optional<std::string> problem = return_files(returns, &moved)) {
-                changes.push_back({ rename->old_name, what + ", and the files could not be put back: " + *problem + ".", false });
+                changes.push_back({ rename->old_name, what + ", and the files could not be put back: " + *problem + ". Settle that, then remove " + quoted_file_name(record_path) + " or start again.", false });
                 return;
             }
 
@@ -154,6 +163,11 @@ namespace {
     void undo_delete(const std::string& root_directory, const AccountData& account,
         const std::string& character_name, std::vector<SettledChange>& changes)
     {
+        // An unsafe stored path is refused by everything else that uses the character too.
+        if (!has_safe_paths(account, character_name)) {
+            return;
+        }
+
         const std::string character_path = resolved_character_path(account, root_directory, character_name);
         const std::string pending_character_path = character_path + DELETE_PENDING_SUFFIX;
         // A character that has its own file is whole. Files set aside beside it are leftovers.
@@ -199,8 +213,9 @@ namespace {
     {
         std::vector<std::pair<std::string, fs::path>> leftovers;
         std::error_code list_error;
-        fs::directory_iterator entry(account_record_directory(root_directory, account), list_error);
-        const fs::directory_iterator end;
+        // Object files of old accounts can be in a folder inside the account's.
+        fs::recursive_directory_iterator entry(account_record_directory(root_directory, account), list_error);
+        const fs::recursive_directory_iterator end;
         for (; !list_error && entry != end; entry.increment(list_error)) {
             const std::string name = deleted_character_of(entry->path().filename().string());
             if (!name.empty() && !account_has_character(account, name) && is_file(entry->path().string())) {
@@ -227,10 +242,16 @@ bool record_rename_started(const std::string& root_directory, const AccountData&
 {
     const std::string path = rename_record_path(root_directory, account).string();
     if (may_exist(path)) {
-        set_error(error_message, "An earlier rename on this account was interrupted. It is settled the next time the server starts.");
+        set_error(error_message, "An earlier rename on this account was interrupted. Starting the server settles it, or says in `account errors` what stands in the way.");
         return false;
     }
-    return write_text_file_atomically(path, old_name + "\n" + new_name + "\n", error_message);
+
+    std::string write_error;
+    if (!write_text_file_atomically(path, old_name + "\n" + new_name + "\n", &write_error)) {
+        set_error(error_message, obfuscate_account_emails_in_error(write_error));
+        return false;
+    }
+    return true;
 }
 
 void record_rename_ended(const std::string& root_directory, const AccountData& account)

@@ -31,7 +31,6 @@
 #include "structs.h"
 #include "utils.h"
 #include "account_management.h"
-#include "account_management_legacy_conversion.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -1805,16 +1804,9 @@ bool Crash_save_without_belongings(char_data* ch)
         return false;
     }
 
-    // The account's copy is written from the temporary file, so that a failure leaves both copies.
     const std::filesystem::path temp_path(std::string(filename) + ".tmp");
-    std::string object_bytes;
-    std::string error_message;
-    if (!write_object_file_without_belongings(ch, temp_path.string())
-        || !read_binary_file_contents(temp_path.string().c_str(), &object_bytes)
-        || !account::write_linked_character_object_file(".", GET_NAME(ch), object_bytes, &error_message)) {
-        const std::string reason = error_message.empty() ? "the object file could not be written"
-                                                         : account::obfuscate_account_emails_in_error(error_message);
-        vmudlog(BRF, "SYSERR: could not save %s without belongings: %s", GET_NAME(ch), reason.c_str());
+    if (!write_object_file_without_belongings(ch, temp_path.string())) {
+        vmudlog(BRF, "SYSERR: could not write an object file without belongings for %s.", GET_NAME(ch));
         remove_temp_file(temp_path);
         return false;
     }
@@ -1824,6 +1816,14 @@ bool Crash_save_without_belongings(char_data* ch)
     if (rename_error) {
         vmudlog(BRF, "SYSERR: could not replace the object file of %s: %s", GET_NAME(ch), rename_error.message().c_str());
         remove_temp_file(temp_path);
+        return false;
+    }
+
+    // The account's copy is the one a login reads, so it is written last: until then a login still
+    // finds the belongings.
+    if (!refresh_account_backed_object_file(ch)) {
+        vmudlog(BRF, "SYSERR: could not save %s without belongings in its account.", GET_NAME(ch));
+        Crash_crashsave(ch); // Puts the belongings back in whichever copy lost them.
         return false;
     }
 

@@ -9,6 +9,7 @@
 #include "scripted_room_fixture.h"
 #include "scoped_empty_player_table.h"
 
+#include "../account_management.h"
 #include "../big_brother.h"
 #include "../damage_meters.h"
 #include "../db.h"
@@ -2269,6 +2270,74 @@ protected:
 
 } // namespace
 
+namespace {
+
+// The same with a character of an account, whose copy of the belongings is the one a login reads.
+class AccountQuittingTest : public QuittingTest {
+protected:
+    void SetUp() override
+    {
+        QuittingTest::SetUp();
+        std::string error_message;
+        ASSERT_TRUE(account::create_account(".", ACCOUNT_NAME, "player@example.com", "ValidPass1", CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(account::admin_link_character(".", ACCOUNT_NAME, GET_NAME(&m_player), CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(Crash_crashsave(&m_player));
+        ASSERT_EQ(count_items_in_account(), 2u);
+    }
+
+    // How many items the account's copy of the belongings holds.
+    std::size_t count_items_in_account()
+    {
+        std::string bytes;
+        std::string error_message;
+        objects_json::ObjectSaveData saved;
+        EXPECT_TRUE(account::read_account_object_file(".", ACCOUNT_NAME, GET_NAME(&m_player), &bytes, &error_message)) << error_message;
+        EXPECT_TRUE(objects_json::legacy_object_save_data_from_binary(bytes, &saved, nullptr, &error_message)) << error_message;
+        return saved.objects.size();
+    }
+
+    static constexpr char ACCOUNT_NAME[] = "acct";
+    // Any fixed time will do.
+    static constexpr long CREATED_AT = 1700010200;
+};
+
+} // namespace
+
+TEST_F(AccountQuittingTest, AMortalLeavesNoBelongingsInItsAccount)
+{
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_EQ(count_items_in_account(), 0u);
+    EXPECT_EQ(count_saved_items(), 0u);
+}
+
+TEST_F(AccountQuittingTest, AMortalKeepsBothCopiesWhenItsAccountsCannotBeWritten)
+{
+    ASSERT_NO_FATAL_FAILURE(block(account::account_character_object_path(".", ACCOUNT_NAME, GET_NAME(&m_player)) + ".tmp"));
+
+    quit();
+
+    expect_quit_was_refused();
+    EXPECT_EQ(count_items_in_account(), 2u);
+}
+
+TEST_F(AccountQuittingTest, AMortalKeepsItsAccountsCopyWhenTheOtherCannotBeReplaced)
+{
+    std::error_code error;
+    std::filesystem::remove(player_object_file(), error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_NO_FATAL_FAILURE(block(player_object_file().string()));
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
+    EXPECT_EQ(m_stone->carried_by, &m_player);
+    EXPECT_EQ(count_items_in_account(), 2u);
+}
+
 TEST_F(QuittingTest, AMortalLeavesItsBelongingsOnTheGroundAndNoneInItsSave)
 {
     quit();
@@ -2320,6 +2389,21 @@ TEST_F(QuittingTest, AnImmortalKeepsItsBelongingsInItsSave)
     EXPECT_EQ(m_descriptor.connected, CON_SLCT);
     EXPECT_EQ(world[0].contents, nullptr);
     EXPECT_EQ(count_saved_items(), 2u);
+}
+
+TEST_F(QuittingTest, AnImmortalWhoseBelongingsCannotBeSavedStaysInTheGame)
+{
+    m_player.player.level = LEVEL_IMMORT;
+    std::error_code error;
+    std::filesystem::remove(player_object_file(), error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_NO_FATAL_FAILURE(block(player_object_file().string()));
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
+    EXPECT_EQ(m_player.equipment[WEAR_FINGER_R], m_ring);
+    EXPECT_EQ(m_stone->carried_by, &m_player);
 }
 
 TEST_F(QuittingTest, AnImmortalWhoCannotBeSavedStaysInTheGame)

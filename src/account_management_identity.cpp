@@ -1181,6 +1181,23 @@ bool admin_link_character(const std::string& root_directory, const std::string& 
     return true;
 }
 
+namespace {
+
+    // Whether an old player file named after a character of an account is still in players/, setting
+    // *error_message when it is. Once the account no longer lists the name, that file would be a
+    // character of its own that anyone with its password can link.
+    bool has_old_player_file(const std::string& root_directory, const std::string& character_name, std::string* error_message)
+    {
+        std::string path;
+        if (!resolve_legacy_player_file_path(root_directory, character_name, &path, nullptr))
+            return false;
+
+        set_error(error_message, "An old player file of this name, '" + path + "', is still there. An immortal must check it and move it away first.");
+        return true;
+    }
+
+} // namespace
+
 bool admin_rename_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& new_character_name, long updated_at, AccountData* account, std::string* error_message)
 {
     if (!validate_identifier_for_path(account_name, "Account name", error_message))
@@ -1205,11 +1222,16 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         set_error(error_message, "Character is not linked to this account.");
         return false;
     }
-    // Bug: checks account_has_character on this account only; does not verify whether
-    // normalized_new_name is already linked to another account. rename_char's player_table check
-    // (db.cpp) covers indexed characters only.
     if (account_has_character(stored_account, normalized_new_name)) {
         set_error(error_message, "This account already has a character named '" + normalized_new_name + "'.");
+        return false;
+    }
+    // A character whose files are missing is not in the player index, so rename_char does not see it.
+    std::string other_owner;
+    if (!find_character_owner_account(root_directory, normalized_new_name, &other_owner, error_message))
+        return false;
+    if (!other_owner.empty()) {
+        set_error(error_message, "Another account already has a character named '" + normalized_new_name + "'.");
         return false;
     }
 
@@ -1251,6 +1273,10 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
             return false;
         }
     }
+
+    // A character that is not converted yet has only its old file; the move below refuses it.
+    if (path_exists(staged_moves.front().from) && has_old_player_file(root_directory, normalized_character_name, error_message))
+        return false;
 
     // Until account.json is saved, a boot that finds this record puts the files back.
     if (!record_rename_started(root_directory, stored_account, normalized_character_name, normalized_new_name, error_message))
@@ -1663,6 +1689,10 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     const std::string character_path = resolved_character_path(stored_account, root_directory, normalized_character_name);
     const std::string object_path = resolved_object_path(stored_account, root_directory, normalized_character_name);
     const std::string exploits_path = resolved_exploits_path(stored_account, root_directory, normalized_character_name);
+
+    // A character that is listed but not converted yet has only its old file, and is let go with it.
+    if (path_exists(character_path) && has_old_player_file(root_directory, normalized_character_name, error_message))
+        return false;
 
     struct StagedRemoval {
         std::string original_path;

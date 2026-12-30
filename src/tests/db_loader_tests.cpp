@@ -74,6 +74,7 @@ int is_ok(char_data* keeper, char_data* customer, int shop_number);
 int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
+void build_directory(const char* TheDir);
 extern long top_idnum;
 bool save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
@@ -1350,6 +1351,22 @@ TEST_F(LeftoverFilesAtBoot, AnOldFileWithAnotherPlayerIdDoesNotStopTheBoot)
     EXPECT_EQ(read_file_contents(old_file), "old") << "the old file is staff's to deal with";
 }
 
+TEST_F(LeftoverFilesAtBoot, OfTwoOldFilesTheNewerIsUsed)
+{
+    const std::string older_file = "aragorn.30.2.333.1700010000.0";
+    const std::string newer_file = "aragorn.20.2.333.1700020000.0";
+    write_file("players/A-E/" + older_file, "older");
+    write_file("players/A-E/" + newer_file, "newer");
+
+    build_directory("players/A-E/");
+
+    ASSERT_EQ(top_of_p_table, 0);
+    EXPECT_EQ(player_table[0].ch_file, "players/A-E/" + newer_file);
+    EXPECT_EQ(player_table[0].level, 20);
+    EXPECT_NE(reported_problem().find("'" + newer_file + "' is used, as the newer one."), std::string::npos) << reported_problem();
+    EXPECT_EQ(read_file_contents("players/A-E/" + older_file), "older");
+}
+
 TEST_F(LeftoverFilesAtBoot, ACharacterInTwoAccountsStillStopsTheBoot)
 {
     // Written straight to disk, because linking him to a second account is refused.
@@ -1357,7 +1374,7 @@ TEST_F(LeftoverFilesAtBoot, ACharacterInTwoAccountsStillStopsTheBoot)
         ".", "beta-admin", "other@example.com", { "legolas" });
     rots_tests::plant_account_character_file(second_account, make_stored_character("legolas"));
 
-    EXPECT_EXIT(build_player_index(), ::testing::ExitedWithCode(1), "Duplicate character 'legolas' found in both");
+    EXPECT_EXIT(build_player_index(), ::testing::ExitedWithCode(1), "Duplicate character 'legolas' found in both an earlier account and account");
 }
 
 TEST_F(LeftoverFilesAtBoot, ACharacterWhoseRenameWasCutOffIsPlayableAgain)
@@ -4588,7 +4605,7 @@ TEST_F(DbLoader, SavingLinkedCharacterRefreshesStalePlayerIndexToAccountNativePa
 }
 
 /* The bank must know a save worked (bank_save_character, mob_progs/banker.cpp).
- * save_char and Crash_crashsave return nothing; each sets its flag on the
+ * save_char and Crash_crashsave each set a flag on the
  * character only where its file was really written. Run for real here: the
  * banker tests replace the saver with a stand-in. */
 TEST_F(DbLoader, SaveResultFlagsAreSetOnlyWhereTheFileWasWritten)

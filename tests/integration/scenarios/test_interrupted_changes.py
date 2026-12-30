@@ -150,19 +150,10 @@ def test_a_character_whose_deletion_was_cut_off_plays(server: HarnessServer) -> 
     assert not left_over, left_over
 
 
-@pytest.mark.parametrize(
-    "unwritable_kind",
-    [
-        pytest.param("character"),
-        pytest.param("objects", marks=pytest.mark.expect_syserr("without belongings")),
-    ],
-)
 @pytest.mark.expect_syserr("could not be saved, so was not let out of the game")
 @pytest.mark.characters(IMPLEMENTOR, MORTAL)
 @pytest.mark.schedule("affect-hours")
-def test_a_player_who_cannot_be_saved_stays_in_the_game_with_its_items(
-    server: HarnessServer, unwritable_kind: str
-) -> None:
+def test_a_player_who_cannot_be_saved_stays_in_the_game_with_its_items(server: HarnessServer) -> None:
     """Pins that a quit saves first, so that no item is both on the ground and in the save.
 
     A folder in the place of the save's temporary file makes the write fail as a full disk does.
@@ -172,7 +163,7 @@ def test_a_player_who_cannot_be_saved_stays_in_the_game_with_its_items(
     mortal = server.login(MORTAL.name)
     give_new_object(implementor, world.OBJECT_LEATHER_BAG, BAG_WORD, MORTAL_KEY)
     mortal.expect([BAG])
-    in_the_way = account_file(server.lib_dir, MORTAL.name, unwritable_kind)
+    in_the_way = account_file(server.lib_dir, MORTAL.name, "character")
     in_the_way = in_the_way.with_name(in_the_way.name + ".tmp")
     in_the_way.mkdir()
 
