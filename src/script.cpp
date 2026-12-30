@@ -1356,10 +1356,31 @@ char_data* get_char_param(int param, const info_script* info)
     }
 }
 
-// Resolves a room parameter (rm1-3, ch1-3.room or a typed room vnum) from info, or nullptr if
-// unset/invalid. A typed vnum that names no room is reported with the line that is running.
-// Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking
-// in_room >= 0; world[NOWHERE] logs and falls back to room 0.
+/* The character whose room <param> names (chN.room), or null when it names none or chN is not set. */
+static const char_data* character_of_room_param(int param, const info_script* info)
+{
+    switch (param) {
+    case SCRIPT_PARAM_CH1_ROOM:
+        return info->ch[0];
+    case SCRIPT_PARAM_CH2_ROOM:
+        return info->ch[1];
+    case SCRIPT_PARAM_CH3_ROOM:
+        return info->ch[2];
+    default:
+        return nullptr;
+    }
+}
+
+/* Whether <param> is the room of a character who is in none, such as a mob LOAD_MOB made that no row
+ * has placed yet. world[] would give the first room in the world for it. */
+static bool names_room_of_someone_in_none(int param, const info_script* info)
+{
+    const char_data* const character = character_of_room_param(param, info);
+    return character && character->in_room == NOWHERE;
+}
+
+/* The room at <param>: a room variable or a typed vnum, or null when there is no such room. A typed
+ * room that does not exist, and the room of someone in none, are reported here. */
 room_data* get_room_param(int param, const info_script* info)
 {
     switch (param) {
@@ -1369,59 +1390,37 @@ room_data* get_room_param(int param, const info_script* info)
         return info->rm[1];
     case SCRIPT_PARAM_RM3:
         return info->rm[2];
-
-    case SCRIPT_PARAM_CH1_ROOM:
-        if (info->ch[0])
-            return &world[info->ch[0]->in_room];
-        else
-            return 0;
-    case SCRIPT_PARAM_CH2_ROOM:
-        if (info->ch[1])
-            return &world[info->ch[1]->in_room];
-        else
-            return 0;
-    case SCRIPT_PARAM_CH3_ROOM:
-        if (info->ch[2])
-            return &world[info->ch[2]->in_room];
-        else
-            return 0;
     default:
-        if (is_script_typed_room(param)) {
-            const int room = real_room(param);
-            if (room >= 0) {
-                return &world[room];
-            }
-            if (running_script_cmd) {
-                report_script_vnum(running_script_index, running_script_cmd, SREF_ROOM, param, 0);
-            }
+        break;
+    }
+
+    if (names_room_of_someone_in_none(param, info)) {
+        if (running_script_cmd) {
+            report_script_no_room(running_script_index, running_script_cmd);
         }
-        return 0;
-    }
-}
-
-/* The room at <param>, as get_room_param, but null too for the room of a character who is in none,
- * such as a mob LOAD_MOB made that no row has placed yet: get_room_param gives the first room in
- * the world for it. */
-static room_data* get_existing_room_param(int param, const info_script* info)
-{
-    const char_data* character = nullptr;
-    switch (param) {
-    case SCRIPT_PARAM_CH1_ROOM:
-        character = info->ch[0];
-        break;
-    case SCRIPT_PARAM_CH2_ROOM:
-        character = info->ch[1];
-        break;
-    case SCRIPT_PARAM_CH3_ROOM:
-        character = info->ch[2];
-        break;
-    default:
-        break;
-    }
-    if (character && character->in_room == NOWHERE) {
         return nullptr;
     }
-    return get_room_param(param, info);
+    if (const char_data* const character = character_of_room_param(param, info)) {
+        return &world[character->in_room];
+    }
+    if (is_script_typed_room(param)) {
+        const int room = real_room(param);
+        if (room >= 0) {
+            return &world[room];
+        }
+        if (running_script_cmd) {
+            report_script_vnum(running_script_index, running_script_cmd, SREF_ROOM, param, 0);
+        }
+    }
+    return nullptr;
+}
+
+/* Reports a row whose room at <param> get_room_param did not find, unless it has done so itself. */
+static void report_room_not_found(int param, const info_script* info, const script_data* cmd)
+{
+    if (!is_script_typed_room(param) && !names_room_of_someone_in_none(param, info)) {
+        report_script_no_room(info->index, cmd);
+    }
 }
 
 /* The place in world[] of the room a line moves someone, or leads an exit, to: a typed vnum or a
@@ -1429,9 +1428,9 @@ static room_data* get_existing_room_param(int param, const info_script* info)
 static int script_destination_room(int param, const info_script* info, const script_data* cmd)
 {
     if (is_script_room_variable(param)) {
-        const room_data* const room = get_existing_room_param(param, info);
+        const room_data* const room = get_room_param(param, info);
         if (!room) {
-            report_script_no_room(info->index, cmd);
+            report_room_not_found(param, info, cmd);
             return NOWHERE;
         }
         return real_room(room->number);
@@ -1667,7 +1666,8 @@ static void trigger_room_signal(room_data& room, char_data* sender, char* text)
 {
     std::vector<char_data*> listeners;
     for (char_data* person = room.people; person; person = person->next_in_room) {
-        if (IS_NPC(person) && person != sender) {
+        // Someone without a script has nothing to run.
+        if (IS_NPC(person) && person != sender && person->specials.script_number) {
             listeners.push_back(person);
         }
     }
@@ -1692,13 +1692,11 @@ void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, ch
     }
 
     freed_watch speaker_watch(speaker);
-    // Only compared, never read, once the speaker is freed.
-    const char_data* const speaker_address = speaker;
     people_turns turns;
     char_data* listener = room.people;
     while (listener) {
         char_data* const following = listener->next_in_room;
-        if (!IS_NPC(listener) || listener == speaker_address || !listener->specials.script_number
+        if (!IS_NPC(listener) || listener == speaker || !listener->specials.script_number
             || turns.has_run(listener)) {
             listener = following;
             continue;
@@ -1708,7 +1706,7 @@ void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, ch
         freed_watch listener_watch(listener);
         call_trigger(trigger_type, listener, speaker, text);
         /* A listener's script can remove the speaker: the rest still hear the words, from
-         * nobody. */
+         * nobody, and so does a mob made at the speaker's address. */
         if (speaker_watch.freed()) {
             speaker = nullptr;
         }
@@ -2858,11 +2856,10 @@ static int run_script(struct info_script* info, struct script_data* position,
                 char_data* const sender = get_char_param(curr->param[0], info);
                 if (sender && *signal_text) {
                     if (curr->command_type == SCRIPT_SIGNAL_ROOM) {
-                        if (room_data* const room = get_existing_room_param(curr->param[1], info)) {
+                        if (room_data* const room = get_room_param(curr->param[1], info)) {
                             trigger_room_hear(ON_HEAR_SIGNAL, *room, sender, signal_text);
-                        } else if (!is_script_typed_room(curr->param[1])) {
-                            // get_room_param has reported a typed room itself.
-                            report_script_no_room(info->index, curr);
+                        } else {
+                            report_room_not_found(curr->param[1], info, curr);
                         }
                     } else {
                         char_data* const target = get_char_param(curr->param[1], info);
@@ -2974,12 +2971,9 @@ static int run_script(struct info_script* info, struct script_data* position,
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
                 if (tmpch) {
-                    tmprm = get_existing_room_param(curr->param[0], info);
+                    tmprm = get_room_param(curr->param[0], info);
                     if (!tmprm) {
-                        /* get_room_param has reported a typed room itself. */
-                        if (!is_script_typed_room(curr->param[0])) {
-                            report_script_no_room(info->index, curr);
-                        }
+                        report_room_not_found(curr->param[0], info, curr);
                     } else {
                         if (IS_RIDING(tmpch)) {
                             stop_riding(tmpch);

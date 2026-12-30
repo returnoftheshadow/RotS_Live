@@ -680,7 +680,9 @@ TEST_F(ScriptRoom, TheRoomOfSomeoneInNoRoomIsNoRoomToGoToOrToSignal)
         run({ row, { SCRIPT_SET_INT_VALUE, { 9, SCRIPT_PARAM_INT3 }, "" } });
         const std::string logged = testing::internal::GetCapturedStderr();
 
-        EXPECT_NE(std::string::npos, logged.find("room not found")) << row.command_type << logged;
+        const std::size_t reported = logged.find("room not found");
+        EXPECT_NE(std::string::npos, reported) << row.command_type << logged;
+        EXPECT_EQ(std::string::npos, logged.find("room not found", reported + 1)) << "once: " << row.command_type << logged;
         EXPECT_EQ(std::string::npos, logged.find("negative room")) << row.command_type << logged;
         EXPECT_EQ(9, m_info.ints[2]) << "the script goes on after " << row.command_type;
         EXPECT_EQ(SECOND_ROOM, m_mob->in_room) << row.command_type;
@@ -689,6 +691,72 @@ TEST_F(ScriptRoom, TheRoomOfSomeoneInNoRoomIsNoRoomToGoToOrToSignal)
     }
     world[SECOND_ROOM].dir_option[SOUTH]->to_room = exit_before;
     char_to_room(unplaced, 0);
+}
+
+/* Every other row too: none acts on the first room in the world, and each is reported once. */
+TEST_F(ScriptRoom, NoRowUsesTheFirstRoomForSomeoneInNoRoom)
+{
+    constexpr int UNPLACED = SCRIPT_PARAM_CH3_ROOM;
+    char_data* const unplaced = make_mob("unplaced", 0, 0);
+    char_from_room(unplaced);
+    unplaced->in_room = NOWHERE;
+    m_info.ch[2] = unplaced;
+    char_from_room(&m_player);
+    char_to_room(&m_player, 0);
+    world[0].dir_option[SOUTH]->exit_info = EX_ISDOOR | EX_CLOSED;
+    const int exit_before = world[0].dir_option[SOUTH]->to_room;
+    obj_data* const on_floor = make_object(scripted_room::STONE_VNUM, 0);
+    obj_to_room(on_floor, 0);
+    obj_data* const carried = make_object(scripted_room::RING_VNUM, 0);
+    obj_to_char(carried, &m_player);
+    m_info.ob[0] = on_floor;
+    m_info.ob[1] = carried;
+    const std::vector<script_row> rows = {
+        { SCRIPT_SEND_TO_ROOM, { UNPLACED }, "A horn sounds." },
+        { SCRIPT_SEND_TO_ROOM_X, { UNPLACED, SCRIPT_PARAM_CH2 }, "A drum beats." },
+        { SCRIPT_OBJ_TO_ROOM, { SCRIPT_PARAM_OB2, UNPLACED }, "" },
+        { SCRIPT_OBJ_FROM_ROOM, { SCRIPT_PARAM_OB1, UNPLACED }, "" },
+        { SCRIPT_ASSIGN_ROOM, { scripted_room::STONE_VNUM, SCRIPT_PARAM_OB3, UNPLACED, SCRIPT_PARAM_INT1 }, "" },
+        { SCRIPT_SET_EXIT_STATE, { SOUTH, 0, UNPLACED }, "" },
+        { SCRIPT_CHANGE_EXIT_TO, { UNPLACED, SOUTH, FIRST_ROOM_VNUM }, "" },
+        { SCRIPT_IF_ROOM_SUNLIT, { UNPLACED }, "" },
+    };
+    for (const script_row& row : rows) {
+        clear_output();
+        m_info.ints[0] = 7;
+        m_info.ints[2] = 0;
+        testing::internal::CaptureStderr();
+        run({ row, { SCRIPT_SET_INT_VALUE, { 9, SCRIPT_PARAM_INT3 }, "" } });
+        const std::string logged = testing::internal::GetCapturedStderr();
+
+        const std::size_t reported = logged.find("room not found");
+        EXPECT_NE(std::string::npos, reported) << row.command_type << logged;
+        EXPECT_EQ(std::string::npos, logged.find("room not found", reported + 1)) << "once: " << row.command_type << logged;
+        EXPECT_EQ(std::string::npos, logged.find("negative room")) << row.command_type << logged;
+        EXPECT_EQ("", output()) << row.command_type;
+        EXPECT_EQ(on_floor, world[0].contents) << row.command_type;
+        EXPECT_EQ(nullptr, on_floor->next_content) << row.command_type;
+        EXPECT_EQ(&m_player, carried->carried_by) << row.command_type;
+        EXPECT_EQ(nullptr, m_info.ob[2]) << row.command_type;
+        EXPECT_EQ(EX_ISDOOR | EX_CLOSED, world[0].dir_option[SOUTH]->exit_info) << row.command_type;
+        EXPECT_EQ(exit_before, world[0].dir_option[SOUTH]->to_room) << row.command_type;
+        // An IF whose room is not set ends the script, as it always has.
+        EXPECT_EQ(row.command_type == SCRIPT_IF_ROOM_SUNLIT ? 0 : 9, m_info.ints[2]) << row.command_type;
+        EXPECT_EQ(row.command_type == SCRIPT_ASSIGN_ROOM ? 0 : 7, m_info.ints[0]) << "how many were found, " << row.command_type;
+    }
+    char_to_room(unplaced, 0);
+}
+
+/* A character variable that is not set is as quiet in these rows as it always was. */
+TEST_F(ScriptRoom, AnUnsetCharactersRoomIsNotReportedByTheOlderRows)
+{
+    m_info.ch[2] = nullptr;
+    for (const script_row& row : { script_row { SCRIPT_SEND_TO_ROOM, { SCRIPT_PARAM_CH3_ROOM }, "A horn sounds." },
+             script_row { SCRIPT_ASSIGN_ROOM, { scripted_room::STONE_VNUM, SCRIPT_PARAM_OB3, SCRIPT_PARAM_CH3_ROOM, SCRIPT_PARAM_INT1 }, "" } }) {
+        testing::internal::CaptureStderr();
+        run({ row });
+        EXPECT_EQ(std::string::npos, testing::internal::GetCapturedStderr().find("room not found")) << row.command_type;
+    }
 }
 
 /* What /implement tells the builder about rows that use the room of an unplaced mob. */

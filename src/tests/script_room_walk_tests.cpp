@@ -207,6 +207,23 @@ TEST_F(ScriptRoomWalk, AMobLoadedInPlaceOfOneThatHasRunStillRuns)
     EXPECT_EQ("a b c loaded loaded loaded ", ran());
 }
 
+/* A mob made after the speaker was removed hears the say, even at the speaker's address. */
+TEST_F(ScriptRoomWalk, AMobLoadedInPlaceOfTheSpeakerHearsTheSay)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { counted(ON_HEAR_SAY,
+                              { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH2 } },
+                                  { SCRIPT_LOAD_MOB, nullptr, { LOADED_MOB_VNUM, SCRIPT_PARAM_CH3 } },
+                                  { SCRIPT_TELEPORT_CHAR, nullptr, { ROOM_VNUM, SCRIPT_PARAM_CH3 } } }) } },
+        { OTHER_SCRIPT_VNUM, { counted(ON_HEAR_SAY, {}) } } });
+    char_data* const speaker = make_mob("speaker", 0);
+    make_mob("remover", SCRIPT_VNUM);
+
+    run_command_as(speaker, do_say, "hello");
+
+    EXPECT_EQ("remover loaded ", ran());
+}
+
 /* A listener who leaves ends a say for the ones after it (test_scripts_known_bugs.py), as always. */
 TEST_F(ScriptRoomWalk, ASayStillEndsAfterAListenerWhoLeavesTheRoom)
 {
