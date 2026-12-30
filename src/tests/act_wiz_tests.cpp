@@ -33,11 +33,11 @@
 
 ACMD(do_account);
 ACMD(do_advance);
-ACMD(do_register);
 ACMD(do_shutdown);
 ACMD(do_top);
 ACMD(do_whoacct);
 ACMD(do_obj2html);
+ACMD(do_register);
 ACMD(do_wizset);
 ACMD(do_wizstat);
 extern struct player_index_element* player_table;
