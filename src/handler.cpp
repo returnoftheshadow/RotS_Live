@@ -2146,16 +2146,7 @@ void extract_char(struct char_data* ch, int new_room)
     abort_delay(ch);
 
     if (ch->desc) {
-        /* Forget snooping */
-        if (ch->desc->snoop.snooping)
-            ch->desc->snoop.snooping->desc->snoop.snoop_by = 0;
-
-        if (ch->desc->snoop.snoop_by) {
-            send_to_char("Your victim is no longer among us.\n\r",
-                ch->desc->snoop.snoop_by);
-            ch->desc->snoop.snoop_by->desc->snoop.snooping = 0;
-        }
-        ch->desc->snoop.snooping = ch->desc->snoop.snoop_by = 0;
+        end_snoops(*ch->desc);
     }
 
     if (ch->carrying) {
@@ -2284,6 +2275,11 @@ void extract_char(struct char_data* ch, int new_room)
             do_look(ch, "", 0, 0, 0);
         } else {
             ch->desc->connected = CON_SLCT;
+            // More lines may wait in the game than at the menu, where too many close the connection.
+            // A few may be menu choices sent along with the quit, so those are left.
+            if (ch->desc->input.line_count > MAX_LINES_TAKEN_TO_MENU) {
+                clear_queue_after(ch->desc->input, 0);
+            }
             show_character_menu(ch->desc);
         }
     } else {

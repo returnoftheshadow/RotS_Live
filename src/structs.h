@@ -2057,6 +2057,7 @@ struct txt_block {
 struct txt_q {
     struct txt_block* head; // First queued block (null when empty).
     struct txt_block* tail; // Last queued block (null when empty).
+    int line_count; // How many blocks are queued.
 };
 
 /* modes of connectedness */
@@ -2162,7 +2163,9 @@ struct descriptor_data {
     // flush needs a leading break (kept separate from prompt_mode: merging the two let a new
     // command's prompt_mode suppress the break a previous pulse's prompt still needed).
     bool bare_prompt_pending;
-    char buf[MAX_STRING_LENGTH]; /* buffer for raw input			*/
+    char buf[MAX_STRING_LENGTH]; /* the unfinished line at the end of the input so far */
+    // True after an unfinished line filled buf and was cut: input is dropped up to its Enter.
+    bool skipping_long_line = false;
     char last_input[MAX_INPUT_LENGTH]; /* the last input			*/
     char small_outbuf[SMALL_BUFSIZE]; /* standard output bufer		*/
     char* output; /* ptr to the current output buffer	*/
@@ -2172,6 +2175,10 @@ struct descriptor_data {
     time_t last_input_time; /* time(0) of last_input               */
     struct txt_block* large_outbuf; /* ptr to large buffer, if we need it */
     struct txt_q input; /* q of unprocessed input		*/
+    // True after too many waiting lines were cleared, while the rest of the burst still arrives.
+    bool ignoring_burst = false;
+    int burst_lines_this_pulse = 0; // Lines ignored this pulse; a clear counts as a whole burst.
+    int burst_lines_last_pulse = 0; // Lines ignored the pulse before.
     struct char_data* character; /* linked to char			*/
     struct char_data* original; /* original char if switched		*/
     struct snoop_data snoop; /* to snoop people			*/

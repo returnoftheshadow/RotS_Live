@@ -32,6 +32,7 @@
 
 ACMD(do_account);
 ACMD(do_advance);
+ACMD(do_return);
 ACMD(do_shutdown);
 ACMD(do_whoacct);
 ACMD(do_obj2html);
@@ -1982,6 +1983,77 @@ TEST(ActWiz, AdvanceToALowerLevelRecountsTheSessionsEarnedThere)
     ASSERT_EQ(GET_LEVEL(scene.player.get()), 9);
     // Level 9 earns 56 sessions (down from 62); subtracting 3 + 11 / 5 = 5 gives 57 earned.
     EXPECT_EQ(scene.player->specials2.spells_to_learn, 56 - LOWERED_SPENT_SESSIONS);
+}
+
+// An immortal playing a mob with "switch", and the player at the other end of a snoop.
+class SnoopedSwitchTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        prepare(m_switched_connection);
+        m_switched_connection.character = m_mob;
+        m_switched_connection.original = m_immortal;
+        m_mob->desc = &m_switched_connection;
+
+        prepare(m_other_connection);
+        m_other_connection.character = m_other;
+        m_other->desc = &m_other_connection;
+    }
+
+    void TearDown() override
+    {
+        for (char_data* character : { m_immortal.get(), m_mob.get(), m_other.get() }) {
+            character->desc = nullptr;
+        }
+    }
+
+    // The immortal, whose own body waits while they play the mob.
+    owned_character m_immortal;
+    // The mob the immortal plays.
+    owned_character m_mob { MOB_ISNPC };
+    // The one who snoops the mob, or is snooped by it.
+    owned_character m_other;
+    // The immortal's connection, which the mob holds.
+    descriptor_data m_switched_connection {};
+    // The other's connection.
+    descriptor_data m_other_connection {};
+
+private:
+    static void prepare(descriptor_data& connection)
+    {
+        connection.output = connection.small_outbuf;
+        connection.bufspace = SMALL_BUFSIZE - 1;
+        connection.connected = CON_PLYNG;
+    }
+};
+
+// The snoop used to stay on the immortal's own session, and the snooper leaving stopped the server.
+TEST_F(SnoopedSwitchTest, ReturningEndsASnoopOfTheMob)
+{
+    m_switched_connection.snoop.snoop_by = m_other;
+    m_other_connection.snoop.snooping = m_mob;
+
+    do_return(m_mob, "", nullptr, 0, 0);
+
+    EXPECT_EQ(m_immortal->desc, &m_switched_connection);
+    EXPECT_EQ(m_mob->desc, nullptr);
+    EXPECT_EQ(m_switched_connection.snoop.snoop_by, nullptr);
+    EXPECT_EQ(m_other_connection.snoop.snooping, nullptr);
+    EXPECT_STREQ(m_other_connection.output, "Your victim is no longer among us.\n\r");
+    EXPECT_STREQ(m_switched_connection.output, "You return to your original body.\n\r")
+        << "the immortal must not be told of the snoop";
+}
+
+TEST_F(SnoopedSwitchTest, ReturningEndsASnoopByTheMob)
+{
+    m_switched_connection.snoop.snooping = m_other;
+    m_other_connection.snoop.snoop_by = m_mob;
+
+    do_return(m_mob, "", nullptr, 0, 0);
+
+    EXPECT_EQ(m_switched_connection.snoop.snooping, nullptr);
+    EXPECT_EQ(m_other_connection.snoop.snoop_by, nullptr);
+    EXPECT_STREQ(m_other_connection.output, "") << "the snooped player must not be told of the snoop";
 }
 
 } // namespace

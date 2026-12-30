@@ -2951,6 +2951,7 @@ static bool reconnect_to_switched_body(descriptor_data& connection)
         }
 
         SEND_TO_Q("Disconnecting.", switched_connection);
+        end_snoops(*switched_connection);
         free_char(connection.character);
         connection.character = switched_connection->original;
         connection.character->desc = &connection;
@@ -3003,6 +3004,7 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
                 vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
 
                 if (tmp_ch->desc) {
+                    end_snoops(*tmp_ch->desc);
                     tmp_ch->desc->character = 0;
                     close_socket(tmp_ch->desc, TRUE);
                 }
@@ -3010,6 +3012,7 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
                 vmudlog(NRM, "%s [%s] has re-logged in; disconnecting old socket.", GET_NAME(tmp_ch), d->host);
                 SEND_TO_Q("This body has been usurped!\n\r", tmp_ch->desc);
                 STATE(tmp_ch->desc) = CON_CLOSE;
+                end_snoops(*tmp_ch->desc);
                 tmp_ch->desc->character = 0;
                 tmp_ch->desc = 0;
                 SEND_TO_Q("You take over your own body, already in use!\n\r", d);

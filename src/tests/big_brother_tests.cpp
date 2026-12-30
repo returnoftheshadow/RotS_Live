@@ -263,6 +263,105 @@ TEST(BigBrotherCorpseLoot, EnemyMayNotLootBag)
 }
 
 namespace {
+// A name longer than any message Big Brother used to have room for.
+const std::string LONG_NAME = "a leather journal with the name \"" + std::string(300, 'x') + "\" on it";
+
+// Looting messages about LONG_NAME. They used to be written into 80 and 128 characters, which
+// stopped the server.
+class LongNameLootTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        m_item_name = LONG_NAME;
+        m_context.keyring.short_description = &m_item_name[0];
+        m_connection.output = m_connection.small_outbuf;
+        m_connection.bufspace = SMALL_BUFSIZE - 1;
+        m_connection.connected = CON_PLYNG;
+        m_connection.character = &m_context.dead;
+        m_previous_descriptor_list = descriptor_list;
+        descriptor_list = &m_connection;
+    }
+
+    void TearDown() override { descriptor_list = m_previous_descriptor_list; }
+
+    // Has looter take the long-named item from the corpse; returns what was logged.
+    std::string log_of_looting_by(char_data& looter)
+    {
+        testing::internal::CaptureStderr();
+        const bool allowed
+            = big_brother::instance().on_loot_item(&looter, &m_context.corpse, &m_context.keyring);
+        const std::string logged = testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(allowed);
+        return logged;
+    }
+
+    // What the corpse's owner was sent.
+    std::string told_owner() const { return m_connection.output; }
+
+    ProtectedCorpseContext m_context;
+
+private:
+    std::string m_item_name;
+    descriptor_data m_connection {};
+    descriptor_data* m_previous_descriptor_list = nullptr;
+};
+} // namespace
+
+TEST_F(LongNameLootTest, IsLoggedWhenPlayersLootTheirOwnCorpse)
+{
+    const std::string logged = log_of_looting_by(m_context.dead);
+
+    EXPECT_NE(logged.find("Big Brother:  Fallen looted item " + LONG_NAME + " from their own corpse."),
+        std::string::npos)
+        << logged;
+    EXPECT_EQ(told_owner(), "You feel the protection of the Gods fade from you...\r\n");
+}
+
+TEST_F(LongNameLootTest, IsLoggedAndToldToTheOwnerWhenAnEnemyLoots)
+{
+    const std::string logged = log_of_looting_by(m_context.enemy);
+
+    EXPECT_NE(logged.find("Big Brother:  Looter looted item " + LONG_NAME + " from the corpse of Fallen."),
+        std::string::npos)
+        << logged;
+    EXPECT_EQ(told_owner(),
+        "Big Brother Alert: An enemy looted the item '" + LONG_NAME + "' from your corpse.\r\n");
+}
+
+TEST_F(LongNameLootTest, CopesWithAnItemThatHasNoName)
+{
+    m_context.keyring.short_description = nullptr;
+
+    log_of_looting_by(m_context.enemy);
+
+    EXPECT_EQ(told_owner(), "Big Brother Alert: An enemy looted the item '(null)' from your corpse.\r\n");
+}
+
+TEST_F(LongNameLootTest, NamesALooterOfTheOwnersSide)
+{
+    m_context.enemy.player.race = RACE_DWARF;
+
+    log_of_looting_by(m_context.enemy);
+
+    EXPECT_EQ(told_owner(),
+        "Big Brother Alert: Looter looted the item '" + LONG_NAME + "' from your corpse.\r\n");
+}
+
+TEST_F(LongNameLootTest, LogsAnOwnerWithALongNameWhoDisconnects)
+{
+    std::string owner_name = LONG_NAME;
+    m_context.dead.player.name = &owner_name[0];
+
+    testing::internal::CaptureStderr();
+    big_brother::instance().on_character_disconnected(&m_context.dead);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_NE(logged.find(LONG_NAME + " no longer has looting protection.  Player disconnected."),
+        std::string::npos)
+        << logged;
+}
+
+namespace {
 // The character numbers of the PK pair the freed-memory tests make, apart from AfkPlayerContext's.
 constexpr int PK_PAIR_PLAYER_NUMBER = 4301;
 constexpr int PK_PAIR_OPPONENT_NUMBER = 4302;
