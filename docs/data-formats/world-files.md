@@ -236,8 +236,10 @@ Each command is:
 ```
 <cmd> <if_flag> <arg1> <arg2> <arg3> <arg4> <arg5> [<arg6> [<arg7>]]   <comment to EOL>
 ```
-- `if_flag`: if nonzero, execute only if the previous command executed
-  (DikuMUD-style chaining).
+- `if_flag`: a bitvector of conditions that decide whether the command runs; `0` always
+  runs, `1` runs only if the previous command ran. All values are in the
+  [if-flag reference](../shape_zone.md#if-flag-reference); the check is `check_if_flag`
+  in `zone.cpp`.
 - Commands `M N X H E K Q` read **two** extra args (`arg6 arg7`); `P` reads **one** (`arg6`);
   others read five args (`load_zones:127-143`).
 - `S` terminates the command list (`:98`).
@@ -256,8 +258,7 @@ this loader.
 - **Full zone reset-command semantics**: what each letter (`A L M N X H E K Q P`…) and its
   args actually do at runtime. The executor is `reset_zone` (`zone.cpp:478`) — not yet read.
   arg1 of `A`/`L` appears to be a sub-type selector (`renum_zone_one:198-214`).
-- **`reset_mode` values** (switch at `zone.cpp:308`) and **`if_flag`** exact semantics —
-  confirm against `reset_zone`.
+- **`reset_mode` values** (switch at `zone.cpp:308`) — confirm against `reset_zone`.
 - **Bitvector/enum tables**: `room_flags`, `sector_type`, `exit_info`, mob `action`/
   `affected_by`, object `type_flag`/`extra_flags`/`wear_flags`, apply `location` codes —
   to be enumerated (belongs in catalogs + the per-system docs).

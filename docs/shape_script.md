@@ -164,12 +164,12 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 
 | Trigger | When it fires | Variables | Return value |
 |---------|---------------|-----------|--------------|
-| `ON_ENTER` | After a character enters the room. | `ch1`=owner mob, `ch2`=entrant, `rm1`=room (for objects: `ob1` owner, `ch1` entrant). | Ignored. |
-| `ON_BEFORE_ENTER` | Before the entrant is allowed in. | Same as `ON_ENTER`. | `FALSE` blocks entry; script must message the player. `TRUE` (default) lets them in. |
+| `ON_ENTER` | After a character enters the room. | `ch1`=owner mob, `ch2`=entrant, `rm1`=room (for objects: `ob1` owner, `ch1` entrant, no `rm1`). | `FALSE` does not stop the entrant, but the `ON_ENTER` scripts of the mobs and objects after this one in the room do not run. |
+| `ON_BEFORE_ENTER` | Before the entrant is allowed in. (Mobs only.) | `ch1`=owner mob, `ch2`=entrant, `rm1`=room. | `FALSE` blocks entry; script must message the player. `TRUE` (default) lets them in. |
 | `ON_DIE` | Just before the owner would die. | `ch1`=owner (nothing else is set). | `FALSE` prevents death (script must restore HP, send messages). |
 | `ON_PATH_END` | A walker mob (`walker_type=path` or `loop` in its options) completed its route. Path: runs once, before the mob is removed or parked. Loop: runs each lap, right after it has stepped from the last room into the first. | `ch1`=owner (nothing else is set). | Ignored. |
-| `ON_RECEIVE` | When somebody gives the owner an object. | `ch1`=recipient, `ch2`=giver (optional), `ob1`=item. | Ignored. |
-| `ON_EXAMINE_OBJECT` | When someone examines the scripted object. | `ob1` owner, `ch1` examiner. | Ignored. |
+| `ON_RECEIVE` | When somebody gives the owner an object. (Mobs only.) | `ch1`=owner mob, `ch2`=giver, `ob1`=item. | Ignored. |
+| `ON_EXAMINE_OBJECT` | When someone examines the scripted object. | `ob1` owner, `ch1` examiner. | `FALSE` hides the object's normal description; the script can send its own. `TRUE` shows it as usual. |
 | `ON_DAMAGE` | Before damage is applied. Works on mobiles and wielded objects. | `ch1`=victim, `ch2`=attacker, `ob1`=weapon (objects only). | `FALSE` cancels damage (script must handle messaging and HP updates); `TRUE` lets combat proceed. |
 | `ON_DRINK` | When a character drinks from the scripted object. | `ch1` drinker, `ob1` container. | Ignored. |
 | `ON_EAT` | When a character eats the scripted object. | `ch1` eater, `ob1` food. | Ignored. |
@@ -178,9 +178,18 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 | `ON_PULL` | Before a lever is pulled. (Objects only.) | `ch1` puller, `ob1` lever. | `FALSE` cancels the pull; script must explain why. |
 | `ON_WEAR` | Before an item is worn/wielded/lit. (Objects only.) | `ch1` wearer, `ob1` item. | `FALSE` prevents the action (script must message); `TRUE` lets it succeed. |
 
-Remember that scripts lose all local data once they return, delay, or pause.
-If a trigger stores `ch2` in `int1`, that value disappears after the script
-exits. Use integers/strings only for within-script comparisons.
+Every run starts with `ch1`-`ch3`, `ob1`-`ob3`, `rm1`-`rm3`, `str2` and `str3`
+empty, apart from what the trigger sets. Going on after a `DO_WAIT` counts as a
+new run, with only `ch1` set.
+
+`int1`-`int3` and `str1` are not emptied. They keep their values over a `DO_WAIT`
+and from one run to the next, and all triggers of the same mob or object share
+them. So:
+
+- Set `int1`-`int3` before you test them; they may hold values from an earlier run.
+- Do not count on them after a `DO_WAIT`: the mob's `ON_DAMAGE` can run during the
+  wait and change them.
+- `ON_HEAR_SAY` and `ON_HEAR_YELL` replace `str1` each time they run.
 
 ## Command reference
 
@@ -199,7 +208,7 @@ noted earlier.
 | `IF_ROOM_SUNLIT` | Test whether a room (e.g. `ch1.room`) is currently lit by the sun. |
 | `ABORT` | Stop execution and return `TRUE`. |
 | `RETURN_FALSE` | Stop execution and return `FALSE`. Used to suppress default behaviour (e.g., block entry, cancel damage). |
-| `DO_WAIT` | `ch1` waits N pulses (4 pulses = 1 second), then the script goes on from the next row. When it resumes only `ch1` is set again; every other variable is empty, so refetch anything you need. In object scripts `ch1` (the player) waits and the rest of the script does not run. |
+| `DO_WAIT` | `ch1` waits N pulses (4 pulses = 1 second), then the script goes on from the next row. When it resumes `ch1` is set again, `int1`-`int3` and `str1` are kept (but `ON_DAMAGE` may have changed them during the wait), and every other variable is empty. In an object script it freezes `ch1` (whoever wears, eats, drinks, pulls or examines the object, or enters its room; for a weapon's `ON_DAMAGE`, the one being hit). A frozen player's commands are held until the wait ends, and the rest of the script never runs. |
 
 ### Player command emulation
 
@@ -246,7 +255,7 @@ noted earlier.
 | `OBJ_TO_CHAR` / `OBJ_TO_ROOM` | Place an object in inventory or the room contents. The object should be nowhere (just loaded, or removed with `OBJ_FROM_*`). |
 | `TELEPORT_CHAR`, `TELEPORT_CHAR_X`, `TELEPORT_CHAR_XL` | Move characters between rooms. `TELEPORT_CHAR` and `_X` take a typed room vnum; `TELEPORT_CHAR_XL` takes a room variable (`chN.room`). `TELEPORT_CHAR` also moves NPC followers in the same room. These commands do **not** send messages; scripts must narrate arrivals/departures. If the `TELEPORT_CHAR_XL` room is not set (an unset room variable, or the room of an unset character) it is reported and the line is skipped. |
 | `RAW_KILL` | Kill a character immediately (silent corpse). Ensure your script handles messaging and loot placement if needed. |
-| `GAIN_EXP` | Adjust experience (positive or negative). Handles level-up/level-loss automatically. |
+| `GAIN_EXP` | Adjust experience (positive or negative). Handles level-up/level-loss automatically. Players only; mobs are ignored. Above level 30 the amount, gain or loss, is cut, more at each level: about 80% at 31, 25% at 40. One use gives at most 7,000 and takes at most 10,000. |
 | `PAGE_ZONE_MAP` | Show the shaped zone map to a character (handy for maze hints). The zone is a number (room vnum / 100). |
 
 ### Messaging
@@ -348,24 +357,24 @@ Use these IDs with `ASSIGN_EQ`, `DO_REMOVE`, `CHANGE_EXIT_TO`, etc.
 
 Use the `RACE_*` constants from `src/structs.h`. Key values as of this codebase:
 
-| Constant | Id | Notes |
-|----------|----|-------|
-| `RACE_GOD` | 0 | Immortal slot. |
-| `RACE_HUMAN` | 1 | Standard PC race. |
-| `RACE_DWARF` | 2 |  |
-| `RACE_WOOD` | 3 | Wood elf. |
-| `RACE_HOBBIT` | 4 |  |
-| `RACE_HIGH` | 5 | High elf. |
-| `RACE_BEORNING` | 6 |  |
-| `RACE_URUK` | 11 | Uruk-hai. |
-| `RACE_HARAD` | 12 | NPC Harad (legacy macro). |
-| `RACE_ORC` | 13 |  |
-| `RACE_EASTERLING` | 14 | NPC Easterling. |
-| `RACE_MAGUS` | 15 | Magi / Uruk-lhuth slot. |
-| `RACE_UNDEAD` | 16 | NPC undead. |
-| `RACE_OLOGHAI` | 17 | Olog-hai/troll elite. |
-| `RACE_HARADRIM` | 18 | PC Haradrim. |
-| `RACE_TROLL` | 20 | Cave troll. |
+| Constant | Id | Player race | Notes |
+|----------|----|-------------|-------|
+| `RACE_GOD` | 0 | No | Immortals. |
+| `RACE_HUMAN` | 1 | Yes |  |
+| `RACE_DWARF` | 2 | Yes |  |
+| `RACE_WOOD` | 3 | Yes | Wood elf. |
+| `RACE_HOBBIT` | 4 | Yes |  |
+| `RACE_HIGH` | 5 | No | High elf. |
+| `RACE_BEORNING` | 6 | Yes |  |
+| `RACE_URUK` | 11 | Yes | Uruk-hai. |
+| `RACE_HARAD` | 12 | No | Harad mobs; the player race is 18. |
+| `RACE_ORC` | 13 | Yes |  |
+| `RACE_EASTERLING` | 14 | No |  |
+| `RACE_MAGUS` | 15 | Yes | Uruk-lhuth. |
+| `RACE_UNDEAD` | 16 | No |  |
+| `RACE_OLOGHAI` | 17 | Yes | Olog-hai. |
+| `RACE_HARADRIM` | 18 | Yes |  |
+| `RACE_TROLL` | 20 | No |  |
 
 If code adds or renames constants, update this table to match.
 
@@ -426,10 +435,12 @@ processing.
 
 ## Safety tips
 
-- Scripts lose all context when they finish or delay. After `DO_WAIT` only
-  `ch1` is set again; reassign any other `chx`/`obx` you need.
+- After a `DO_WAIT` only `ch1` is set again; reassign any other `chx`/`obx` you
+  need. `int1`-`int3` and `str1` keep old values, so set them before testing them.
 - Returning `FALSE` shifts responsibility to your script: cancel door pulls,
   deliver alternate damage, or provide failure text as appropriate.
+- `DO_WAIT` in an object's script freezes the player who set it off (or a weapon's
+  victim) for that long, and the rest of the script never runs.
 - Be mindful of destructive commands (`RAW_KILL`, `EXTRACT_CHAR`, `SET_INT_VALUE`
   on `ch.hit`). Test on a copy of the zone before deploying to live.
 - Keep scripts small and readable. Use `/5` comments on each command to explain

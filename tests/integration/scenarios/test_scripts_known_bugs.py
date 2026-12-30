@@ -1,9 +1,8 @@
 """Known bugs in mob scripts, each pinned as a strict xfail of the behaviour scripts should have.
 
-A script whose last row is a wait repeats its tail, a mob that moves itself while hearing a say
-cuts off every listener after it, a false IF lands in the wrong place when its block holds a
-nested block that ends its block or has an else branch, and LOAD_OBJ_X needs a value in the
-parameter the script editor calls unused.
+A mob that moves itself while hearing a say cuts off every listener after it, a false IF lands in
+the wrong place when its block holds a nested block that ends its block or has an else branch, and
+LOAD_OBJ_X needs a value in the parameter the script editor calls unused.
 """
 
 from __future__ import annotations
@@ -13,14 +12,10 @@ import pytest
 from rots_harness import world
 from rots_harness.characters import IMPLEMENTOR
 from rots_harness.immortal_commands import give_new_object
-from rots_harness.replies import settled_expect
-from test_scripts import LISTENER, LISTENER_LINE, WAIT_TIMEOUT_SECONDS, WANDERER, ScriptMob, placed, said
+from test_scripts import LISTENER, LISTENER_LINE, WANDERER, ScriptMob, placed, said
 
 pytestmark = [pytest.mark.scenario, pytest.mark.scripts]
 
-# The crier (mob 1730): hearing speech, says "First.", waits four passes, says "Second." and
-# waits four passes again as the script's last row.
-CRIER = ScriptMob(vnum=1730, keyword="crier", short_description="a crier")
 # The clerks (mobs 1731 and 1732), whose ON_RECEIVE scripts open with an IF that is false
 # (int1 = 1, int2 = 0, IF int1 == int2), then an outer else branch saying "Outer else." and a
 # last row saying "After.". The first clerk's block ends with a nested IF / BEGIN / ... / END;
@@ -40,36 +35,6 @@ SKIPPED_LINES = ("Nested body.", "Nested then.", "Nested else.", "Outer tail.")
 CARELESS_COPYIST = ScriptMob(vnum=1733, keyword="careless", short_description="a careless copyist")
 # What the giver would read as the copyist gives the copy back (perform_give, act_obj1.cpp).
 COPYIST_GIVES_CAP = "A careless copyist gives you a leather cap."
-# Seconds to keep listening after the crier's second line: long enough for three more of its
-# one-second waits to end.
-REPEAT_WINDOW_SECONDS = 3.5
-
-
-@pytest.mark.scripts_delays
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a script whose last row is DO_WAIT should end when that wait ends",
-)
-@pytest.mark.schedule("affect-hours")
-@pytest.mark.characters(IMPLEMENTOR)
-@placed(CRIER)
-def test_a_script_ending_in_a_wait_ends_when_the_wait_does(server) -> None:
-    """Bug: a script whose last row is DO_WAIT repeats the rows after its previous wait.
-
-    run_script's DO_WAIT (script.cpp:1378-1385) sets info->next_command only when the wait has
-    a next row, and clear_script_info (script.cpp:365-382) never clears it, so when the last
-    row's wait ends continue_char_script (script.cpp:2009-2017) resumes at the row after the
-    previous wait: the crier says "Second." once a second for as long as it exists. Correct:
-    the script stops after that wait. Nothing here draws a random number.
-    """
-    implementor = server.login(IMPLEMENTOR.name)
-
-    spoken = implementor.command("say Go on.").text
-    assert said(CRIER.short_description, "First.") in spoken, spoken
-    second_line = said(CRIER.short_description, "Second.")
-    heard = settled_expect(implementor, [second_line], settle=REPEAT_WINDOW_SECONDS, timeout=WAIT_TIMEOUT_SECONDS)
-    assert heard.count(second_line) == 1, heard
 
 
 @pytest.mark.scripts_actions

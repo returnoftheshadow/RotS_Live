@@ -1830,9 +1830,19 @@ static int run_script(struct info_script* info, struct script_data* position,
 
         case SCRIPT_DO_WAIT:
             if ((curr->param[0]) && (info->ch[0]) && !(IS_SET(info->ch[0]->specials.affected_by, AFF_WAITING))) {
-                if (curr->next)
+                // When the wait ends, the waiting character resumes from its own state. That is
+                // <info> only for the mob whose script this is, not for an object's script or a
+                // mob loaded into ch1; those resume nothing, so a row left in their state by an
+                // earlier pause is cleared.
+                char_data* waiter = info->ch[0];
+                info_script* waiter_state = waiter->specials.script_info;
+                if (waiter_state == info) {
+                    // Null at the script's last row: the script ends when the wait does.
                     info->next_command = curr->next;
-                (void)WAIT_STATE_BRIEF(info->ch[0], curr->param[0], CMD_SCRIPT, 0, 0, AFF_WAITING);
+                } else if (waiter_state) {
+                    waiter_state->next_command = nullptr;
+                }
+                (void)WAIT_STATE_BRIEF(waiter, curr->param[0], CMD_SCRIPT, 0, 0, AFF_WAITING);
             }
             exit = TRUE;
             break;

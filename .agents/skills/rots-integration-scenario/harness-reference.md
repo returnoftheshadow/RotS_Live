@@ -748,7 +748,7 @@ S
 
 - The header line is `<zone> <flags> <sector> <level>`. Flags are bits from `structs.h`,
   among them `DARK` 1, `DEATH` 2, `NO_MOB` 4, `INDOORS` 8, `NORIDE` 16, `SHADOWY` 64,
-  `NO_MAGIC` 128, `TUNNEL` 256, `PRIVATE` 512, `GODROOM` 1024, `PEACEROOM` 32768, `NO_TELEPORT` 65536. Sectors:
+  `NO_BLINK` 128, `TUNNEL` 256, `PRIVATE` 512, `GODROOM` 1024, `PEACEROOM` 32768, `NO_TELEPORT` 65536. Sectors:
   0 inside, 1 city, 2 field, 3 forest, 4 hills, 5 mountain, 6 water (swim), 7 water (no swim),
   8 underwater, 9 road, 10 crack, 11 dense forest, 12 swamp.
 - An exit is `D<direction>` (0 north, 1 east, 2 south, 3 west, 4 up, 5 down), its description

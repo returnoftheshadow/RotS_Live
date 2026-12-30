@@ -800,7 +800,7 @@ ASPELL(spell_identify)
 // History: history/mage.md#teleportation-spells-lore-note
 
 // Selects a random exit from room excluding EX_NOBLINK, closed heavy doors (closed light doors
-// remain eligible), and DEATH/NO_MAGIC/SECURITYROOM destinations; returns room if none exist or
+// remain eligible), and DEATH/NO_BLINK/SECURITYROOM destinations; returns room if none exist or
 // NOWHERE if room is out of bounds.
 int random_exit(int room)
 {
@@ -820,7 +820,7 @@ int random_exit(int room)
 
                 romfl = world[world[room].dir_option[tmp]->to_room].room_flags;
 
-                if (!IS_SET(romfl, DEATH) && !IS_SET(romfl, NO_MAGIC) && !IS_SET(romfl, SECURITYROOM)) {
+                if (!IS_SET(romfl, DEATH) && !IS_SET(romfl, NO_BLINK) && !IS_SET(romfl, SECURITYROOM)) {
                     ex_rooms[num] = world[room].dir_option[tmp]->to_room;
                     num++;
                 }
