@@ -491,6 +491,41 @@ TEST_F(ScriptSignalAnswer, AWaitInTheAnswerResumesTheAnswer)
     EXPECT_EQ(1, count_in_output("ch2 [visitor]"));
 }
 
+/* Guard's first script has paused once before it signals, and the wait that ends the answer is the
+ * script's last row, as it can be in a world file. Guard then ends with that wait: he does not go
+ * back to the row after his first one. */
+TEST_F(ScriptSignalAnswer, AnAnswerWhoseLastRowIsAWaitEndsWithThatWait)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_RECEIVE,
+                                { { SCRIPT_DO_WAIT, nullptr, { 4 } }, tell_room("The first script goes on."),
+                                    { SCRIPT_SIGNAL_ROOM, "INTRUDER", { SCRIPT_PARAM_CH1, SECOND_ROOM_VNUM } } } },
+                              { ON_HEAR_SIGNAL, { tell_room("Answered."), { SCRIPT_DO_WAIT, nullptr, { 4 } } } } } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_HEAR_SIGNAL, { { SCRIPT_SIGNAL_CHAR, "COMING", { SCRIPT_PARAM_CH1, SCRIPT_PARAM_CH2 } } } } } } });
+    script_data* last_wait = nullptr;
+    for (script_data* row = script_table[0].script; row; row = row->next) {
+        if (row->command_type == SCRIPT_DO_WAIT) {
+            last_wait = row;
+        }
+    }
+    ASSERT_NE(nullptr, last_wait);
+    last_wait->next = nullptr; // cuts the END row install_scripts adds
+    obj_data* const stone = make_object(scripted_room::STONE_VNUM, 0);
+    obj_to_char(stone, m_guard);
+    call_trigger(ON_RECEIVE, m_guard, m_visitor, stone);
+
+    for (int wait_number = 1; wait_number <= 2; ++wait_number) {
+        ASSERT_TRUE(IS_AFFECTED(m_guard, AFF_WAITING)) << "wait " << wait_number;
+        REMOVE_BIT(m_guard->specials.affected_by, AFF_WAITING);
+        continue_char_script(m_guard);
+    }
+
+    EXPECT_EQ(1, count_in_output("The first script goes on.")) << output();
+    EXPECT_EQ(1, count_in_output("Answered.")) << output();
+    EXPECT_FALSE(IS_AFFECTED(m_guard, AFF_WAITING)) << "nothing is left waiting";
+}
+
 TEST_F(ScriptSignalAnswer, AWaitInTheFirstScriptStillResumesItAfterAnAnswer)
 {
     run_guard({ tell_room("Answered.") }, { { SCRIPT_DO_WAIT, nullptr, { 4 } }, tell_room("The first script goes on.") });

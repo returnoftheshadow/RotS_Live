@@ -277,6 +277,7 @@ Command /0 lists possible fields.
 20 - program (not saved);
 21 - script number;
 22 - version (refreshes players' copies at login);
+23 - skin of (vnum of the base object);
 49 - object creation sequence;
 50 - list;
 
@@ -692,7 +693,7 @@ shows weight/100 as lbs). Wielding: over 50 * strength is too heavy for one
 hand, over 100 * strength too heavy, over 150 * strength can't be wielded.
 Use common sense. The input is an integer.
 
-See also: ONE TWO
+See also: MAN SKILL TWO-HANDED
 #
 "OBJ 14"
 
@@ -778,16 +779,21 @@ APPLY_VISION           23 - if >0, will give infravision
 APPLY_SPEED            24  (energy regen)
 APPLY_PERCEPTION       25
 APPLY_ARMOR            26  (no effect)
-APPLY_SPELL            27 (modifier: spell_number; a level part is ignored)
+APPLY_SPELL            27 (modifier: spell_number; resist spells: see below)
 APPLY_BITVECTOR        28 (adds a bit number 'modifier' to the 'affected_by')
 APPLY_MANA_REGEN       29 (adds 'modifier' mana to the mana regen )
 APPLY_RESISTANCE       30 | these two are bit numbers, see
-APPLY_VULNERABILITY    31 | SHAPE MOB 36 for the values
+APPLY_VULNERABILITY    31 | SHAPE MOB2 36 for the values
 APPLY_MAUL             32  (does nothing on items)
 APPLY_BEND             33
 APPLY_PK_*          34-37  (not for items)
 APPLY_SPELL_PEN        38
 APPLY_SPELL_POW        39
+
+For #27, the resist spells 161 fire, 162 cold, 163 lightning, 164 illusion,
+165 physical and 166 dark also take a strength in percent, up to 100:
+strength * 256 + spell. (27 10401) is 40% fire resistance, 40 * 256 + 161.
+With no strength, the wearer's level is used.
 
 But if you are not sure, ask higher gods, or leave it at (0 0) (0 0).
 For a list of bit vectors (for #28), see MAN SHAPE OBJ BITVECTOR.
@@ -801,7 +807,7 @@ The program number is not saved and has no effect. Leave it alone.
 /21 assigns a script (a world/scr script vnum, not mudlle) to the object.
 0 means none. Object triggers: ON_DAMAGE, ON_EAT, ON_ENTER,
 ON_EXAMINE_OBJECT, ON_DRINK, ON_PULL, ON_WEAR. The number is not checked.
-See MAN SHAPE SCRIPT.
+See MAN SCRIPT INTRO.
 #
 "OBJ 22"
 
@@ -934,7 +940,8 @@ regen your zone. The commands can be:
  L  - to set last loaded mobiles or object (you are not gonna use this one)
 
 For detailed help on each command, see MAN SHAPE ZON <LETTER>
-All command except A make use of so called IF_FLAG (MAN SHAPE ZON IF_FLAG).
+All commands make use of so called IF_FLAG (MAN SHAPE ZON IF_FLAG). On an A
+command it is always 1.
 This flag tells mud conditions when to perform a certain command, for example
 if you load a mobile with if_flag 10 (if previous was not loaded), you want to
 have if flag 2 on equipment you give to your mobile.
@@ -984,7 +991,8 @@ Good luck!
 This is a series of Commands that fall under no major category... blame Tuh.
 
 Each command is A <arguments> 
-There are no if_flags with an A command
+You are not asked for an if_flag with an A command. It is always 1, so an A
+command is performed only if the previous command was performed.
 
 Usage:
 A (a) (arguments)
@@ -1024,11 +1032,11 @@ A 3 (b)
 Sets Trophy coef of last mobile loaded to (b)
 
 -----
-A 4 (b) 
+A 4 (b) (c)
 
-Forces last Mobile to follow the (b)th mobile in the room.
-For the last mobile loaded to follow the 2nd mobile in the room
-use the command : A 4 2
+Forces last Mobile to follow the (b)th mobile with vnum (c) in the room.
+For the last mobile loaded to follow the 2nd mobile 1107 in the room
+use the command : A 4 2 1107
 
 -----
 A 5 (b) (c)
@@ -1081,13 +1089,15 @@ Removes the last loaded (b = 1) mobile or (b = 2) object. Makes sense if
 used with the L command that selects mobiles/objects in the room.
 
 -----
-A <if> 11 <race_aggr>
+A 11 (b)
 
-Sets race aggression on the last loaded mobile or whatever you defined
-using the if flag. Watch carefully what you do with <if> flag.
+Sets race aggression on the last loaded mobile to (b). (b) is the full
+value (2^race, added up), e.g. 2048 to make it aggressive to uruks. See
+"MAN SHAPE MOB 11" for the values.
 
-Also, full race aggression value is required (read: 2^race), e.g.
-2048 to make it aggressive to uruks.
+Values above 65535 are lost at the next reboot, so this cannot be used for
+undead, olog-hai, haradrim or troll. Set those on the mob itself, with
+/11 (extended /20) in shape mob.
 
 -----
 A 12 (b)
@@ -1351,7 +1361,8 @@ The if_flags are as follows :
 1  -- perform if the previous command was performed
 2  -- perform if last mobile was loaded.
 4  -- perform if last object was loaded.
-8  -- perform regardless of other commands
+8  -- on its own, always performed (same as 0); added to other
+      flags, inverts them
 9  -- perform if previous command was *NOT* performed.
 10 -- perform if last mobile was *NOT* loaded.
 12 -- perform if last object was *NOT* loaded.
@@ -1361,17 +1372,26 @@ The if_flags are as follows :
 40 -- perform if total darkie fame is *NOT* greater than whitie fame
 64 -- perform if sun is up
 72 -- perform if sun is *NOT* up
+128 -- perform if a player is in the zone (immortals count)
+136 -- perform if *NO* player is in the zone
+
+Flags 4 and 12 can go by an older object.  An O that is skipped, or
+fails on max in world or chance, leaves the answer from an earlier
+object as it was; failing on max in room sets it to no.  G sets it to
+yes when it loads its object, K sets it to no, P and E never change it.
+To test the O right before a command, use 1 or 9.  Flags 2 and 10 do
+not have this problem.
 
 Note that the if_flag is a bit vector.  The above values are sample
 values for people who do not need complex if flags.  The bit vector
 works as follows:
 
-    |  1 |  2 |  4 |  8 | 16 | 32 | 64 |    |    |  . . .
+    |  1 |  2 |  4 |  8 | 16 | 32 | 64 | 128 |
 
 In order to require that multiple events happen, simply add if values
-1, 2, 4, 8, 16 and 32.  The values 9, 10, 12, 24 and 40 CANNOT be
-added together to get multiple effects.  Note that those ones that
-can't be added together are the ones that require that something
+1, 2, 4, 8, 16, 32, 64 and 128.  The values 9, 10, 12, 24, 40, 72 and
+136 CANNOT be added together to get multiple effects.  Note that those
+ones that can't be added together are the ones that require that something
 *NOT* happen.  The way that you make something not happen is by adding
 8 to the if_flag.  Hence
 
@@ -1396,7 +1416,7 @@ if_flag.
 1 reset if empty (no PCs in it) and it's time to reset
 2 reset if it's time to reset, empty or not
 3 reset if (empty and time to reset) or (not empty and three times
-	    the time to rest)
+	    the time to reset)
 
 The default value is 2.
 #
@@ -1695,7 +1715,7 @@ Use reasonable values. The input is an integer.
 "MOB2 22"
 
 /22 (extended) assigns the height of mobiles in centimeters. (1 foot = 30 cm).
-The default value is 150, set automatically by /recalc.
+The default value is 150. /recalculate does not change it.
 Use reasonable values. The input is an integer.
 
 #
@@ -1835,7 +1855,7 @@ The real effect of each resistance or vulnerability is decided
 separately. Note that most of these fields will have no effect
 at all.
 
-See also: SHAPE OBJ 11, GENERAL SPECIALIZATION
+See also: SHAPE OBJ 19, MAN SPECIALIZATIONS
 
 #
 "MOB 13" "MOB2 40" "MOB SPIRIT"
@@ -1845,7 +1865,7 @@ casts cleric or mystic spells and by curse. The input is an integer.
 #
 "MOB2 38"
 
-/38 (extended) sets the script vnum (world/scr, see SHAPE SCRIPT) the mob
+/38 (extended) sets the script vnum (world/scr, see MAN SCRIPT INTRO) the mob
 runs. 0 means none. It is separate from the program in /29.
 #
 "MOB2 39"
@@ -2064,11 +2084,12 @@ room flags is a BITVECTOR with the following values:
  DARK          1   0   Light must be used to see anything.
  DEATH         2   1   A player 'dies' (no xp lost) when entering.
  NO_MOB        4   2   No monsters may walk around in here
- INDOORS       8   3   This is inside (a house,cave or dungeon for example)
+ INDOORS       8   3   This is inside (a house,cave or dungeon for example).
+                       Cannot ride into this room.
  NORIDE       16   4   Cannot ride into this room
  (internal)   32   5   Set by the game. Do not use.
  SHADOWY      64   6   Sun can be seen, but Darkies do not get sundelay.
- NO_MAGIC    128   7   Cannot be the target of a teleport.
+ NO_BLINK    128   7   Blink cannot enter or pass through.
  TUNNEL      256   8   Not implemented.
  PRIVATE     512   9   Imms cannot goto here when two people are in it.
  GODROOM    1024   10  Mortals are not supposed to be in this room.
@@ -2077,11 +2098,13 @@ room flags is a BITVECTOR with the following values:
  POISON     8192   13  Can drink water, but water is poisoned.
  SECURITY  16384   14  Do not use! (to be used for shop store rooms, etc).
  PEACE     32768   15  You can't fight in the room. DON'T USE IN MORTAL LANDS!
- NO_TELEPORT 65536 16  You can't teleport to this room
+ NO_TELEPORT 65536 16  Relocate and blink cannot end here. No summon from
+                       here, and a beacon cannot be set here.
  HIDE_VNUM 131072  17  Hides VNUMs from advancedview (for mazes)
 
-The use of flag 2 should be avoided. The default value is 8. The input
-is a BITVECTOR. Several p/m per answer: 'p0 p3' sets flags 0 and 3.
+The use of flag 1 (DEATH) should be avoided.
+A new room starts with no flags (0).
+The input is a BITVECTOR. Several p/m per answer: 'p0 p3' sets flags 0 and 3.
 
 Example: you want to make a room with poisoned water, dark and indoors.
 Flag:      Flag number:     Flag value:

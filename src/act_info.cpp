@@ -2037,7 +2037,7 @@ ACMD(do_help)
      * the manual: `help <argument>' or `man <chapter> <argument'.
      */
     if (*argument) {
-        if (!help_content[num].keyword || !help_content[num].file) {
+        if (!help_content[num].keyword || !help_content[num].file || !help_content[num].index) {
             send_to_char("No such help available.\n\r", ch);
             return;
         }
