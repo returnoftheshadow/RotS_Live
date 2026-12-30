@@ -351,9 +351,15 @@ With several scripted mobs in the room, their scripts run one after
 another, in the order the mobs came in.  The mobs after one are
 skipped if its script moves it to another room or, more rarely,
 removes both it and the next mob in line.  To avoid that, put a
-DO_WAIT before such a row: the others then run first.
+DO_WAIT before such a row: the others then run first.  After the wait
+only ch1, str1 and int1-3 are still set, so the row cannot use ch2 or
+ch3.
 
-Return value: Ignored.
+Return value:
+  FALSE   Does not keep the character out, but the mobs after this
+          one, and any objects in the room, do not run their
+          ON_ENTER.
+   TRUE   The others run as usual.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST" ON_BEFORE_ENTER
 #
@@ -374,6 +380,9 @@ Objects:
 
 With several scripted mobs in the room, some can be skipped, as in
 ON_ENTER.  One that is skipped cannot stop the character.
+
+Do not use DO_WAIT before a RETURN_FALSE here: the wait lets the
+character in at once.
 
 Return value:
   FALSE   If the script returns FALSE, then the character
@@ -529,8 +538,9 @@ With several listeners in the room, their scripts run one after
 another, in the order the mobs came in.  The listeners after one do
 not hear the 'say' if its script moves it to another room or, more
 rarely, removes both it and the next mob in line.  To avoid that, put
-a DO_WAIT before such a row: the others then hear it first.  A signal
-does not have this problem: see SIGNAL_ROOM.
+a DO_WAIT before such a row: the others then hear it first.  After
+the wait only ch1, str1 and int1-3 are still set, so the row cannot
+use ch2 or ch3.  A signal does not have this problem: see SIGNAL_ROOM.
 
 Return value: ignored.
 

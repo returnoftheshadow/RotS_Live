@@ -289,6 +289,45 @@ TEST_F(ScriptRoomWalk, AWaitBeforeAMobMovesOrRemovesItselfLetsTheOthersRun)
     }
 }
 
+/* What the helps tell builders of RETURN_FALSE: on an entry the mobs after it are skipped, and on
+ * ON_ENTER the items too; a say goes on. In ON_BEFORE_ENTER it keeps the character out, unless a
+ * DO_WAIT came first. */
+TEST_F(ScriptRoomWalk, ReturnFalseEndsAnEntryButNotASay)
+{
+    const body_line return_false = { SCRIPT_RETURN_FALSE, nullptr, {} };
+    install_scripts({ { SCRIPT_VNUM,
+                          { counted(ON_ENTER, { return_false }), counted(ON_BEFORE_ENTER, { return_false }),
+                              counted(ON_HEAR_SAY, { return_false }) } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_ENTER, { { SCRIPT_SEND_TO_ROOM, "<other>", { ROOM_VNUM } } } }, counted(ON_BEFORE_ENTER, {}),
+                counted(ON_HEAR_SAY, {}) } } });
+    char_data* const first = make_mob("first", SCRIPT_VNUM);
+    make_mob("second", OTHER_SCRIPT_VNUM);
+    obj_data* const item = make_scripted(scripted_room::STONE_VNUM);
+    item->obj_flags.script_number = OTHER_SCRIPT_VNUM;
+    obj_to_room(item, 0);
+
+    trigger_room_event(ON_ENTER, &world[0], &m_player);
+    EXPECT_EQ("first ", ran());
+    clear_output();
+    EXPECT_EQ(0, trigger_room_event(ON_BEFORE_ENTER, &world[0], &m_player));
+    EXPECT_EQ("first ", ran());
+    clear_output();
+    run_command(do_say, "hello");
+    EXPECT_EQ("first second ", ran());
+    clear_output();
+
+    // Without the RETURN_FALSE the second mob and the item both run.
+    extract_char(first);
+    trigger_room_event(ON_ENTER, &world[0], &m_player);
+    EXPECT_EQ("other other ", ran());
+
+    install_scripts({ { SCRIPT_VNUM, { { ON_BEFORE_ENTER, { { SCRIPT_DO_WAIT, nullptr, { 4 } }, return_false } } } } });
+    extract_everyone();
+    make_mob("waiter", SCRIPT_VNUM);
+    EXPECT_EQ(1, trigger_room_event(ON_BEFORE_ENTER, &world[0], &m_player)) << "the wait lets the character in";
+}
+
 /* An item made during the walk was not there when it began, even at the address of one that was. */
 TEST_F(ScriptRoomWalk, AnItemMadeInPlaceOfARemovedOneDoesNotRun)
 {

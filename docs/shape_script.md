@@ -218,7 +218,7 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 
 | Trigger | When it fires | Variables | Return value |
 |---------|---------------|-----------|--------------|
-| `ON_ENTER` | After a character enters the room. | `ch1`=owner mob, `ch2`=entrant, `rm1`=room (for objects: `ob1` owner, `ch1` entrant). | Ignored. |
+| `ON_ENTER` | After a character enters the room. | `ch1`=owner mob, `ch2`=entrant, `rm1`=room (for objects: `ob1` owner, `ch1` entrant). | `FALSE` does not keep the character out, but the mobs after this one, and any objects in the room, do not run their `ON_ENTER`. |
 | `ON_BEFORE_ENTER` | Before the entrant is allowed in. | Same as `ON_ENTER`. | `FALSE` blocks entry; script must message the player. `TRUE` (default) lets them in. |
 | `ON_DIE` | Just before the owner would die. | `ch1`=owner (nothing else is set). | `FALSE` prevents death (script must restore HP, send messages). |
 | `ON_PATH_END` | A walker mob (`walker_type=path` or `loop` in its options) completed its route. Path: runs once, before the mob is removed or parked. Loop: runs each lap, right after it has stepped from the last room into the first. | `ch1`=owner (nothing else is set). | Ignored. |
@@ -238,11 +238,16 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 one after another, in the order the mobs came in. The chain stops early, and the
 mobs after that one are skipped, when a mob's script:
 
-- moves that mob to another room, or
-- removes both that mob and the next one in line (rare).
+- moves that mob to another room,
+- removes both that mob and the next one in line (rare), or
+- ends with `RETURN_FALSE`, on an entry only. On `ON_ENTER` the objects in the
+  room are skipped too.
 
-To avoid it, put a `DO_WAIT` before the row that moves or removes the mob: the
-others then run first. `SIGNAL_ROOM` does not have this problem: it reaches every
+To avoid the first two, put a `DO_WAIT` before the row that moves or removes the
+mob: the others then run first. After the wait only `ch1`, `str1` and
+`int1`-`int3` are still set, so the row cannot use `ch2` or `ch3`. In
+`ON_BEFORE_ENTER`, do not use `DO_WAIT` before a `RETURN_FALSE`: the wait lets the
+character in at once. `SIGNAL_ROOM` does not have this problem: it reaches every
 listener that is still in the room when its turn comes.
 
 A new trigger starts with only the variables in the table above set. What is
