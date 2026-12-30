@@ -216,6 +216,17 @@ TEST_F(ScriptRoomWalk, AMobLoadedInPlaceOfTheSpeakerHearsTheSay)
                                   { SCRIPT_LOAD_MOB, nullptr, { LOADED_MOB_VNUM, SCRIPT_PARAM_CH3 } },
                                   { SCRIPT_TELEPORT_CHAR, nullptr, { ROOM_VNUM, SCRIPT_PARAM_CH3 } } }) } },
         { OTHER_SCRIPT_VNUM, { counted(ON_HEAR_SAY, {}) } } });
+    /* So that the allocator gives the loaded mob the speaker's address (not under ASan, which holds
+     * freed memory back): take every free block of a mob's size, free enough to fill the cache that
+     * calloc does not look in, then free one between two still taken, which the speaker gets. */
+    constexpr std::size_t TAKEN_BLOCKS = 64;
+    constexpr std::size_t CACHED_BLOCKS = 7;
+    constexpr std::size_t SPEAKER_BLOCK = 50;
+    std::vector<std::vector<char>> blocks(TAKEN_BLOCKS, std::vector<char>(sizeof(char_data)));
+    for (std::size_t block = 0; block < CACHED_BLOCKS; ++block) {
+        blocks[block] = std::vector<char>();
+    }
+    blocks[SPEAKER_BLOCK] = std::vector<char>();
     char_data* const speaker = make_mob("speaker", 0);
     make_mob("remover", SCRIPT_VNUM);
 
@@ -234,6 +245,48 @@ TEST_F(ScriptRoomWalk, ASayStillEndsAfterAListenerWhoLeavesTheRoom)
     run_command(do_say, "hello");
 
     EXPECT_EQ("one ", ran());
+}
+
+/* What the helps tell builders (ON_ENTER, ON_HEAR_SAY): the mobs after one that moves itself, or that
+ * removes itself and the next in line, are skipped, and a DO_WAIT before the row avoids it. */
+TEST_F(ScriptRoomWalk, AWaitBeforeAMobMovesOrRemovesItselfLetsTheOthersRun)
+{
+    const body_line wait = { SCRIPT_DO_WAIT, nullptr, { 4 } };
+    const std::vector<body_line> move_self = { { SCRIPT_TELEPORT_CHAR, nullptr, { SECOND_ROOM_VNUM, SCRIPT_PARAM_CH1 } } };
+    const std::vector<body_line> remove_self = { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } };
+    struct skip_case {
+        const char* name;
+        std::vector<body_line> rows;
+        bool waits;
+        const char* expected;
+    };
+    const std::vector<skip_case> cases = {
+        { "moves itself", move_self, false, "first " },
+        { "waits, then moves itself", move_self, true, "first second third " },
+        { "removes only itself", remove_self, false, "first second third " },
+    };
+    for (const int trigger_type : { ON_ENTER, ON_BEFORE_ENTER, ON_HEAR_SAY }) {
+        for (const skip_case& tried : cases) {
+            std::vector<body_line> body = tried.rows;
+            if (tried.waits) {
+                body.insert(body.begin(), wait);
+            }
+            install_scripts({ { SCRIPT_VNUM, { counted(trigger_type, body) } }, { OTHER_SCRIPT_VNUM, { counted(trigger_type, {}) } } });
+            make_mob("first", SCRIPT_VNUM);
+            make_mob("second", OTHER_SCRIPT_VNUM);
+            make_mob("third", OTHER_SCRIPT_VNUM);
+            clear_output();
+
+            if (trigger_type == ON_HEAR_SAY) {
+                run_command(do_say, "hello");
+            } else {
+                trigger_room_event(trigger_type, &world[0], &m_player);
+            }
+
+            EXPECT_EQ(tried.expected, ran()) << tried.name << ", trigger " << trigger_type;
+            extract_everyone();
+        }
+    }
 }
 
 /* An item made during the walk was not there when it began, even at the address of one that was. */

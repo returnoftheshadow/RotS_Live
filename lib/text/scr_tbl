@@ -347,6 +347,12 @@ Objects:
     ch1   The character who is entering the room.
     rm1   The room that ch1 is entering.
 
+With several scripted mobs in the room, their scripts run one after
+another, in the order the mobs came in.  The mobs after one are
+skipped if its script moves it to another room or, more rarely,
+removes both it and the next mob in line.  To avoid that, put a
+DO_WAIT before such a row: the others then run first.
+
 Return value: Ignored.
 
 SEE ALSO: TRIGGERS "TRIGGER LIST" ON_BEFORE_ENTER
@@ -365,6 +371,9 @@ Objects:
     ob1   The object that owns the script
     ch1   The character who is entering the room.
     rm1   The room that ch1 is entering.
+
+With several scripted mobs in the room, some can be skipped, as in
+ON_ENTER.  One that is skipped cannot stop the character.
 
 Return value:
   FALSE   If the script returns FALSE, then the character
@@ -515,6 +524,13 @@ Variables:
            is in str1 after this trigger occurs.
 
 A 'say' also runs any ON_HEAR_YELL part of the script.
+
+With several listeners in the room, their scripts run one after
+another, in the order the mobs came in.  The listeners after one do
+not hear the 'say' if its script moves it to another room or, more
+rarely, removes both it and the next mob in line.  To avoid that, put
+a DO_WAIT before such a row: the others then hear it first.  A signal
+does not have this problem: see SIGNAL_ROOM.
 
 Return value: ignored.
 

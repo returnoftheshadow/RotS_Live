@@ -233,6 +233,18 @@ triggers can live in one script (e.g., ON_ENTER plus ON_HEAR_SAY).
 | `ON_PULL` | Before a lever is pulled. (Objects only.) | `ch1` puller, `ob1` lever. | `FALSE` cancels the pull; script must explain why. |
 | `ON_WEAR` | Before an item is worn/wielded/lit. (Objects only.) | `ch1` wearer, `ob1` item. | `FALSE` prevents the action (script must message); `TRUE` lets it succeed. |
 
+**Several scripted mobs in one room.** On a `say` (`ON_HEAR_SAY`,
+`ON_HEAR_YELL`) or an entry (`ON_ENTER`, `ON_BEFORE_ENTER`), their scripts run
+one after another, in the order the mobs came in. The chain stops early, and the
+mobs after that one are skipped, when a mob's script:
+
+- moves that mob to another room, or
+- removes both that mob and the next one in line (rare).
+
+To avoid it, put a `DO_WAIT` before the row that moves or removes the mob: the
+others then run first. `SIGNAL_ROOM` does not have this problem: it reaches every
+listener that is still in the room when its turn comes.
+
 A new trigger starts with only the variables in the table above set. What is
 left over from before is in "Who owns the variables, and how long they last".
 
