@@ -1,6 +1,7 @@
 #include "../account_cache.h"
 #include "../account_errors.h"
 #include "../account_index.h"
+#include "../account_interrupted_changes.h"
 #include "../account_management.h"
 #include "rots/account_domain/identity_rules.h"
 #include "rots/text_formatting/ascii.h"
@@ -74,7 +75,7 @@ int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
 extern long top_idnum;
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 ACMD(do_alias);
@@ -1259,6 +1260,134 @@ TEST_F(DbLoader, BuildPlayerIndexIncludesLegacyAndAccountNativeCharacters)
     EXPECT_STREQ(loaded_character.name, "legolas");
     EXPECT_EQ(loaded_character.specials2.idnum, 222);
     EXPECT_EQ(loaded_character.player_index, 1);
+}
+
+namespace {
+
+// One account whose character legolas, with player ID 222, is kept in account storage, and the
+// folders old player files are kept in.
+class LeftoverFilesAtBoot : public DbLoader {
+protected:
+    void SetUp() override
+    {
+        DbLoader::SetUp();
+        for (const char* folder : { "players/A-E", "players/F-J", "players/K-O", "players/P-T", "players/U-Z", "accounts" }) {
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            ASSERT_FALSE(error) << error.message();
+        }
+        ASSERT_NO_FATAL_FAILURE(create_account_with_legolas("alpha-admin", "player@example.com"));
+        account_errors::clear();
+    }
+
+    void TearDown() override
+    {
+        account_errors::clear();
+        DbLoader::TearDown();
+    }
+
+    static void create_account_with_legolas(const std::string& account_name, const std::string& email)
+    {
+        std::string error_message;
+        ASSERT_TRUE(account::create_account(".", account_name, email, "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
+        ASSERT_TRUE(account::admin_link_character(".", account_name, "legolas", 1700010102, nullptr, &error_message)) << error_message;
+        char_file_u legolas = make_stored_character("legolas");
+        legolas.level = 25;
+        legolas.specials2.idnum = 222;
+        ASSERT_TRUE(account::write_account_character_file(".", account_name, legolas, &error_message)) << error_message;
+    }
+
+    // Checks that the index holds legolas once, read from his account.
+    static void expect_legolas_from_his_account()
+    {
+        ASSERT_EQ(top_of_p_table, 0);
+        EXPECT_STREQ(player_table[0].name, "legolas");
+        EXPECT_EQ(player_table[0].idnum, 222);
+        EXPECT_EQ(player_table[0].level, 25);
+        EXPECT_NE(std::string(player_table[0].ch_file).find("legolas.character.json"), std::string::npos)
+            << player_table[0].ch_file;
+    }
+
+    // The one problem the boot reported to staff.
+    static std::string reported_problem()
+    {
+        const std::vector<account_errors::Entry> reported = account_errors::recent(10);
+        EXPECT_EQ(reported.size(), 1u);
+        return reported.empty() ? "" : reported.front().character + ": " + reported.front().reason;
+    }
+
+    // The test's own directory, the working directory while it runs.
+    rots_tests::TemporaryWorkingDirectory working_directory;
+    // An empty player index, put back as it was afterwards.
+    ScopedPlayerTableReset player_table_reset;
+};
+
+} // namespace
+
+TEST_F(LeftoverFilesAtBoot, AnOldFileOfTheSameCharacterDoesNotStopTheBoot)
+{
+    const std::string old_file = "players/K-O/legolas.20.2.222.1700010000.0";
+    write_file(old_file, "old");
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("legolas: Old player file '" + old_file + "' is a second copy of this character."), std::string::npos)
+        << reported_problem();
+    EXPECT_EQ(read_file_contents(old_file), "old") << "the old file is staff's to deal with";
+}
+
+TEST_F(LeftoverFilesAtBoot, AnOldFileWithAnotherPlayerIdDoesNotStopTheBoot)
+{
+    const std::string old_file = "players/K-O/legolas.20.2.111.1700010000.0";
+    write_file(old_file, "old");
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("has player ID 111, not 222: it may be someone else's character."), std::string::npos)
+        << reported_problem();
+    EXPECT_EQ(read_file_contents(old_file), "old") << "the old file is staff's to deal with";
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterInTwoAccountsStillStopsTheBoot)
+{
+    // Written straight to disk, because linking him to a second account is refused.
+    const std::string second_account = rots_tests::plant_account_record_with_unvalidated_email(
+        ".", "beta-admin", "other@example.com", { "legolas" });
+    rots_tests::plant_account_character_file(second_account, make_stored_character("legolas"));
+
+    EXPECT_EXIT(build_player_index(), ::testing::ExitedWithCode(1), "Duplicate character 'legolas' found in both");
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterWhoseRenameWasCutOffIsPlayableAgain)
+{
+    account::AccountData account_data;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file(".", "alpha-admin", &account_data, &error_message)) << error_message;
+    ASSERT_TRUE(account::record_rename_started(".", account_data, "legolas", "gimli", &error_message)) << error_message;
+    std::error_code error;
+    std::filesystem::rename(account::account_character_player_path(".", "alpha-admin", "legolas"),
+        account::account_character_player_path(".", "alpha-admin", "gimli"), error);
+    ASSERT_FALSE(error) << error.message();
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("The server stopped while renaming legolas to gimli."), std::string::npos) << reported_problem();
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterWhoseDeletionWasCutOffIsPlayableAgain)
+{
+    const std::string character_path = account::account_character_player_path(".", "alpha-admin", "legolas");
+    std::error_code error;
+    std::filesystem::rename(character_path, character_path + ".delete-pending", error);
+    ASSERT_FALSE(error) << error.message();
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("The server stopped while deleting legolas."), std::string::npos) << reported_problem();
 }
 
 TEST_F(DbLoader, LoadsAnAccountNativeCharacterIndexedUnderALongEmailAddress)

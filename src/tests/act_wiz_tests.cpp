@@ -43,7 +43,7 @@ extern struct descriptor_data* descriptor_list;
 extern struct char_data* character_list;
 extern int top_of_p_table;
 void clear_char(struct char_data* ch, int mode);
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 extern command_info cmd_info[];
 void assign_command_pointers(void);

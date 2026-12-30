@@ -31,7 +31,7 @@
 
 extern struct player_index_element* player_table;
 extern int top_of_p_table;
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 
 namespace account_domain = rots::account_domain;
 

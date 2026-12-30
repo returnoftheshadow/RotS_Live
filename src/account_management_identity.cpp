@@ -2,6 +2,7 @@
 
 #include "account_cache.h"
 #include "account_index.h"
+#include "account_interrupted_changes.h"
 #include "account_management.h"
 #include "account_management_error_message.h"
 #include "account_management_filesystem.h"
@@ -1251,15 +1252,24 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         }
     }
 
+    // Until account.json is saved, a boot that finds this record puts the files back.
+    if (!record_rename_started(root_directory, stored_account, normalized_character_name, normalized_new_name, error_message))
+        return false;
+
     auto undo_staged_moves = [&]() {
+        bool all_undone = true;
         for (auto it = staged_moves.rbegin(); it != staged_moves.rend(); ++it) {
             if (!it->moved)
                 continue;
             if (std::rename(it->to.c_str(), it->from.c_str()) != 0) {
                 std::fprintf(stderr, "SYSERR: Failed to undo staged account rename '%s' -> '%s': %s\n",
                     it->from.c_str(), it->to.c_str(), std::strerror(errno));
+                all_undone = false;
             }
         }
+        // The record stays while a file is out of place, so that the next boot tries again.
+        if (all_undone)
+            record_rename_ended(root_directory, stored_account);
     };
 
     for (StagedMove& staged_move : staged_moves) {
@@ -1315,6 +1325,7 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         std::fprintf(stderr, "SYSERR: Renamed character '%s' to '%s' on account '%s', but the account write did not finish cleanly: %s\n",
             normalized_character_name.c_str(), normalized_new_name.c_str(), account_name.c_str(), write_error.c_str());
     }
+    record_rename_ended(root_directory, stored_account);
 
     if (account)
         *account = updated_account;
@@ -1661,9 +1672,9 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     };
 
     std::vector<StagedRemoval> staged_removals = {
-        { character_path, character_path + ".delete-pending", "account character file", false },
-        { object_path, object_path + ".delete-pending", "account object file", false },
-        { exploits_path, exploits_path + ".delete-pending", "account exploits file", false }
+        { character_path, character_path + DELETE_PENDING_SUFFIX, "account character file", false },
+        { object_path, object_path + DELETE_PENDING_SUFFIX, "account object file", false },
+        { exploits_path, exploits_path + DELETE_PENDING_SUFFIX, "account exploits file", false }
     };
 
     auto stage_file_removal = [&](StagedRemoval* staged_removal) -> bool {

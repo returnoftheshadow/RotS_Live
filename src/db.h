@@ -119,8 +119,9 @@ int load_char(char*, struct char_file_u*);
 // success or -1 on error.
 int load_char_from_text(char*, const char*, struct char_file_u*);
 // Persists a live player character. Passing NOWHERE for load_room saves the character's current
-// room; a non-zero notify_char sends a save confirmation to the character.
-void save_char(struct char_data*, int, int);
+// room; a non-zero notify_char sends a save confirmation to the character. Returns false when the
+// character was not saved; its last save is then as it was.
+bool save_char(struct char_data*, int, int);
 // Appends a new lowercased name entry to player_table and returns its index.
 int create_entry(const char*);
 // Returns the case-insensitive player_table index for name, creating one if absent, or -1 if empty.

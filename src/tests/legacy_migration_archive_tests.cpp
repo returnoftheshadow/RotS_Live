@@ -29,7 +29,7 @@
 extern struct player_index_element* player_table;
 extern int top_of_p_table;
 extern char* motd;
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 void build_player_index(void);
 void do_account(struct char_data* ch, char* argument, struct waiting_type* wtl, int cmd, int subcmd);
 

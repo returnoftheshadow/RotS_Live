@@ -166,12 +166,19 @@ protected:
         }
         r_immort_start_room = LOAD_ROOM_RNUM;
         assign_command_pointers();
-        // Where renting saves, and the room file that shaping loads.
+        // Where renting and quitting save, and the room file that shaping loads.
         std::error_code error;
-        std::filesystem::create_directories("plrobjs/K-O", error);
+        for (const char* folder : { "players/A-E", "plrobjs/A-E", "plrobjs/K-O" }) {
+            std::filesystem::create_directories(folder, error);
+            ASSERT_FALSE(error) << error.message();
+        }
         std::filesystem::create_directories("world/wld", error);
         ASSERT_FALSE(error) << error.message();
         std::ofstream("world/wld/30.wld") << "#3001\nThe Testing Meadow~\nA quiet room.\n~\n30 0 0 0\nS\n#99999\n$~\n";
+        // Someone who is not in the index cannot be saved, and so cannot quit.
+        for (const char* name : { IMMORTAL, BYSTANDER }) {
+            ASSERT_GE(create_entry(name), 0);
+        }
     }
 
     // Puts everyone in the load room, each player on a connection of their own. Only a child process
@@ -742,7 +749,7 @@ protected:
         descriptor_data* connection = connection_of(name);
         if (connection != nullptr && connection->connected == CON_PLYNG
             && !IS_AFFECTED(connection->character, AFF_WAITING)) {
-            WAIT_STATE_BRIEF(connection->character, 10, 0, 0, 50, AFF_WAITING);
+            (void)WAIT_STATE_BRIEF(connection->character, 10, 0, 0, 50, AFF_WAITING);
         }
     }
 

@@ -22,7 +22,7 @@
 
 void build_directory(const char* TheDir);
 void build_player_index(void);
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 
 namespace {
 
