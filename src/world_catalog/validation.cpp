@@ -1,6 +1,7 @@
 #include "passes.h"
 #include <algorithm>
 #include <iterator>
+#include <optional>
 
 namespace rots::world_catalog::detail {
 using namespace domain_ids;
@@ -56,12 +57,58 @@ namespace {
     // that number.
     bool is_script_parameter(int value)
     {
-        constexpr int PARAMETERS[] = { 100, 101, 102, 110, 111, 112, 113, 114,
-            200, 201, 202, 210, 211, 212, 213, 215, 300, 301, 302, 310, 311, 312, 214, 314,
+        constexpr int PARAMETERS[] = { 100, 101, 102, 110, 111, 112, 113, 114, 120,
+            200, 201, 202, 210, 211, 212, 213, 215, 220, 300, 301, 302, 310, 311, 312, 214, 314, 320,
             400, 401, 402, 500, 501, 502, 600, 601, 602, 700, 701, 702, 703, 800, 900,
             950, 951, 952, 953, 954, 955 };
         return std::find(std::begin(PARAMETERS), std::end(PARAMETERS), value)
             != std::end(PARAMETERS);
+    }
+
+    // True for a SCRIPT_PARAM_* code that holds a room: chN.room and rm1 to rm3.
+    bool is_room_parameter(int value)
+    {
+        constexpr int ROOM_PARAMETERS[] = { 102, 202, 302, 700, 800, 900 };
+        return std::find(std::begin(ROOM_PARAMETERS), std::end(ROOM_PARAMETERS), value)
+            != std::end(ROOM_PARAMETERS);
+    }
+
+    // The parameter in which a script command names the room it acts on.
+    struct RoomField {
+        // The command's name in builder messages.
+        const char* label;
+        // The parameter's index.
+        int slot;
+    };
+
+    // Returns the room field of a SCRIPT_* command number, or nothing when it has none. The
+    // teleports are not here: their room is checked with the other references.
+    std::optional<RoomField> room_field(int opcode)
+    {
+        switch (opcode) {
+        case 32:
+            return RoomField { "send to room", 0 };
+        case 33:
+            return RoomField { "send to room x", 0 };
+        case 44:
+            return RoomField { "set exit state", 2 };
+        case 49:
+            return RoomField { "obj to room", 1 };
+        case 50:
+            return RoomField { "change exit to", 0 };
+        case 66:
+            return RoomField { "obj from room", 1 };
+        case 68:
+            return RoomField { "assign room", 2 };
+        case 74:
+            return RoomField { "if room sunlit", 0 };
+        case 75:
+            return RoomField { "teleport xl", 0 };
+        case 80:
+            return RoomField { "signal room", 1 };
+        default:
+            return std::nullopt;
+        }
     }
 } // namespace
 
@@ -208,7 +255,8 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
             };
 
             const auto check = [&](const char* label, int slot, Reference kind) -> void {
-                if (args[slot] != 0) {
+                const bool read_at_run_time = kind == Reference::ROOM && is_room_parameter(args[slot]);
+                if (args[slot] != 0 && !read_at_run_time) {
                     const int resolved = table_index(catalog, kind, args[slot]);
                     if (resolved < 0) {
                         const std::string detail = missing_message(kind, args[slot]);
@@ -228,7 +276,29 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
                 }
             };
 
-            // SCRIPT_* command numbers (script.h).
+            // SCRIPT_* command numbers (script.h). A slot or direction is reported before any room.
+            switch (command.opcode) {
+            case 44:
+                range("set exit state", 0, "direction", DIRECTION_COUNT);
+                break;
+            case 50:
+                range("change exit to", 1, "direction", DIRECTION_COUNT);
+                break;
+            case 52:
+                range("assign eq", 2, "slot", WEAR_SLOT_COUNT);
+                break;
+            case 54:
+                range("do remove", 1, "slot", WEAR_SLOT_COUNT);
+                break;
+            }
+
+            if (const std::optional<RoomField> field = room_field(command.opcode)) {
+                const int room = args[field->slot];
+                if (room > 0 && !is_script_parameter(room)) {
+                    check(field->label, field->slot, Reference::ROOM);
+                }
+            }
+
             switch (command.opcode) {
             case 35:
                 check("assign inv", 0, Reference::OBJECT);
@@ -239,21 +309,11 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
             case 40:
                 check("teleport", 0, Reference::ROOM);
                 break;
-            case 44:
-                range("set exit state", 0, "direction", DIRECTION_COUNT);
-                break;
             case 47:
                 check("load obj", 0, Reference::OBJECT);
                 break;
             case 50:
-                range("change exit to", 1, "direction", DIRECTION_COUNT);
                 check("change exit to", 2, Reference::ROOM);
-                break;
-            case 52:
-                range("assign eq", 2, "slot", WEAR_SLOT_COUNT);
-                break;
-            case 54:
-                range("do remove", 1, "slot", WEAR_SLOT_COUNT);
                 break;
             case 65:
                 check("teleport x", 0, Reference::ROOM);

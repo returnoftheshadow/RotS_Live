@@ -129,6 +129,48 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
     EXPECT_EQ(reports, input.messages);
 }
 
+TEST(WorldCompiler, ReportsEveryRoomFieldOfAScriptThatNamesNoRoom)
+{
+    Input input;
+    WorldScriptDef script;
+    script.commands = { { 32, 1, { 90 }, "" }, { 33, 2, { 90 }, "" }, { 44, 3, { 0, 0, 90 }, "" },
+        { 49, 4, { 0, 90 }, "" }, { 50, 5, { 90 }, "" }, { 66, 6, { 0, 90 }, "" }, { 68, 7, { 0, 0, 90 }, "" },
+        { 74, 8, { 90 }, "" }, { 75, 9, { 90 }, "" }, { 80, 10, { 0, 90 }, "" }, { 40, 11, { 90 }, "" },
+        { 65, 12, { 90 }, "" } };
+    input.put(WorldFormat::SCRIPTS, script);
+    WorldZoneDef zone;
+    zone.top = 100;
+    input.put(WorldFormat::ZONES, zone);
+    ASSERT_TRUE(WorldCompiler::compile(input, input));
+
+    const char* labels[] = { "send to room", "send to room x", "set exit state", "obj to room", "change exit to",
+        "obj from room", "assign room", "if room sunlit", "teleport xl", "signal room", "teleport", "teleport x" };
+    std::vector<std::string> expected;
+    for (const char* label : labels) {
+        expected.push_back("SCRIPT ERROR: script #-1, line " + std::to_string(expected.size() + 1) + " (" + label
+            + "): room vnum 90 not found");
+    }
+    EXPECT_EQ(expected, input.messages);
+}
+
+TEST(WorldCompiler, AcceptsARoomVariableInEveryRoomFieldOfAScript)
+{
+    for (const int variable : { 102, 202, 302, 700, 800, 900 }) {
+        Input input;
+        WorldScriptDef script;
+        script.commands = { { 32, 1, { variable }, "" }, { 40, 2, { variable }, "" },
+            { 50, 3, { variable, 0, variable }, "" }, { 65, 4, { variable }, "" }, { 80, 5, { 0, variable }, "" } };
+        input.put(WorldFormat::SCRIPTS, script);
+        WorldZoneDef zone;
+        zone.top = 100;
+        input.put(WorldFormat::ZONES, zone);
+
+        ASSERT_TRUE(WorldCompiler::compile(input, input));
+
+        EXPECT_TRUE(input.messages.empty()) << variable << ": " << input.messages.front();
+    }
+}
+
 TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
 {
     Input input;

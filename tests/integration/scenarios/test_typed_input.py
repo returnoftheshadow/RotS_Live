@@ -137,8 +137,9 @@ def test_the_game_hears_a_player_again_after_an_endless_line(server):
     mage = server.login(MAGE.name)
 
     mage.send_bytes(b"say " + b"b" * ENDLESS_LINE_LENGTH)
-    mage.expect([LINE_TOO_LONG_NOTICE])
-    mage.expect(["You say 'bbb"])
+    # The notice comes first, and both can arrive at once.
+    cut_line = mage.expect(["You say 'bbb"])
+    assert LINE_TOO_LONG_NOTICE in cut_line, cut_line
     mage.send_bytes(b"say the end of the same line\n")
     text = reply_to(mage, "say still here", ["You say 'still here'"])
 
