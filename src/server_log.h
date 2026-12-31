@@ -16,9 +16,10 @@ class LogDestination;
 // who does.
 class LogWriteTimer {
 public:
-    // Called just before and just after a write that the calling thread waits for.
-    virtual void start_write() = 0;
-    virtual void end_write() = 0;
+    // Runs write_function(context) while measuring a write that the calling thread waits for.
+    // Must be safe to call while an earlier call on the same thread is still running, including
+    // from a signal handler.
+    virtual void time_write(void (*write_function)(void*), void* context) = 0;
 
     // Called with the total time and longest single write the background log spent since the last call.
     virtual void add_background_writes(
@@ -37,6 +38,13 @@ void set_log_write_timer(LogWriteTimer* timer);
 
 // Adds line, which ends in a newline, to the server log.
 void write_server_log(std::string_view line);
+
+// Adds text, which may be null, prefixed with the current timestamp to the server log.
+void write_timestamped_server_log(const char* text);
+
+// Adds the numeric value of type, the current timestamp, and text (which may be null) to the
+// server log.
+void write_mudlog_to_server_log(char type, const char* text);
 
 // Adds what and the reason in errno to the server log, worded as perror() does. perror() itself
 // would wait for the disk while the background log is stalled.

@@ -42,7 +42,6 @@
 #include "handler.h"
 #include "log_once.h"
 #include "interpre.h"
-#include "perf_monitor.h"
 #include "rots/net/rots_net.h"
 #include "server_log.h"
 #include "spells.h"
@@ -53,11 +52,8 @@
 #include "char_utils.h"
 
 #include <algorithm>
-#include <array>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <deque>
 #include <limits>
 #include <string>
@@ -829,25 +825,10 @@ int strn_cmp(const char* arg1, const char* arg2, int n)
     return (0);
 }
 
-// The time a log line starts with, such as "Thu Dec 24 14:19:06".
-static std::string log_time_text()
-{
-    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    std::array<char, 32> text { };
-    const std::size_t length = std::strftime(text.data(), text.size(), "%a %b %e %H:%M:%S", std::localtime(&now));
-    return std::string(text.data(), length);
-}
-
-// The end of a log line that says text, which may be null.
-static std::string log_line_end(const char* text)
-{
-    return std::string(" :: ") + (text != nullptr ? text : "(null)") + "\n";
-}
-
 /* writes a string to the log */
 void log(const char* str)
 {
-    write_server_log(log_time_text() + log_line_end(str));
+    write_timestamped_server_log(str);
 }
 
 void mudlog(const char* str, char type, sh_int level, byte file)
@@ -858,7 +839,7 @@ void mudlog(const char* str, char type, sh_int level, byte file)
     char tp;
 
     if (file) {
-        write_server_log(std::to_string(type) + ", " + log_time_text() + log_line_end(str));
+        write_mudlog_to_server_log(type, str);
     }
     if (level < 0)
         return;

@@ -77,16 +77,8 @@ constexpr long HISTORY_READ_SIZE = 256 * 1024;
 
 // A slow network is logged at most once in this long.
 constexpr int64_t NETWORK_LINE_GAP_US = 10 * MINUTE_US;
-// A player this far above their usual round trip is slowed.
-constexpr int SLOWED_ABOVE_USUAL_MS = 100;
-// A player's usual round trip is trusted from this many readings on.
-constexpr int READINGS_TO_KNOW_USUAL = 5;
-// The network is blamed only when at least this many players are slowed.
-constexpr int LEAST_SLOWED_PLAYERS = 3;
 // Each reading moves a player's usual round trip by one part in this many.
 constexpr int USUAL_WEIGHT = 8;
-// More players than one server can hold connections for.
-constexpr int MAX_READINGS = 256;
 
 // Room for the line perf_stuck_alarm() writes.
 constexpr size_t STUCK_LINE_SIZE = 256;
@@ -445,12 +437,12 @@ void read_network(int64_t now_us)
         return; // Every connection would be the one to the proxy.
     }
 
-    PlayerReading readings[MAX_READINGS];
+    PlayerReading readings[MAX_NETWORK_READINGS];
     int count = 0;
     int unreadable = 0;
     uint32_t resent = 0;
     for (descriptor_data* connection = descriptor_list;
-         connection != nullptr && count < MAX_READINGS; connection = connection->next) {
+        connection != nullptr && count < MAX_NETWORK_READINGS; connection = connection->next) {
         if (!connection->descriptor || connection->connected != CON_PLYNG) {
             continue;
         }
@@ -582,11 +574,14 @@ void count_log_writes(int64_t total_us, int64_t longest_us)
     state.minute_log_worst_us = std::max(state.minute_log_worst_us, longest_us);
 }
 
-// Counts the server log's writes. One write is timed at a time.
+// Counts the server log's writes.
 class PerfLogWriteTimer final : public LogWriteTimer {
 public:
-    void start_write() override { timed_write.emplace(); }
-    void end_write() override { timed_write.reset(); }
+    void time_write(void (*write_function)(void*), void* context) override
+    {
+        const PerfLogWriteScope timed_write;
+        write_function(context);
+    }
 
     void add_background_writes(
         std::chrono::microseconds total_time, std::chrono::microseconds longest_write) override
@@ -595,10 +590,6 @@ public:
         const int64_t longest_us = longest_write.count();
         perf_add_background_log_writes(total_us, longest_us);
     }
-
-private:
-    // The write being timed, if any.
-    std::optional<PerfLogWriteScope> timed_write;
 };
 
 // Drops the readings and the minute being filled when the timer is switched off, so that what
@@ -696,16 +687,6 @@ void run_housekeeping(int64_t now_us)
     }
     state.minute_server = state.server;
     state.minute_game_cpu_us = state.server_game_cpu_us;
-}
-
-// The middle of count values, which it puts in order; 0 with none.
-int middle_of(int* values, int count)
-{
-    if (count <= 0) {
-        return 0;
-    }
-    std::sort(values, values + count);
-    return values[count / 2];
 }
 
 // The pulse just timed and what ran in it.
@@ -1311,35 +1292,13 @@ long perf_memory_kb()
 //============================================================================
 PerfNetwork perf_judge_network(const PlayerReading* readings, int count)
 {
-    PerfNetwork network = {};
-    network.available = true;
-    if (readings == nullptr) {
-        return network;
-    }
-
-    int now[MAX_READINGS];
-    int usual[MAX_READINGS];
-    const int players = std::max(0, std::min(count, MAX_READINGS));
-    for (int i = 0; i < players; ++i) {
-        now[i] = readings[i].now_ms;
-        usual[i] = readings[i].usual_ms;
-        network.worst_ms = std::max(network.worst_ms, now[i]);
-        if (readings[i].readings >= READINGS_TO_KNOW_USUAL
-            && now[i] - usual[i] >= SLOWED_ABOVE_USUAL_MS) {
-            ++network.slowed;
-        }
-    }
-    network.playing = players;
-    network.typical_ms = middle_of(now, players);
-    network.usual_ms = middle_of(usual, players);
-    return network;
+    return rots::pulse_timing::judge_network(readings, count);
 }
 
 //============================================================================
 bool perf_network_is_slow(const PerfNetwork& network)
 {
-    return network.available && network.slowed >= LEAST_SLOWED_PLAYERS
-        && network.slowed * 2 >= network.playing;
+    return rots::pulse_timing::network_is_slow(network);
 }
 
 //============================================================================

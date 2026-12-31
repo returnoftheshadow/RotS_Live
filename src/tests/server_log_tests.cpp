@@ -228,6 +228,31 @@ private:
     std::string contents;
 };
 
+// A LogWriteTimer that records how many synchronous writes it wrapped and invokes the callback.
+class RecordingLogWriteTimer final : public LogWriteTimer {
+public:
+    void time_write(void (*write_function)(void*), void* context) override
+    {
+        ASSERT_NE(write_function, nullptr);
+        ++timed_writes;
+        write_function(context);
+    }
+
+    void add_background_writes(
+        std::chrono::microseconds, std::chrono::microseconds) override
+    {
+    }
+
+    [[nodiscard]] int timed_write_count() const
+    {
+        return timed_writes;
+    }
+
+private:
+    // Number of synchronous write calls observed by time_write().
+    int timed_writes = 0;
+};
+
 } // namespace
 
 TEST_F(ServerLogTest, LogWritesTheTimeAndTheText)
@@ -556,4 +581,44 @@ TEST_F(ServerLogTest, ACrashWithOneThreadCleansUp)
             end_crashed_program(0);
         },
         ::testing::ExitedWithCode(CLEANED_UP_STATUS), "");
+}
+
+TEST_F(ServerLogTest, TimeWriteWrapsSynchronousWrites)
+{
+    RecordingLogWriteTimer timer;
+    set_log_write_timer(&timer);
+    testing::internal::CaptureStderr();
+    write_server_log("timed line\n");
+    const std::string written = testing::internal::GetCapturedStderr();
+    set_log_write_timer(nullptr);
+
+    EXPECT_EQ(timer.timed_write_count(), 1);
+    EXPECT_EQ(written, "timed line\n");
+}
+
+TEST_F(ServerLogTest, FinishInSignalHandlerClearsWriteTimer)
+{
+    RecordingLogWriteTimer timer;
+    set_log_write_timer(&timer);
+    finish_background_log_in_signal_handler(SHORT_LIMIT);
+
+    testing::internal::CaptureStderr();
+    write_server_log("after signal\n");
+    const std::string written = testing::internal::GetCapturedStderr();
+    set_log_write_timer(nullptr);
+
+    EXPECT_EQ(timer.timed_write_count(), 0);
+    EXPECT_EQ(written, "after signal\n");
+}
+
+TEST_F(ServerLogTest, AnAbortWithAStalledLogStillTerminates)
+{
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    EXPECT_DEATH(
+        {
+            log_a_last_line(std::chrono::seconds(60));
+            std::abort();
+        },
+        "");
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(30));
 }
