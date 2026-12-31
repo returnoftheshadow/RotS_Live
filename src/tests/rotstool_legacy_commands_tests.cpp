@@ -947,23 +947,52 @@ TEST(RotstoolLegacyCommands, RestoreIgnoresPendingFilesOfOtherCharactersAndSaysW
 
 TEST(RotstoolLegacyCommands, RestoreRefusesAnInterruptedRenameWithoutExposingTheAccountEmail)
 {
+    // Expected refusal detail for one character-rename.pending file fixture.
+    struct RenameCase {
+        std::string contents; // Raw bytes written to character-rename.pending.
+        std::string expected_detail; // Substring expected in stderr.
+    };
+
+    const std::array<RenameCase, 5> blocking_cases {
+        RenameCase { "pippin\nnewname\n", "'character-rename.pending' (renaming pippin to newname)" },
+        RenameCase { "oldname\npippin\n", "'character-rename.pending' (renaming oldname to pippin)" },
+        RenameCase { "", "'character-rename.pending' (unreadable rename record)" },
+        RenameCase { "pippin\n", "'character-rename.pending' (unreadable rename record)" },
+        RenameCase { "pippin\n   \n", "'character-rename.pending' (unreadable rename record)" }
+    };
+    for (const RenameCase& rename_case : blocking_cases) {
+        SCOPED_TRACE(rename_case.contents);
+        ScopedTempDir temp;
+        const fs::path lib = temp.path();
+        write_archived_pippin(lib);
+        const fs::path rename_record = lib / "accounts/P-T/player@example.com/character-rename.pending";
+        write_file(rename_record, rename_case.contents);
+        const std::map<std::string, std::string> before = read_tree(lib);
+
+        const RestoreRun refused = restore_pippin(lib, false);
+        EXPECT_EQ(refused.status, rotstool::EXIT_CODE_FAILURE);
+        EXPECT_NE(refused.errors.find(rename_case.expected_detail), std::string::npos) << refused.errors;
+        EXPECT_EQ(refused.errors.find("player@example.com"), std::string::npos) << refused.errors;
+        EXPECT_EQ(read_tree(lib), before);
+
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(rename_record, error)) << error.message();
+        const RestoreRun restored = restore_pippin(lib, false);
+        EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
+    }
+}
+
+TEST(RotstoolLegacyCommands, RestoreIgnoresAnInterruptedRenameOfAnotherCharacter)
+{
     ScopedTempDir temp;
     const fs::path lib = temp.path();
     write_archived_pippin(lib);
     const fs::path rename_record = lib / "accounts/P-T/player@example.com/character-rename.pending";
-    write_file(rename_record, "oldname newname\n");
-    const std::map<std::string, std::string> before = read_tree(lib);
+    write_file(rename_record, "legolas\ngimli\n");
 
-    const RestoreRun refused = restore_pippin(lib, false);
-    EXPECT_EQ(refused.status, rotstool::EXIT_CODE_FAILURE);
-    EXPECT_NE(refused.errors.find("'character-rename.pending'"), std::string::npos) << refused.errors;
-    EXPECT_EQ(refused.errors.find("player@example.com"), std::string::npos) << refused.errors;
-    EXPECT_EQ(read_tree(lib), before);
-
-    std::error_code error;
-    ASSERT_TRUE(fs::remove(rename_record, error)) << error.message();
     const RestoreRun restored = restore_pippin(lib, false);
     EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
+    EXPECT_EQ(read_file(rename_record), "legolas\ngimli\n");
 }
 
 TEST(RotstoolLegacyCommands, RestoreOfAnUnownedCharacterRefusesALaterSavesFiles)

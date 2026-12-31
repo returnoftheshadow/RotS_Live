@@ -17,7 +17,7 @@ enum class PlayerFileFields {
 };
 
 // Parsed components of a legacy player file name: <name>, or
-// <name>.<level>.<race>.<id>.<login time>.<flags>.
+// <name>.<level>.<race>.<id>.<save time>.<flags>.
 struct LegacyPlayerFileName {
     std::string name; // Text before the first dot, as written.
     PlayerFileFields fields = PlayerFileFields::NONE; // What follows the name.

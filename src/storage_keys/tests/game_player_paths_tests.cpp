@@ -31,7 +31,7 @@ TEST(GamePlayerPaths, AcceptsOnlyPlainNestedSubfoldersEndingInExpectedFile)
         EXPECT_TRUE(owned_asset_path(path, EXPECTED_FILE)) << path;
     }
 
-    const std::array<std::string_view, 12> rejected_paths {
+    const std::array<std::string_view, 13> rejected_paths {
         "",
         "amy.objects.json",
         "/bob.objects.json",
@@ -41,6 +41,7 @@ TEST(GamePlayerPaths, AcceptsOnlyPlainNestedSubfoldersEndingInExpectedFile)
         "old/./bob.objects.json",
         "old//bob.objects.json",
         "C:/bob.objects.json",
+        "c:/bob.objects.json",
         "old\\x/bob.objects.json",
         "old\\bob.objects.json",
         "bob.objects.json/"

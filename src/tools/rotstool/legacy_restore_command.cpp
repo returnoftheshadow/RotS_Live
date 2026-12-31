@@ -21,6 +21,7 @@
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1014,11 +1015,61 @@ namespace {
         return pending;
     }
 
-    // Adds the name of each of the character's files waiting for deletion, and any pending
-    // character rename record, found under accounts_dir to in_out_names. Leaves out the folder,
-    // which is an email address. Returns false when the accounts directory could not be searched.
+    // Inspects one character-rename.pending file and returns a diagnostic entry when it is
+    // unreadable/malformed or involves normalized_char_name; returns std::nullopt for unrelated
+    // valid renames. Never includes the account directory path.
+    std::optional<std::string> describe_blocking_rename_record(
+        const std::filesystem::path& record_path, std::string_view normalized_char_name)
+    {
+        const std::string quoted_record_file = "'" + std::string(keys::RENAME_RECORD_FILE) + "'";
+        const std::string unreadable = quoted_record_file + " (unreadable rename record)";
+        std::error_code status_error;
+        const std::filesystem::file_status status
+            = std::filesystem::symlink_status(record_path, status_error);
+        if (status_error || status.type() != std::filesystem::file_type::regular) {
+            return unreadable;
+        }
+
+        const rots::outcome::Outcome<std::string, rots::storage_fs::FileReadFailure> bytes
+            = rots::storage_fs::read_player_file(record_path);
+        if (!bytes) {
+            return unreadable;
+        }
+
+        const std::string& content = *bytes.value();
+        std::istringstream stream(content);
+        std::string old_name;
+        std::string new_name;
+        const bool has_old_line = static_cast<bool>(std::getline(stream, old_name));
+        const bool has_new_line = static_cast<bool>(std::getline(stream, new_name));
+        if (!has_old_line || !has_new_line || old_name.empty() || new_name.empty()) {
+            return unreadable;
+        }
+
+        const std::string normalized_old = rots::account_domain::normalize_identity(old_name);
+        const std::string normalized_new = rots::account_domain::normalize_identity(new_name);
+        if (normalized_old.empty() || normalized_new.empty()) {
+            return unreadable;
+        }
+
+        const bool matches_old = normalized_old == normalized_char_name;
+        const bool matches_new = normalized_new == normalized_char_name;
+        if (!matches_old && !matches_new) {
+            return std::nullopt;
+        }
+
+        const std::string safe_old = sanitize_diagnostic_text(old_name);
+        const std::string safe_new = sanitize_diagnostic_text(new_name);
+        return quoted_record_file + " (renaming " + safe_old + " to " + safe_new + ")";
+    }
+
+    // Adds the name of each of the character's files waiting for deletion to in_out_names, and
+    // any unreadable or matching pending character rename record note to out_rename_notes.
+    // Leaves out the folder, which is an email address. Returns false when the accounts directory
+    // could not be searched.
     bool find_files_pending_deletion(const std::filesystem::path& accounts_dir,
-        std::string_view normalized_char_name, std::vector<std::string>& in_out_names)
+        std::string_view normalized_char_name, std::vector<std::string>& in_out_names,
+        std::vector<std::string>& out_rename_notes)
     {
         std::error_code error;
         const std::filesystem::file_status status = std::filesystem::symlink_status(accounts_dir, error);
@@ -1037,13 +1088,18 @@ namespace {
         const std::filesystem::recursive_directory_iterator end;
         std::filesystem::recursive_directory_iterator entry(accounts_dir, error);
         for (; !error && entry != end; entry.increment(error)) {
-            const std::filesystem::path filename = entry->path().filename();
+            const std::filesystem::path entry_path = entry->path();
+            const std::filesystem::path filename = entry_path.filename();
             const std::string file = filename.string();
             const bool is_rename_record = file == keys::RENAME_RECORD_FILE;
             const bool is_pending_deletion
                 = std::find(pending_names.begin(), pending_names.end(), file) != pending_names.end();
             if (is_rename_record) {
-                in_out_names.emplace_back(keys::RENAME_RECORD_FILE);
+                const std::optional<std::string> rename_note
+                    = describe_blocking_rename_record(entry_path, normalized_char_name);
+                if (rename_note.has_value()) {
+                    out_rename_notes.push_back(*rename_note);
+                }
             } else if (is_pending_deletion) {
                 in_out_names.push_back(file);
             }
@@ -1081,18 +1137,24 @@ namespace {
             }
         }
 
-        if (!find_files_pending_deletion(lib / "accounts", normalized_char_name, pending_names)) {
+        std::vector<std::string> rename_notes;
+        if (!find_files_pending_deletion(
+                lib / "accounts", normalized_char_name, pending_names, rename_notes)) {
             out_error_message = "refusing to restore: could not read a file or directory while looking for what an interrupted restore left.";
             return false;
         }
 
-        if (pending_names.empty()) {
+        if (pending_names.empty() && rename_notes.empty()) {
             return true;
         }
 
         out_error_message = "refusing to restore: an interrupted run left these files, and nothing was changed now:";
         for (const std::string& pending_name : pending_names) {
             out_error_message += " '" + pending_name + "'";
+        }
+
+        for (const std::string& rename_note : rename_notes) {
+            out_error_message += " " + rename_note;
         }
 
         const legacy_archive::ArchiveOutcome<std::filesystem::path> backup
