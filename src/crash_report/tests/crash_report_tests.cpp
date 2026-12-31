@@ -17,6 +17,12 @@ namespace {
 // Far longer than any countdown here.
 constexpr std::chrono::seconds STUCK(60);
 constexpr int CRASH_STATUS = 7;
+// Contention test settings live at namespace scope because MSVC rejects implicit capture of local
+// constexpr values inside a lambda without a default capture.
+constexpr int LONG_THREAD_COUNT = 4;
+constexpr int LONG_STEPS = 200;
+constexpr std::chrono::milliseconds STEP_SIZE(250);
+constexpr int WRONG_STATUS = CRASH_STATUS + 1;
 
 } // namespace
 
@@ -150,11 +156,6 @@ TEST(CrashWatchdogDeathTest, ConcurrentLongCountdownDoesNotOverwriteShortStatus)
 {
     EXPECT_EXIT(
         {
-            constexpr int LONG_THREAD_COUNT = 4;
-            constexpr int LONG_STEPS = 200;
-            constexpr std::chrono::milliseconds STEP_SIZE(250);
-            constexpr int WRONG_STATUS = CRASH_STATUS + 1;
-
             CrashWatchdog watchdog;
             std::atomic<int> ready(0);
             std::atomic<bool> start_contention(false);
@@ -162,7 +163,7 @@ TEST(CrashWatchdogDeathTest, ConcurrentLongCountdownDoesNotOverwriteShortStatus)
             long_threads.reserve(LONG_THREAD_COUNT);
 
             for (int thread_index = 0; thread_index < LONG_THREAD_COUNT; ++thread_index) {
-                long_threads.emplace_back([&watchdog, &ready, &start_contention, STEP_SIZE]() -> void {
+                long_threads.emplace_back([&watchdog, &ready, &start_contention]() -> void {
                     ready.fetch_add(1, std::memory_order_release);
                     while (!start_contention.load(std::memory_order_acquire)) {
                         std::this_thread::yield();
