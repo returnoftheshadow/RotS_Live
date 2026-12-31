@@ -64,6 +64,7 @@ rots_component(
         tests/guild_practice_tests.cpp
         tests/act_comm_tests.cpp
         tests/act_wiz_tests.cpp
+        tests/offline_player_tests.cpp
         tests/valid_name_tests.cpp
         tests/quiet_gear_change_tests.cpp
         tests/split_gold_tests.cpp

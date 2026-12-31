@@ -9,6 +9,7 @@
 #include "../signals.h"
 #include "../structs.h"
 #include "../utils.h"
+#include "saved_files.h"
 #include "scoped_global.h"
 #include "scripted_room_fixture.h"
 #include "test_cleanup.h"
@@ -95,9 +96,6 @@ constexpr int STOP_PLAYER_LEVEL = 10;
 constexpr const char* SAVE_ROOT = ".";
 // The script number make_object gives an object that runs no script.
 constexpr int NO_SCRIPT = 0;
-// How a character file names PLR_CRASH, the flag that says gear has changed since its last save.
-// The order of the two saves shows nowhere else, so the tests below read it here. Loading drops it.
-constexpr const char* GEAR_CHANGED_MARK = "\"crash\"";
 // The wear position saved_wear_position gives an object saved nowhere.
 constexpr int NOT_SAVED = -1;
 // The account the players are linked to, as every player on the game is.
@@ -305,14 +303,6 @@ protected:
             }
         }
         return NOT_SAVED;
-    }
-
-    // Whether <name>'s character file says that gear had changed since the last gear save. A gear
-    // save clears the mark, so a file that carries it was written before the gear.
-    static bool was_saved_before_the_gear(const char* name)
-    {
-        const std::string path = account::account_character_player_path(SAVE_ROOT, PLAYERS_ACCOUNT, name);
-        return read_saved_file(path).find(GEAR_CHANGED_MARK) != std::string::npos;
     }
 
     // Gives <player> a stone to carry, which marks their gear as changed.
@@ -618,7 +608,7 @@ TEST_F(StopSavingTest, TheAutosaveSavesTheGearBeforeTheCharacter)
 
     Crash_save_all();
 
-    EXPECT_FALSE(was_saved_before_the_gear(m_player.player.name));
+    EXPECT_FALSE(rots_tests::was_saved_before_the_gear(PLAYERS_ACCOUNT, m_player.player.name));
     EXPECT_FALSE(IS_SET(PLR_FLAGS(&m_player), PLR_CRASH)) << "Expected the gear save to clear the mark.";
 }
 
@@ -647,7 +637,7 @@ TEST_F(StopSavingTest, TheSaveCommandSavesTheCharacterBeforeTheGear)
     do_save(&m_player, no_argument, nullptr, ANY_COMMAND, 0);
 
     EXPECT_EQ("Saving " + std::string(m_player.player.name) + ".\n\r", std::string(m_descriptor.output));
-    EXPECT_TRUE(was_saved_before_the_gear(m_player.player.name));
+    EXPECT_TRUE(rots_tests::was_saved_before_the_gear(PLAYERS_ACCOUNT, m_player.player.name));
     EXPECT_EQ(scripted_room::ROOM_VNUM, saved_load_room(m_player.player.name));
     const objects_json::ObjectSaveData objects = saved_objects(m_player.player.name);
     EXPECT_EQ(RENT_CRASH, objects.rent.rentcode);
@@ -686,7 +676,7 @@ TEST_F(StopSavingTest, AFatalSignalSavesEachPlayingPlayerAndTheirGear)
 
         EXPECT_EQ(scripted_room::SECOND_ROOM, saved_load_room(m_player.player.name));
         EXPECT_EQ(scripted_room::SECOND_ROOM, saved_load_room(m_second_player_name));
-        EXPECT_FALSE(was_saved_before_the_gear(m_player.player.name));
+        EXPECT_FALSE(rots_tests::was_saved_before_the_gear(PLAYERS_ACCOUNT, m_player.player.name));
         EXPECT_FALSE(has_character_file(m_menu_player_name));
         // Both copies are written: the game's own, which wins on entry, and the account's.
         const objects_json::ObjectSaveData game_objects = game_saved_objects(m_player.player.name);
@@ -761,7 +751,7 @@ TEST_F(StopSavingTest, AGearFileThatCannotBeOpenedLeavesTheGearMarkedAndTheChara
     Crash_save_all();
 
     EXPECT_TRUE(IS_SET(PLR_FLAGS(&m_player), PLR_CRASH));
-    EXPECT_TRUE(was_saved_before_the_gear(m_player.player.name));
+    EXPECT_TRUE(rots_tests::was_saved_before_the_gear(PLAYERS_ACCOUNT, m_player.player.name));
     std::string objects_after;
     ASSERT_TRUE(load_object_save_bytes_for_character(SAVE_ROOT, m_player.player.name, &objects_after, &error_message))
         << error_message;
