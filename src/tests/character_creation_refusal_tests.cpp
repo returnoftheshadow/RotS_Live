@@ -1,11 +1,14 @@
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
+#include "saved_files.h"
 #include "scoped_global.h"
 #include "test_connection.h"
 
 #include "account_management.h"
+#include "account_management_storage.h"
 #include "db.h"
 #include "interpre.h"
+#include "player_id_record.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -254,6 +257,113 @@ TEST_F(CharacterCreationTest, AStorageFailureClosesTheConnection)
     connection.send("y");
 
     expect_rolled_back_and_closing(connection);
+}
+
+namespace {
+
+// A file that creating a character writes, and that cannot be written.
+struct UnwritableFile {
+    // What the test is called for this file.
+    const char* kind;
+    // Where the account keeps it.
+    std::string (*path)();
+};
+
+const UnwritableFile UNWRITABLE_FILES[] = {
+    { "Character", []() -> std::string { return account::account_character_player_path(".", ACCOUNT_NAME, NEW_NAME); } },
+    { "Belongings", []() -> std::string { return account::account_character_object_path(".", ACCOUNT_NAME, NEW_NAME); } },
+    { "Account", []() -> std::string { return account::account_file_path(".", ACCOUNT_EMAIL); } },
+};
+
+class UnwritableCreationFileTest : public CharacterCreationTest, public ::testing::WithParamInterface<UnwritableFile> {
+protected:
+    // How many player index entries have the new character's name.
+    static int count_index_entries()
+    {
+        int count = 0;
+        for (int index = 0; index <= top_of_p_table; ++index) {
+            if (std::string_view(player_table[index].name) == NEW_NAME) {
+                ++count;
+            }
+        }
+        return count;
+    }
+};
+
+// Checks that none of the new character's own files are on disk.
+void expect_no_character_files()
+{
+    for (const std::string& path : { account::account_character_player_path(".", ACCOUNT_NAME, NEW_NAME),
+             account::account_character_object_path(".", ACCOUNT_NAME, NEW_NAME),
+             account::account_character_exploits_path(".", ACCOUNT_NAME, NEW_NAME) }) {
+        std::error_code error;
+        EXPECT_FALSE(std::filesystem::exists(path, error)) << path;
+    }
+}
+
+} // namespace
+
+// The next character of that name takes over the index entry of the one rolled back, and the entry
+// made for it stays behind without a file.
+TEST_P(UnwritableCreationFileTest, UndoesTheCharacterAndLeavesItsNameFree)
+{
+    ASSERT_NO_FATAL_FAILURE(answer_up_to_last_question(connection, NEW_NAME));
+    const std::string blocked_path = GetParam().path();
+    ASSERT_NO_FATAL_FAILURE(rots_tests::block_saves_of(blocked_path));
+
+    connection.send("y");
+
+    expect_rolled_back_and_closing(connection);
+    expect_no_character_files();
+    EXPECT_EQ(count_index_entries(), 1);
+
+    ASSERT_NO_FATAL_FAILURE(rots_tests::unblock_saves_of(blocked_path));
+    TestConnection second_connection(CON_ACCTMENU);
+    ASSERT_NO_FATAL_FAILURE(answer_up_to_last_question(second_connection, NEW_NAME));
+    second_connection.send("y");
+
+    EXPECT_EQ(second_connection.state(), CON_SLCT) << second_connection.output();
+    EXPECT_EQ(second_connection.descriptor().pos, connection.descriptor().pos);
+    const player_index_element& entry = player_table[second_connection.descriptor().pos];
+    EXPECT_EQ(entry.ch_file, account::account_character_player_path(".", ACCOUNT_NAME, NEW_NAME));
+    EXPECT_FALSE(IS_SET(entry.flags, PLR_DELETED));
+    EXPECT_EQ(count_index_entries(), 2);
+    EXPECT_STREQ(player_table[top_of_p_table].ch_file, "");
+}
+
+INSTANTIATE_TEST_SUITE_P(CharacterCreation, UnwritableCreationFileTest, ::testing::ValuesIn(UNWRITABLE_FILES),
+    [](const ::testing::TestParamInfo<UnwritableFile>& file) -> std::string { return file.param.kind; });
+
+// A leftover old belongings file that cannot be removed would be the new character's.
+TEST_F(CharacterCreationTest, AnOldFileThatCannotBeClearedUndoesTheCharacter)
+{
+    ASSERT_NO_FATAL_FAILURE(answer_up_to_last_question(connection, NEW_NAME));
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directories(account::legacy_object_file_path(".", NEW_NAME) + "/in-the-way", error))
+        << error.message();
+
+    connection.send("y");
+
+    EXPECT_TRUE(contains(connection.output(), "Old files for that name could not be cleared, ")) << connection.output();
+    expect_rolled_back_and_closing(connection);
+    expect_no_character_files();
+}
+
+TEST_F(CharacterCreationTest, APlayerIdThatCannotBeRecordedIsLoggedAndTheCharacterIsCreated)
+{
+    ASSERT_NO_FATAL_FAILURE(answer_up_to_last_question(connection, NEW_NAME));
+    ASSERT_NO_FATAL_FAILURE(rots_tests::block_saves_of(player_id_record::FILE_PATH));
+
+    testing::internal::CaptureStderr();
+    connection.send("y");
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(connection.state(), CON_SLCT) << connection.output();
+    EXPECT_TRUE(contains(logged, "SYSERR: could not record player ID 1 in ")) << logged;
+    EXPECT_EQ(player_id_record::recall(player_id_record::FILE_PATH), 0);
+    char_file_u stored_character { };
+    ASSERT_TRUE(read_stored_character(NEW_NAME, stored_character));
+    EXPECT_EQ(stored_character.specials2.idnum, 1);
 }
 
 // An account that already has a colour scheme is not asked the last questions, so the class

@@ -1,11 +1,13 @@
 #include "allocated_bytes.h"
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
+#include "saved_files.h"
 #include "scoped_global.h"
 #include "scripted_socket.h"
 #include "test_connection.h"
 
 #include "account_management.h"
+#include "account_management_storage.h"
 #include "comm.h"
 #include "interpre.h"
 #include "objects_json.h"
@@ -245,6 +247,28 @@ TEST_F(LoginEntryTest, SelectingACharacterWithUnreadableObjectDataRefusesAndStay
         0u)
         << output;
     EXPECT_TRUE(ends_with(output, ROSTER_PROMPT_END)) << output;
+}
+
+TEST_F(LoginEntryTest, SelectingACharacterWhoseFileIsDamagedRefusesAndLeavesTheFileAlone)
+{
+    ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
+    const std::string character_path = account::account_character_player_path(".", ACCOUNT_NAME, "legolas");
+    std::ofstream(character_path, std::ios::binary | std::ios::trunc) << "damaged";
+
+    connection.send("legolas");
+
+    EXPECT_EQ(connection.state(), CON_ACCTSLCT);
+    EXPECT_EQ(connection.character(), nullptr);
+    EXPECT_EQ(connection.descriptor().pos, -1);
+    EXPECT_EQ(top_of_p_table, -1) << "the character must not join the player index";
+    const std::string output = connection.output();
+    EXPECT_EQ(position_of(output,
+                  "That linked character could not be loaded from account storage.\n\r"
+                  "Expected JSON object.\n\r"),
+        0u)
+        << output;
+    EXPECT_TRUE(ends_with(output, ROSTER_PROMPT_END)) << output;
+    EXPECT_EQ(rots_tests::read_saved_file(character_path), "damaged");
 }
 
 TEST_F(LoginEntryTest, ACharacterNotClearedForABannedSiteIsRefusedAndDisconnected)
@@ -1648,6 +1672,27 @@ TEST_F(LoginEntryTest, EnteringTheGameSavesThePlayerFile)
     ASSERT_TRUE(read_stored_character("legolas", saved_at_entry));
     EXPECT_EQ(saved_at_selection.specials2.load_room, LOAD_ROOM_VNUM);
     EXPECT_EQ(saved_at_entry.specials2.load_room, LOAD_ROOM_RNUM);
+}
+
+TEST_F(LoginEntryTest, AFailedCharacterSaveStillSavesItsDisplaySettingsToTheAccount)
+{
+    ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
+    ASSERT_TRUE(set_account_preferences(PRF_COMPACT));
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    const std::string character_path = account::account_character_player_path(".", ACCOUNT_NAME, "legolas");
+    const std::string saved_before = rots_tests::read_saved_file(character_path);
+    ASSERT_NO_FATAL_FAILURE(rots_tests::block_saves_of(character_path));
+    SET_BIT(PRF_FLAGS(connection.character()), PRF_BRIEF);
+
+    EXPECT_FALSE(save_char(connection.character(), NOWHERE, 0));
+
+    EXPECT_EQ(rots_tests::read_saved_file(character_path), saved_before);
+    account::AccountData account_data;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file_uncached(".", ACCOUNT_NAME, &account_data, &error_message)) << error_message;
+    EXPECT_EQ(account_data.preferences.preference_flags, PRF_BRIEF | PRF_COMPACT);
 }
 
 TEST_F(LoginEntryTest, EnteringTheGameAfterAnotherConnectionUsedTheUnlockReturnsToTheAccountMenu)
