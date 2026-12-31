@@ -145,7 +145,7 @@ interpre.cpp -> legacy_gameplay_world_actors symbol _Z18update_memory_listP9char
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z19virt_program_numberi
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z23virt_obj_program_numberi
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z25next_person_after_triggerRK9room_dataP9char_databS3_
-interpre.cpp -> legacy_gameplay_world_actors symbol _Z26new_character_name_refusalRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE # asks whether a new character may have a name
+interpre.cpp -> legacy_gameplay_world_actors symbol _Z26new_character_name_refusalB5cxx11St17basic_string_viewIcSt11char_traitsIcEE # asks whether a new character may have a name
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z26next_content_after_triggerRK9room_dataP8obj_databS3_
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z5do_atP9char_dataPcP12waiting_typeii
 interpre.cpp -> legacy_gameplay_world_actors symbol _Z5do_dcP9char_dataPcP12waiting_typeii

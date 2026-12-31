@@ -9,6 +9,7 @@
  ************************************************************************ */
 
 #include "platdef.h"
+#include <algorithm>
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "rots/text_formatting/argument_split.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
@@ -354,18 +356,24 @@ int valid_name(char* newname)
     return 1;
 }
 
-std::optional<std::string> new_character_name_refusal(const std::string& name)
+std::optional<std::string> new_character_name_refusal(std::string_view name)
 {
-    // fill_word lowercases the text it is given; valid_name logs the name as typed.
-    std::string lowercased_name = name;
-    if (fill_word(lowercased_name.data())) {
+    const bool has_only_letters = !name.empty()
+        && std::all_of(name.begin(), name.end(),
+            [](char character) -> bool { return ascii::is_alpha(character); });
+    if (!has_only_letters) {
+        return "Character names may contain only letters.";
+    }
+
+    if (is_fill_word(name)) {
         return "That word cannot be used as a character name.";
     }
+
     if (name.size() < MIN_NAME_LENGTH || name.size() > MAX_NAME_LENGTH) {
         return "Character names must be " + std::to_string(MIN_NAME_LENGTH) + " to "
             + std::to_string(MAX_NAME_LENGTH) + " letters long.";
     }
-    std::string checked_name = name;
+    std::string checked_name(name);
     if (valid_name(checked_name.data())) {
         return std::nullopt;
     }
