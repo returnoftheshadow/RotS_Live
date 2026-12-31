@@ -3334,6 +3334,11 @@ ACMD(do_delete)
         return;
     }
 
+    if (!may_delete_player_character(char_index)) {
+        send_to_char("That character could not be deleted; check the log.\n\r", ch);
+        return;
+    }
+
     pkill_unref_character_by_index(char_index);
     vict = get_char_vis(ch, arg);
     if (vict) {

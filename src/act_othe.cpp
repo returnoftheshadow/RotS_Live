@@ -67,6 +67,20 @@ ACMD(do_gsay);
 ACMD(do_say);
 ACMD(do_hit);
 
+// Saves <ch> as it will be once it has quit: an immortal keeps its belongings and a mortal drops
+// them. Returns false when it could not, so that quitting would lose or duplicate something.
+static bool save_before_quitting(char_data* ch)
+{
+    if (!save_char(ch, NOWHERE, 0)) {
+        return false;
+    }
+
+    if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
+        return Crash_crashsave(ch, RENT_QUIT);
+    }
+    return Crash_save_without_belongings(ch);
+}
+
 ACMD(do_quit)
 {
     affected_type* aff = affected_by_spell(ch, SPELL_FAME_WAR);
@@ -96,6 +110,14 @@ ACMD(do_quit)
         return;
     }
 
+    if (!save_before_quitting(ch)) {
+        send_to_char("You could not be saved, so you are still in the game. Please try again in a moment, "
+                     "and tell an immortal if this goes on.\n\r",
+            ch);
+        vmudlog(BRF, "SYSERR: %s could not be saved, so was not let out of the game.", GET_NAME(ch));
+        return;
+    }
+
     if (GET_LEVEL(ch) >= LEVEL_IMMORT)
         act("Goodbye, friend.. Come back soon!", FALSE, ch, 0, 0, TO_CHAR);
     else
@@ -113,7 +135,6 @@ ACMD(do_quit)
     }
 
     if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
-        Crash_crashsave(ch, RENT_QUIT);
         if (!extract_worn_gear(ch, gear_change::quiet)) {
             return;
         }
@@ -123,7 +144,6 @@ ACMD(do_quit)
     } else {
         /* same as above */
         extract_char(ch);
-        Crash_crashsave(ch);
     }
 }
 

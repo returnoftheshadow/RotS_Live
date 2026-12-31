@@ -299,8 +299,12 @@ int Crash_clean_file(const char* name);
 // Displays rented objects saved in name's crash-save file to ch.
 void Crash_listrent(const struct char_data* ch, const char* name);
 // int	Crash_load(struct char_data *ch);
-// Saves ch's gear, aliases, and followers to disk with rent_code.
-void Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
+// Saves ch's gear, aliases, and followers to disk with rent_code. Returns false when any of it,
+// or the account's copy, could not be written.
+bool Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
+// Saves ch's aliases with no gear and no followers, as it is once it has dropped everything.
+// Returns false when that could not be written; a login then still finds the belongings.
+[[nodiscard]] bool Crash_save_without_belongings(struct char_data* ch);
 // Saves an idled-out character's rentable gear with RENT_TIMEDOUT and extracts carried items.
 void Crash_idlesave(struct char_data* ch);
 // Saves every connected PC's gear and player file.

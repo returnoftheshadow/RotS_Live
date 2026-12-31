@@ -147,6 +147,7 @@ act_othe.cpp -> legacy_session_and_transport symbol _Z15Crash_crashsaveP9char_da
 act_othe.cpp -> legacy_session_and_transport symbol _Z15msdp_mode_namedSt17basic_string_viewIcSt11char_traitsIcEE
 act_othe.cpp -> legacy_session_and_transport symbol _Z18ppc_propagate_fromPK9char_data
 act_othe.cpp -> legacy_session_and_transport symbol _Z21start_wait_state_fullP9char_dataiiiiiiPvli
+act_othe.cpp -> legacy_session_and_transport symbol _Z29Crash_save_without_belongingsP9char_data # boot settles interrupted account changes, and quitting reports a failed save
 act_othe.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
 act_othe.cpp -> legacy_session_and_transport symbol _Z7specialP9char_dataiPciP12waiting_typei
 act_othe.cpp -> legacy_session_and_transport symbol _Z9is_numberPKc

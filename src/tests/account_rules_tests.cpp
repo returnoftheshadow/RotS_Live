@@ -1923,7 +1923,7 @@ TEST_F(AccountRules, ARefusedRenameChangesNothing)
     EXPECT_EQ(record_text(stored()), before);
 }
 
-TEST_F(AccountRules, ACharacterCanBeRenamedToANameAnotherAccountOwns)
+TEST_F(AccountRules, ARenameIsNoLongerAllowedToTakeANameAnotherAccountOwns)
 {
     create_with_characters({ "aragorn" });
     write_character_files("aragorn");
@@ -1932,13 +1932,12 @@ TEST_F(AccountRules, ACharacterCanBeRenamedToANameAnotherAccountOwns)
     ASSERT_TRUE(
         account::admin_link_character(ROOT, "beta-admin", "strider", SENT_AT, nullptr, &error));
 
-    // Bug: only this account's own names are checked, so both accounts now claim the character.
-    EXPECT_TRUE(account::admin_rename_linked_character(
+    EXPECT_FALSE(account::admin_rename_linked_character(
         ROOT, ACCOUNT_NAME, "aragorn", "strider", SENT_AT, nullptr, &error));
-    EXPECT_EQ(error, "");
+    EXPECT_EQ(error, "Another account already has a character named 'strider'.");
     std::string owner;
-    EXPECT_FALSE(account::find_linked_character_owner_account(ROOT, "strider", &owner, &error));
-    EXPECT_EQ(error, "Multiple account records claim that linked character.");
+    EXPECT_TRUE(account::find_linked_character_owner_account(ROOT, "strider", &owner, &error)) << error;
+    EXPECT_EQ(owner, "beta-admin");
 }
 
 TEST_F(AccountRosterRules, TheFilterUsesTheRacialCoefficientPenalties)
