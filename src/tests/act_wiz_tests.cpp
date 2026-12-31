@@ -1286,12 +1286,12 @@ TEST(ActWiz, WizsetNameNoLongerAcceptsNonLetters)
     ScopedPlayerTableEntry player_table_entry("aragorn");
     descriptor_data descriptor = make_descriptor();
     TestDescriptorRelease descriptor_release(&descriptor);
-    constexpr long implementor_id = 1234;
-    char_data* implementor = attach_active_character(&descriptor, "aragorn", LEVEL_IMPL, implementor_id);
+    constexpr long IMPLEMENTOR_ID = 1234;
+    char_data* implementor = attach_active_character(&descriptor, "aragorn", LEVEL_IMPL, IMPLEMENTOR_ID);
     character_list = implementor;
 
-    constexpr std::array<std::string_view, 3> rejected_names = { "Bob2", "Bob-one", "Bob_one" };
-    for (const std::string_view rejected_name : rejected_names) {
+    constexpr std::array<std::string_view, 3> REJECTED_NAMES = { "Bob2", "Bob-one", "Bob_one" };
+    for (const std::string_view rejected_name : REJECTED_NAMES) {
         descriptor.output[0] = '\0';
         descriptor.bufptr = 0;
         descriptor.bufspace = SMALL_BUFSIZE - 1;

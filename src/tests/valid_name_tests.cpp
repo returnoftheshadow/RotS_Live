@@ -48,7 +48,7 @@ TEST(ValidName, NewCharacterNameRefusalAcceptsValidLettersOnlyNames)
 TEST(ValidName, NewCharacterNameRefusalRejectsEmptyAndNonLetterNames)
 {
     const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
-    constexpr std::array<std::string_view, 7> rejected_names = {
+    constexpr std::array<std::string_view, 7> REJECTED_NAMES = {
         "",
         "Bob2",
         "Bob-one",
@@ -58,7 +58,7 @@ TEST(ValidName, NewCharacterNameRefusalRejectsEmptyAndNonLetterNames)
         "B\xC3\xA9ren",
     };
 
-    for (const std::string_view rejected_name : rejected_names) {
+    for (const std::string_view rejected_name : REJECTED_NAMES) {
         const std::optional<std::string> refusal = new_character_name_refusal(rejected_name);
         ASSERT_TRUE(refusal.has_value()) << "expected refusal for '" << rejected_name << "'";
         EXPECT_EQ(*refusal, "Character names may contain only letters.")
@@ -69,9 +69,9 @@ TEST(ValidName, NewCharacterNameRefusalRejectsEmptyAndNonLetterNames)
 TEST(ValidName, NewCharacterNameRefusalRejectsFillWordsIgnoringCase)
 {
     const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
-    constexpr std::array<std::string_view, 2> fill_words = { "From", "THE" };
+    constexpr std::array<std::string_view, 2> FILL_WORDS = { "From", "THE" };
 
-    for (const std::string_view word : fill_words) {
+    for (const std::string_view word : FILL_WORDS) {
         const std::optional<std::string> refusal = new_character_name_refusal(word);
         ASSERT_TRUE(refusal.has_value()) << "expected refusal for '" << word << "'";
         EXPECT_EQ(*refusal, "That word cannot be used as a character name.")
