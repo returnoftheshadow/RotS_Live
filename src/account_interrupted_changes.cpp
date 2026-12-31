@@ -2,12 +2,12 @@
 
 #include "account_management.h"
 #include "account_management_error_message.h"
-#include "account_management_legacy_conversion.h"
 #include "account_management_stored_paths.h"
+#include "rots/account_domain/email_redaction.h"
 #include "rots/storage_keys/player_paths.h"
+#include "utils.h"
 
 #include <array>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -190,6 +190,7 @@ namespace {
 
         const std::string object_path = resolved_object_path(account, root_directory, character_name);
         const std::string exploits_path = resolved_exploits_path(account, root_directory, character_name);
+        // Last entry per FileReturns; mirrors admin_delete_linked_character() staging character_path first.
         const FileReturns returns { {
             { exploits_path + DELETE_PENDING_SUFFIX, exploits_path },
             { object_path + DELETE_PENDING_SUFFIX, object_path },
@@ -252,6 +253,11 @@ namespace {
 bool record_rename_started(const std::string& root_directory, const AccountData& account,
     const std::string& old_name, const std::string& new_name, std::string* error_message)
 {
+    const std::string account_directory = account_record_directory(root_directory, account);
+    if (refuse_invalid_account_storage_directory(account_directory, account.account_name, error_message)) {
+        return false;
+    }
+
     const std::string path = rename_record_path(root_directory, account).string();
     if (may_exist(path)) {
         set_error(error_message, "An earlier rename on this account was interrupted. Starting the server settles it, or says in `account errors` what stands in the way.");
@@ -260,7 +266,8 @@ bool record_rename_started(const std::string& root_directory, const AccountData&
 
     std::string write_error;
     if (!write_text_file_atomically(path, old_name + "\n" + new_name + "\n", &write_error)) {
-        set_error(error_message, obfuscate_account_emails_in_error(write_error));
+        const std::string redacted_write_error = rots::account_domain::obfuscate_emails_in_text(write_error);
+        set_error(error_message, redacted_write_error);
         return false;
     }
     return true;
@@ -272,8 +279,10 @@ void record_rename_ended(const std::string& root_directory, const AccountData& a
     std::error_code error;
     fs::remove(path, error);
     if (error) {
-        std::fprintf(stderr, "SYSERR: Failed to remove the record of a finished rename, %s, of account '%s': %s\n",
-            quoted_file_name(path).c_str(), account.account_name.c_str(), error.message().c_str());
+        const std::string message = "SYSERR: Failed to remove the record of a finished rename, "
+            + quoted_file_name(path) + ", of account '" + account.account_name + "': "
+            + error.message();
+        log(message.c_str());
     }
 }
 

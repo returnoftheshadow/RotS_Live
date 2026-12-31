@@ -6,7 +6,6 @@
 
 #include <filesystem>
 #include <string>
-#include <string_view>
 
 // The steps that convert a character's legacy files into account storage: find them, write and
 // verify the account copies, then archive the originals or roll back. For the account sources;
@@ -38,9 +37,6 @@ bool find_legacy_player_file_path(const std::string& root_directory, const std::
 
 // Resolves a character's legacy player file, preferring a versioned file over the flat path.
 bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message);
-
-// Obfuscates every email-shaped token inside error_text while preserving paths and OS causes.
-std::string obfuscate_account_emails_in_error(std::string_view error_text);
 
 // Returns true if every legacy file still matches the staged presence flags.
 // Rollback cleanup is safe only while legacy originals remain intact on disk; once archived,

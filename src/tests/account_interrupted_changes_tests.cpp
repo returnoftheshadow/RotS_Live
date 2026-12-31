@@ -426,3 +426,16 @@ TEST_F(InterruptedAccountChanges, ASecondRenameWaitsUntilTheFirstIsSettled)
     EXPECT_NE(error_message.find("interrupted"), std::string::npos) << error_message;
     EXPECT_TRUE(has_character("legolas", "his own"));
 }
+
+TEST_F(InterruptedAccountChanges, RecordingARenameRefusesAnInvalidAccountStorageDirectory)
+{
+    account::AccountData invalid_account;
+    invalid_account.account_name = "broken-acct";
+    std::string error_message;
+
+    EXPECT_FALSE(account::record_rename_started(".", invalid_account, "legolas", "gimli", &error_message));
+
+    EXPECT_FALSE(error_message.empty());
+    std::error_code error;
+    EXPECT_FALSE(fs::exists("accounts/__invalid_account__/character-rename.pending", error));
+}
