@@ -90,8 +90,9 @@ dependencies.
   `rand()` or read the system clock inside a rule.
 - **Names and emails:** `account_domain/identity_rules.h` checks account names, emails, passwords
   and the names of existing characters. A name somebody chooses must also pass
-  `new_character_name_refusal` (`new_character_names.h`), which sets shorter limits and refuses
-  filler words and forbidden words. `storage_keys/identity.h`
+  `new_character_name_refusal` (`new_character_names.h`), which requires ASCII letters only
+  (matching character creation), sets shorter limits, and refuses filler words and forbidden
+  words. `storage_keys/identity.h`
   makes and checks stored keys, and gives no reasons.
 - **Player IDs:** the game gives out one above the highest in the player index or in
   `misc/highest_player_id` (`player_id_record.h`). `allocate_player_id` numbers players in the

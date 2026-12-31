@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +29,7 @@
 #include <fstream>
 #include <limits.h>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1272,6 +1274,38 @@ TEST(ActWiz, WizsetNameNoLongerAcceptsAFillerWord)
 
     EXPECT_EQ(std::string(descriptor.output), "Invalid name, please try another.");
     EXPECT_STREQ(implementor->player.name, "aragorn");
+
+    free_char(implementor);
+}
+
+TEST(ActWiz, WizsetNameNoLongerAcceptsNonLetters)
+{
+    const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    constexpr long implementor_id = 1234;
+    char_data* implementor = attach_active_character(&descriptor, "aragorn", LEVEL_IMPL, implementor_id);
+    character_list = implementor;
+
+    constexpr std::array<std::string_view, 3> rejected_names = { "Bob2", "Bob-one", "Bob_one" };
+    for (const std::string_view rejected_name : rejected_names) {
+        descriptor.output[0] = '\0';
+        descriptor.bufptr = 0;
+        descriptor.bufspace = SMALL_BUFSIZE - 1;
+
+        std::string command = "player aragorn name ";
+        command.append(rejected_name);
+        char* command_text = command.data();
+        do_wizset(implementor, command_text, nullptr, 0, 0);
+
+        EXPECT_STREQ(descriptor.output, "Invalid name, please try another.")
+            << "expected refusal for '" << rejected_name << "'";
+        EXPECT_STREQ(implementor->player.name, "aragorn")
+            << "expected name to remain unchanged for '" << rejected_name << "'";
+    }
 
     free_char(implementor);
 }
