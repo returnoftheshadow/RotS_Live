@@ -18,6 +18,7 @@ enum class OptionId : std::size_t {
     DAILY_REBOOT_HOUR_UTC, // Reboot and bank fee boundary.
     SHAPE_COPY, // Whether builders may use shape copy and shape reset on this port.
     PERF_TIMER, // Whether each pulse is timed.
+    BACKGROUND_LOG, // Whether the logs are written on a thread of their own.
     COUNT // Extent only, never a valid option.
 };
 

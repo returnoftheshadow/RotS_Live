@@ -32,7 +32,7 @@ extern char get_current_time_phase(); // returns the portion number of the tick
 void set_current_time_phase(int time_phase);
 // Returns the armor absorption percentage for obj.
 extern int armor_absorb(const struct obj_data* obj);
-// Computes scaled weapon damage for obj.
+// Computes scaled weapon damage for obj (in tenths), or 0 if the weapon cannot be swung.
 extern int get_weapon_damage(struct obj_data* obj);
 
 // Public utility functions

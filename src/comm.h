@@ -166,9 +166,6 @@ extern int has_proxy;
 // -s option at start-up.
 extern int no_specials;
 
-// The command log, last_cmds in the data directory; opened by main() before the game runs.
-extern FILE* fpCommand;
-
 // Trims one blank from each end of a prompt built in <prompt>: returns where the prompt to send
 // starts, one past a leading blank, and cuts off a trailing blank. An empty prompt is returned as
 // it is; no byte before <prompt> is read or written. A null <prompt> is logged and gives null.

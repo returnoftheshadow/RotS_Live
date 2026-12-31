@@ -17,6 +17,8 @@ namespace {
         { "daily_reboot_hour_utc", 10, 0, 23, "Reboot/fee hour", true },
         { "shape_copy", 0, 0, 1, "1 = shape copy/reset allowed", false },
         { "perf_timer", 1, 0, 1, "1 = time pulses (see perf)", false },
+        // The game starts the thread once, at boot.
+        { "background_log", 0, 0, 1, "1 = threaded log", true },
     };
     static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
 

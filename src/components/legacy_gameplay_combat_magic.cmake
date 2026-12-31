@@ -56,6 +56,7 @@ rots_component(
         tests/spell_pa_tests.cpp
         tests/olog_hai_tests.cpp
         tests/weapon_master_handler_tests.cpp
+        tests/weapon_speed_tests.cpp
     DEPENDS
         color_palette
         clocks
@@ -68,6 +69,7 @@ rots_component(
         character_creation
         account_domain
         boot_options
+        log_writer
         net
         legacy_entities_and_world
 )

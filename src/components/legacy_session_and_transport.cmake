@@ -136,6 +136,7 @@ rots_component(
         tests/command_interpreter_parsing_tests.cpp
         tests/delayed_command_target_check_tests.cpp
         tests/perf_monitor_tests.cpp
+        tests/server_log_tests.cpp
         tests/string_value_tests.cpp
         tests/zone_loader_tests.cpp
         tests/signal_requests_tests.cpp
@@ -171,6 +172,7 @@ rots_component(
         tests/test_random_utils.cpp
         tests/test_random_utils_tests.cpp
         tests/creation_dialogue_tests.cpp
+        tests/character_creation_refusal_tests.cpp
         tests/profession_points_tests.cpp
         tests/standard_classes_tests.cpp
         tests/rotstool_command_tests.cpp
@@ -201,6 +203,8 @@ rots_component(
         account_domain
         storage_keys
         diagnostic_log
+        crash_report
+        log_writer
         legacy_archive
         outcome
         boot_options

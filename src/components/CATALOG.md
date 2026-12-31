@@ -35,6 +35,8 @@ dependencies.
 | `dice` | Decides where random draws come from, so game rules can run from a fixed seed. | `RandomSource`, seeded and `std::rand` streams | Yes |
 | `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors, a connection's round-trip time | Yes |
 | `diagnostic_log` | Decides how a library reports a problem without knowing where logs go. | `DiagnosticLogger`, `NullLogger`, `ScopedLogOnce` | Yes |
+| `log_writer` | Decides how log lines reach a slow disk in order without making the game wait. | `LogWriter`, `LogDestination`, the server log and `last_cmds` as destinations, how much may wait and what is dropped | Yes |
+| `crash_report` | Decides how a crashing program reports where it stopped, and how it is ended when it gets stuck. | The signal and call list on standard error, `CrashWatchdog` | Yes |
 | `boot_options` | Decides which boot options exist, their limits and defaults, and when the daily reboot they set is due. | Number and text option keys, ranges, which changes wait for a reboot, parsing the options file, minutes until the reboot | Yes |
 
 ## Game rules
@@ -42,7 +44,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
-| `equipment_ratings` | Decides how a weapon's or a piece of armour's numbers become its damage, absorption and kind of hit. | Weapon damage in tenths, armour absorption, a weapon type's attack number | Yes |
+| `equipment_ratings` | Decides how a weapon's or a piece of armour's numbers become its damage, speed, absorption and kind of hit. | Weapon damage in tenths, swing speed, armour absorption, a weapon type's attack number | Yes |
 | `character_creation` | Decides how abilities are rolled and raised and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls and rises, maximum hit points, mana and moves, practice sessions, skill knowledge, experience per level, starting records, level gains | Partly: `ability_rolls.h`, `experience.h`, `maximum_pools.h`, `practice_sessions.h`, `skill_knowledge.h`, `stat_rise.h` |
 | `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
 | `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |

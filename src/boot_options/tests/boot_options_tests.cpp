@@ -225,7 +225,7 @@ TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)
     EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
     EXPECT_EQ("{\n  \"bank_slots\": 21,\n  \"bank_coin_limit_gold\": 1000,\n"
               "  \"daily_reboot_hour_utc\": 10,\n  \"shape_copy\": 0,\n  \"perf_timer\": 1,\n"
-              "  \"live_lib\": \"\"\n}\n",
+              "  \"background_log\": 0,\n  \"live_lib\": \"\"\n}\n",
         serialize(values));
 }
 
@@ -242,21 +242,23 @@ TEST(BootOptionRules, NamesTheValueUsedWhenALaterDuplicateIsAccepted)
         warnings[2]);
 }
 
-TEST(BootOptionRules, OnlyTheRebootHourWaitsForAReboot)
+TEST(BootOptionRules, OnlyTheRebootHourAndTheBackgroundLogWaitForAReboot)
 {
     for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
         const auto option = static_cast<OptionId>(index);
         const OptionSpec& spec = spec_for(option);
-        EXPECT_EQ(spec.waits_for_reboot, option == OptionId::DAILY_REBOOT_HOUR_UTC) << spec.name;
+        const bool should_wait = option == OptionId::DAILY_REBOOT_HOUR_UTC || option == OptionId::BACKGROUND_LOG;
+        EXPECT_EQ(spec.waits_for_reboot, should_wait) << spec.name;
     }
     EXPECT_FALSE(spec_for(TextOptionId::LIVE_LIB).waits_for_reboot);
 }
 
-TEST(BootOptionRules, ShapeCopyIsOffAndThePerformanceTimerOnByDefault)
+TEST(BootOptionRules, OnlyThePerformanceTimerIsOnByDefault)
 {
     const Values values = defaults();
     EXPECT_EQ(values[OptionId::SHAPE_COPY], 0);
     EXPECT_EQ(values[OptionId::PERF_TIMER], 1);
+    EXPECT_EQ(values[OptionId::BACKGROUND_LOG], 0);
 }
 
 TEST(BootOptionRules, TextOptionDefaultsToEmptyAndRoundTrips)

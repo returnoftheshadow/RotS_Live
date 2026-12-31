@@ -56,6 +56,24 @@ Read the warning above first.
 
 > [!NOTE] The coding port does not maintain backups; treat it as a scratch space for compilation and testing.
 
+## Log Files
+
+- The game log is what the game writes to standard error. The autorun script decides which file it goes to.
+- `lib/last_cmds` holds up to the last 200 lines typed. At boot it becomes `lib/crash_cmds`.
+
+By default the game waits for the disk at every line of both, so a stalled disk freezes the game.
+`gameoptions background_log 1` gives them a thread of their own from the next reboot, and
+`gameoptions background_log 0` goes back.
+
+- Lines keep their order, and each still shows when it was logged.
+- A shutdown, a reboot or a crash writes the waiting lines first. If the disk is stalled, a shutdown or reboot
+  waits up to 60 seconds for it, and a memory crash up to 10. Lines not written by then are lost. Linux itself may
+  keep the old process until the disk answers.
+- `kill -9` loses the lines still waiting.
+- If 4 MB is waiting, new lines are dropped. The log then says how many.
+- Saving players still waits for the disk. So do a few rare error messages that go straight to standard error,
+  such as those about account files. These can also appear before older lines.
+
 ## Restoring Characters (Live Port)
 
 1. Change to the live working directory: `cd /rots/live-default3791`.
