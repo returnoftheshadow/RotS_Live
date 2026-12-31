@@ -12,9 +12,6 @@ inline constexpr int MAX_COEFFICIENT_POINTS = 170;
 // points above MAX_COEFFICIENT_POINTS clamp to MAX_COEFFICIENT_POINTS.
 [[nodiscard]] int square_root_coefficient(int points);
 
-// Returns 200 times the square root of value, rounded down. Precondition: value >= 0.
-[[nodiscard]] int doubled_square_root_coefficient(int value);
-
 // Returns the effective profession coefficient for points in profession for race, before level
 // scaling. May be negative for penalized race and profession combinations.
 [[nodiscard]] int profession_coefficient(int points, int profession, int race);

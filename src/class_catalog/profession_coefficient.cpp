@@ -197,12 +197,6 @@ int square_root_coefficient(int points)
     return SQUARE_ROOT_COEFFICIENTS[static_cast<std::size_t>(clamped_points)];
 }
 
-int doubled_square_root_coefficient(int value)
-{
-    const double root = std::sqrt(value);
-    return static_cast<int>(root * 200.0);
-}
-
 // Applies racial scaling to the base square-root coefficient: two thirds rounded up for Orcs,
 // and minus URUK_MAGE_PENALTY for Uruk-Hai mages.
 int profession_coefficient(int points, int profession, int race)

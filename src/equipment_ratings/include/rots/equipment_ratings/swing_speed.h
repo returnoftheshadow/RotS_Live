@@ -4,7 +4,8 @@
 namespace rots::equipment_ratings {
 
 // Returns a weapon's raw swing speed for a character stat (strength or dexterity), weapon
-// weight (in 1/100 lb), and bulk, or 0 if those inputs produce no swing speed.
+// weight (in 1/100 lb), and bulk, clamped to the int range, or 0 if those inputs produce no
+// swing speed.
 [[nodiscard]] int weapon_swing_speed(int ability, int weight, int bulk);
 
 // Combines a weapon's swing speed with the wielder's base speed cap (null_speed) into the
@@ -21,8 +22,9 @@ struct WieldedWeapon {
     bool two_handed = false;
 };
 
-// Returns the raw swing speed of a weapon as it is held, or 0 if it cannot be swung. Both hands
-// double the strength. With a light weapon, up to bulk 3, high dexterity can make up for strength.
+// Returns the raw swing speed of a weapon as it is held, clamped to the int range, or 0 if it
+// cannot be swung. Both hands double the strength. With a light weapon, up to bulk 3, high
+// dexterity can make up for strength.
 [[nodiscard]] int wielded_swing_speed(const WieldedWeapon& weapon);
 
 // Returns the base speed cap (null_speed) of a wielder with these skills.
