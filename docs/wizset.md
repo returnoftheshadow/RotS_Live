@@ -73,7 +73,7 @@ wizset [file|player|mob] <target> <field> <value>
 | `OB` | PC/NPC | `LEVEL_GRGOD` | `-20..200` | Offensive Bonus modifier. |
 | `damage` | PC/NPC | `LEVEL_GRGOD` | `-20..30` | Flat damage adjustment. |
 | `saving_throw` | PC/NPC | `LEVEL_GRGOD` | `-100..100` | Adjusts general saving throw modifier. |
-| `specialization` | PC/NPC | `LEVEL_GRGOD` | `-100..100` | Calls `SET_SPEC` with the provided integer (used by weapon/spec systems). |
+| `specialization` | PC/NPC | `LEVEL_GRGOD` | `0..19` | Sets the specialization by its number (`player_specs` in `structs.h`; 0 is none), and starts its data fresh, as `specialize` does. No effect on an NPC. |
 | `gold` | PC/NPC | `LEVEL_GOD` | `0..100000000` | Sets carried coin. |
 | `exp` | PC/NPC | `LEVEL_GRGOD` | `0..50000000` | Raw experience total. |
 | `invis` | PC only | `LEVEL_IMPL` (impl or victim) | `0..victim level` | Sets staff invisibility level. Non-impls cannot adjust others. |

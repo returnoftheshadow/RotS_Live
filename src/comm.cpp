@@ -40,6 +40,7 @@
 #include "note_writing.h"
 #include "perf_monitor.h"
 #include "prompt_marker.h"
+#include "program_end.h"
 #include "protocol.h"
 #include "rots/net/rots_net.h"
 #include "script.h"
@@ -201,11 +202,10 @@ bool parse_random_seed_value(
 
 namespace {
 
-// Whether the first `stored_length` bytes of `buffer` end in '\n' or '\r'; false when nothing is
-// stored.
-bool ends_with_newline(const char* buffer, int stored_length)
+// Whether text ends in '\n' or '\r'; false when it is empty.
+bool ends_with_newline(std::string_view text)
 {
-    return stored_length > 0 && ISNEWL(buffer[stored_length - 1]);
+    return !text.empty() && ISNEWL(text.back());
 }
 
 // Resolves peer_address into descriptor->host via reverse DNS (unless nameserver_is_slow),
@@ -452,7 +452,7 @@ void replace_aliases(const char_data* ch, char* line);
 namespace {
 
 // Returns true for connection states whose input is a secret (password or reset code)
-// that must not be recorded in command history or echoed to snoops.
+// that must not be echoed to snoops.
 bool is_secret_input_state(int connection_state)
 {
     switch (connection_state) {
@@ -472,6 +472,9 @@ bool is_secret_input_state(int connection_state)
     case CON_ACCTVERIFY:
     case CON_DELCNF1:
     case CON_ACCTDELCNF1:
+    case CON_ACCTFORGOTCODE:
+    case CON_ACCTFORGOTNEW:
+    case CON_ACCTFORGOTCNF:
         return true;
     default:
         return false;
@@ -486,21 +489,9 @@ char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", 
 
 void sigsegv_handler(int sig)
 {
-    const bool has_second_thread = background_log_thread_runs();
-    if (has_second_thread) {
-        // The restart script waits for this program to end. The limit leaves as much time for the
-        // report as finish_background_log_in_signal_handler() takes for the log.
-        limit_crash_time(std::chrono::seconds(10));
-        finish_background_log_in_signal_handler();
-    }
-
+    begin_crash(CrashWork::REPORT);
     crash_report::write(sig);
-    if (has_second_thread) {
-        // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
-        // second thread, malloc() takes a lock that this thread then still holds.
-        std::_Exit(1);
-    }
-    exit(1);
+    end_crashed_program(1);
 }
 
 /* *********************************************************************
@@ -538,7 +529,9 @@ void run_the_game(GameRunSettings settings)
     // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
-    if (game_boot_options.running(rots::boot_options::OptionId::BACKGROUND_LOG) != 0) {
+    set_log_write_timer(&perf_log_write_timer());
+    if (game_boot_options.running(rots::boot_options::OptionId::BACKGROUND_LOG) != 0
+        && prepare_for_background_threads()) {
         start_background_log();
     }
     log("Entering game loop.");
@@ -947,21 +940,25 @@ void msdp_update()
     }
 }
 
-// Closes pre-login descriptors (those without a char_data) idle longer than 15 minutes.
+// Closes connections outside the game that have sent nothing for 15 minutes. Having a character does
+// not mean being in the game: a connection gets one with its first line at the login prompt.
 void check_pre_login_idle()
 {
-    const int PRE_LOGIN_IDLE_TIMEOUT = 15 * 60; /* seconds; covers name/password/menu entry only --
-                                                     logged-in players are handled by check_idling() */
+    constexpr int PRE_LOGIN_IDLE_MINUTES = 15;
+    const std::string notice = "\n\rNo input for " + std::to_string(PRE_LOGIN_IDLE_MINUTES)
+        + " minutes. Closing the connection.\n\r";
     descriptor_data *point, *next_point;
 
     for (point = descriptor_list; point; point = next_point) {
         next_point = point->next;
 
-        if (point->character) {
-            continue; /* has a char_data -- check_idling() covers this one */
+        if (point->connected == CON_PLYNG || point->connected == CON_LINKLS) {
+            continue; // check_idling() covers players in the game.
         }
 
-        if (time(0) - point->last_input_time > PRE_LOGIN_IDLE_TIMEOUT) {
+        if (time(0) - point->last_input_time > PRE_LOGIN_IDLE_MINUTES * 60) {
+            // Tried once: a connection that cannot take it is closed all the same.
+            write_to_descriptor(point->descriptor, notice.c_str());
             close_socket(point);
         }
     }
@@ -1137,6 +1134,16 @@ static void read_typed_input(const fd_set& input_set)
     }
 }
 
+// Whether the lines typed on connection go to a text its character is writing. An immortal inside a
+// mob has only the text itself to tell: the number of PLR_WRITING is MOB_NOBASH on a mob.
+static bool is_writing(const descriptor_data& connection)
+{
+    if (IS_NPC(connection.character)) {
+        return connection.str != nullptr;
+    }
+    return PLR_FLAGGED(connection.character, PLR_WRITING);
+}
+
 /* Runs one typed line per connection: a command in the game, or an answer to the login menus.
  * A character still waiting on a delayed action keeps their input queued. A line typed at the
  * account email prompt is offered to <entry_policy> before the login menus read it. */
@@ -1149,6 +1156,7 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
     for (point = descriptor_list; point; point = next_to_process) {
         next_to_process = point->next;
         if (point->descriptor) {
+            stop_ignoring_input_after_burst(*point);
             if (point->character)
                 tmpflag = (!IS_AFFECTED(point->character, AFF_WAITING));
             else
@@ -1170,13 +1178,10 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     point->character->delay.wait_value = 1;
                     point->character->specials.timer = 0;
                 }
-                if (point->character && IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
+                if (point->character && is_writing(*point)) {
                     // PLR_WRITING is saved with a player; after a fresh load no text is being
-                    // edited, so clear it. On a mob the bit is MOB_NOBASH and is left alone.
-                    // Bug: for a mob with MOB_NOBASH, string_add ignores the line (no d->str)
-                    // and the check below skips command_interpreter, so every command typed
-                    // through it is lost.
-                    if (!point->str && !IS_NPC(point->character))
+                    // edited, so clear it.
+                    if (!point->str)
                         REMOVE_BIT(PLR_FLAGS(point->character), PLR_MAILING | PLR_WRITING);
                     else
                         string_add(point, comm);
@@ -1187,7 +1192,7 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     if (point->showstr_point) {
                         show_string(point, comm);
                     } else {
-                        if (!IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
+                        if (!is_writing(*point)) {
                             replace_aliases(point->character, comm);
                             command_interpreter(point->character, comm, 0);
                         }
@@ -1307,7 +1312,7 @@ static void send_prompts()
     for (point = descriptor_list; point; point = point->next)
         if (point->prompt_mode && point->descriptor) {
             if (point->character) {
-                tmp = (IS_SET(PLR_FLAGS(point->character), PLR_WRITING));
+                tmp = is_writing(*point);
             } else {
                 tmp = !(point->connected);
             }
@@ -1517,6 +1522,7 @@ int get_from_q(struct txt_q* queue, char* dest)
     tmp = queue->head;
     strcpy(dest, queue->head->text);
     queue->head = queue->head->next;
+    --queue->line_count;
 
     //   RELEASE(tmp->text);
     //   RELEASE(tmp);
@@ -1639,6 +1645,32 @@ void write_to_q(char* txt, struct txt_q* queue)
         queue->tail = pnew;
         pnew->next = NULL;
     }
+    ++queue->line_count;
+}
+
+void clear_queue_after(txt_q& queue, int lines_to_keep)
+{
+    txt_block** link = &queue.head;
+    queue.tail = nullptr;
+    for (int line = 0; line < lines_to_keep && *link != nullptr; ++line) {
+        queue.tail = *link;
+        link = &(*link)->next;
+    }
+    while (*link != nullptr) {
+        txt_block* removed_line = *link;
+        *link = removed_line->next;
+        put_to_txt_block_pool(removed_line);
+        --queue.line_count;
+    }
+}
+
+void stop_ignoring_input_after_burst(descriptor_data& connection)
+{
+    if (connection.burst_lines_last_pulse + connection.burst_lines_this_pulse < BURST_LINES_IN_TWO_PULSES) {
+        connection.ignoring_burst = false;
+    }
+    connection.burst_lines_last_pulse = connection.burst_lines_this_pulse;
+    connection.burst_lines_this_pulse = 0;
 }
 
 // Returns any large_outbuf to bufpool and drains d->input before closing a connection.
@@ -1794,6 +1826,7 @@ SocketType pnew_descriptor(SocketType s)
     pnewd->prompt_mode = 0;
     pnewd->bare_prompt_pending = false;
     *pnewd->buf = '\0';
+    pnewd->skipping_long_line = false;
     pnewd->str = 0;
     pnewd->str_limit = 0;
     pnewd->showstr_head = 0;
@@ -1804,6 +1837,10 @@ SocketType pnew_descriptor(SocketType s)
     pnewd->bufspace = SMALL_BUFSIZE - 1;
     pnewd->large_outbuf = NULL;
     pnewd->input.head = NULL;
+    pnewd->input.line_count = 0;
+    pnewd->ignoring_burst = false;
+    pnewd->burst_lines_this_pulse = 0;
+    pnewd->burst_lines_last_pulse = 0;
     pnewd->next = descriptor_list;
     pnewd->character = 0;
     pnewd->original = 0;
@@ -2035,8 +2072,15 @@ void break_spell(struct char_data* ch)
     //  }
 }
 
+namespace {
+
+// The longest line that is kept; the rest of a longer one is dropped.
+constexpr std::size_t LONGEST_KEPT_LINE = MAX_INPUT_LENGTH - 2;
+
+constexpr std::string_view LINE_ENDINGS = "\r\n";
+
 // The line last_cmds keeps of something typed. A switched immortal's name is the mob's, of any length.
-static std::string last_command_line(SocketType connection, const char* name, const char* typed)
+std::string last_command_line(SocketType connection, const char* name, const char* typed)
 {
     constexpr int CONNECTION_WIDTH = 3;
     constexpr int NAME_WIDTH = 16;
@@ -2048,15 +2092,193 @@ static std::string last_command_line(SocketType connection, const char* name, co
 
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
-// Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues
-// complete lines into t->input with backspace, !/^ history, command logging, and snooping.
-// Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF or read error.
-int process_input(struct descriptor_data* t)
+
+// Copies typed to line, which holds MAX_INPUT_LENGTH + 2 characters, as the game keeps it:
+// backspaces applied, characters that cannot be shown left out and '$' doubled for act(). Returns
+// true when typed is too long and its rest was dropped.
+bool copy_typed_line(std::string_view typed, char* line)
 {
-    int sofar, thisround, begin, squelch, i, k, flag, failed_subst = 0;
+    std::size_t length = 0;
+    for (const char character : typed) {
+        if (length >= LONGEST_KEPT_LINE) {
+            line[length] = '\0';
+            return true;
+        }
+        if (character == '\b' || static_cast<unsigned char>(character) == 177) {
+            if (length > 0 && line[--length] == '$') {
+                --length;
+            }
+        } else if (isascii(unaccent(character)) && isprint(unaccent(character))) {
+            line[length] = character;
+            if (character == '$') {
+                line[++length] = '$';
+            }
+            ++length;
+        }
+    }
+    line[length] = '\0';
+    return false;
+}
+
+// Acts on too many lines waiting in t->input. In the game all but the next few are cleared, the
+// player is told, and the rest of the burst is ignored. Before the game the connection has to
+// close: returns false after telling the player so.
+bool limit_waiting_lines(descriptor_data* t)
+{
+    if (t->connected != CON_PLYNG && t->input.line_count >= MAX_LINES_WAITING_BEFORE_GAME) {
+        log(("Too many lines waiting before the game, closing the connection from "
+            + std::string(t->host))
+                .c_str());
+        write_to_descriptor(t->descriptor, "Too many lines waiting. Closing the connection.\n\r");
+        return false;
+    }
+    if (t->input.line_count > MAX_LINES_WAITING_IN_GAME) {
+        clear_queue_after(t->input, LINES_KEPT_WHEN_CLEARED);
+        t->ignoring_burst = true;
+        // The pulse that clears counts as part of the burst, however it was split.
+        t->burst_lines_this_pulse = BURST_LINES_IN_TWO_PULSES;
+        const std::string notice = "More than " + std::to_string(MAX_LINES_WAITING_IN_GAME)
+            + " commands waiting: most cleared. Pause before typing more.\n\r";
+        SEND_TO_Q(notice.c_str(), t);
+    }
+    return true;
+}
+
+// Queues typed, one line without its Enter, into t->input with !/^ history in the game, command
+// logging and snooping. was_cut says the line filled the buffer before its Enter arrived. Returns
+// false when the caller must close the connection: a write error, or too many lines waiting
+// before the game.
+bool take_typed_line(descriptor_data* t, std::string_view typed, bool was_cut)
+{
     char* tmp = process_input_tmp;
     char* buffer = process_input_buffer;
+    const bool is_too_long = copy_typed_line(typed, tmp) || was_cut;
 
+    /* is this a blank line? are they casting? end the cast if so */
+    if ((*tmp == 0) && (STATE(t) == CON_PLYNG) && IS_AFFECTED(t->character, AFF_WAITWHEEL))
+        break_spell(t->character);
+
+    /* they entered a command, no? so we update their last_input_time */
+    t->last_input_time = time(0);
+
+    const bool secret_input = is_secret_input_state(t->connected);
+    // After too many waiting lines were cleared, the rest of them must not run: a character
+    // on a long route is no longer where those steps expect them to be.
+    const bool ignored = t->ignoring_burst;
+    if (ignored) {
+        ++t->burst_lines_this_pulse;
+    }
+    // Outside the game a line may be a password, even at a prompt that does not ask for one
+    // when a client sends its whole login at once.
+    const bool uses_history = t->connected == CON_PLYNG && !ignored;
+    bool correction_refused = false;
+
+    /* if they input !, then we repeat the last input */
+    if (uses_history && *tmp == '!')
+        strcpy(tmp, t->last_input);
+    else if (uses_history && *tmp == '^') {
+        correction_refused = perform_subst(t, t->last_input, tmp) != 0;
+        if (!correction_refused) {
+            strcpy(t->last_input, tmp);
+        }
+    } else if (uses_history && *tmp > ' ')
+        strcpy(t->last_input, tmp);
+
+    // COMMAND LOG
+    if (iCommands == 200) {
+        start_last_commands_over();
+        iCommands = 0;
+    }
+
+    if ((t->connected == CON_PLYNG) && (t->character) && !ignored) {
+        write_last_command(last_command_line(t->descriptor, GET_NAME(t->character), tmp));
+    }
+
+    if (!ignored) {
+        iCommands++;
+    }
+
+    if (!correction_refused && !ignored) {
+        write_to_q(tmp, &t->input);
+        if (!limit_waiting_lines(t)) {
+            return false;
+        }
+    }
+
+    if (t->snoop.snoop_by && !secret_input && !ignored) {
+        SEND_TO_Q("% ", t->snoop.snoop_by->desc);
+        SEND_TO_Q(tmp, t->snoop.snoop_by->desc);
+        SEND_TO_Q("\n\r", t->snoop.snoop_by->desc);
+    }
+
+    if (is_too_long) {
+        if (t->connected == CON_PLYNG) {
+            sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
+        } else {
+            // The line may be a password: do not show it.
+            strcpy(buffer, "Line too long.\n\r");
+        }
+        int trunc_wtd_result = ignored ? 0 : write_to_descriptor(t->descriptor, buffer);
+        if (trunc_wtd_result == -1)
+            return false;
+        /* trunc_wtd_result == -2: momentary EAGAIN on this one-off notice.
+           Nothing buffered to preserve here (unlike process_output()'s
+           t->output), so just drop the notice and keep processing --
+           EAGAIN must not disconnect the player. */
+    }
+    return true;
+}
+
+// Takes text that has just been read: queues each line it finishes, in order, and keeps the
+// unfinished one at its end in t->buf. A line too long for t->buf is cut, and dropped up to its
+// Enter however much later that arrives. Sets took_line when a line arrived. Returns false when
+// the caller must close the connection.
+bool take_typed_text(descriptor_data* t, std::string_view text, bool& took_line)
+{
+    while (!text.empty()) {
+        const std::size_t line_end = text.find_first_of(LINE_ENDINGS);
+        const bool has_end = line_end != std::string_view::npos;
+        if (t->skipping_long_line) {
+            if (!has_end) {
+                return true;
+            }
+            t->skipping_long_line = false;
+        } else {
+            const std::string_view arrived = text.substr(0, line_end);
+            const std::size_t waiting_length = strlen(t->buf);
+            const std::size_t added_length = std::min(arrived.size(), sizeof(t->buf) - 1 - waiting_length);
+            const bool was_cut = added_length < arrived.size();
+            memcpy(t->buf + waiting_length, arrived.data(), added_length);
+            t->buf[waiting_length + added_length] = '\0';
+            if (!has_end && !was_cut) {
+                return true;
+            }
+
+            took_line = true;
+            if (!take_typed_line(t, t->buf, was_cut)) {
+                return false;
+            }
+            t->buf[0] = '\0';
+            if (!has_end) {
+                t->skipping_long_line = true;
+                return true;
+            }
+        }
+        // Blank lines right behind a line go with it.
+        text.remove_prefix(std::min(text.find_first_not_of(LINE_ENDINGS, line_end), text.size()));
+    }
+    return true;
+}
+
+} // namespace
+
+// Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues each
+// complete line into t->input as it arrives (take_typed_line()).
+// Returns 1 if a line arrived, even one that was refused or ignored, 0 if none was finished yet, and
+// -1 on EOF, read error or too many lines waiting before the game, when the caller closes the
+// connection.
+int process_input(struct descriptor_data* t)
+{
     if (!t->descriptor)
         return (0);
 
@@ -2064,199 +2286,81 @@ int process_input(struct descriptor_data* t)
     if (proxy_header_result <= 0)
         return proxy_header_result;
 
-    sofar = flag = 0;
-    begin = strlen(t->buf);
-
-    /* Read in some stuff */
-    int read_iterations = 0;
-    const int MAX_READ_ITERATIONS_PER_CALL = 8; /* ~16KB/call at 2048 bytes/iteration --
-                                                   caps how long one connection can
-                                                   monopolize a single pulse when it
-                                                   keeps sending data with no newline */
-    do {
+    // ~16KB a call at 2048 bytes a read: caps how long one connection can monopolize a single pulse
+    // when it keeps sending data with no newline.
+    constexpr int MAX_READS_PER_CALL = 8;
+    bool took_line = false;
+    for (int read_count = 0; read_count < MAX_READS_PER_CALL; ++read_count) {
         char inbuf[MAX_PROTOCOL_BUFFER];
-        thisround = rots_net::read_socket(t->descriptor, inbuf, sizeof(inbuf));
-        if (thisround > 0) {
-            /* Filter out telnet/MSDP negotiation if protocol is active */
-            if (t->pProtocol) {
-                char filtered[MAX_STRING_LENGTH];
-                filtered[0] = '\0';
-                const std::string_view read_bytes(inbuf, static_cast<std::size_t>(thisround));
-                ProtocolInput(t, read_bytes, filtered);
-
-                int add = (int)strlen(filtered);
-                int room = MAX_STRING_LENGTH - (begin + sofar) - 1;
-                if (add > room)
-                    add = room;
-                if (add > 0) {
-                    memcpy(t->buf + begin + sofar, filtered, add);
-                    sofar += add;
-                    *(t->buf + begin + sofar) = 0;
-                }
-            } else {
-                /* No protocol yet; append raw bytes (clamped) */
-                int room = MAX_STRING_LENGTH - (begin + sofar) - 1;
-                int add = thisround;
-                if (add > room)
-                    add = room;
-                if (add > 0) {
-                    memcpy(t->buf + begin + sofar, inbuf, add);
-                    sofar += add;
-                    *(t->buf + begin + sofar) = 0;
-                }
-            }
-        } else {
-            if (thisround < 0) {
-                const int read_error = rots_net::last_error();
-                if (!rots_net::error_is_would_block(read_error)) {
-                    write_error_to_server_log("Read1 - ERROR");
-                    return (-1);
-                } else
-                    break;
-            } else {
-                log("EOF encountered on socket read.");
+        const int bytes_read = rots_net::read_socket(t->descriptor, inbuf, sizeof(inbuf));
+        if (bytes_read < 0) {
+            if (!rots_net::error_is_would_block(rots_net::last_error())) {
+                write_error_to_server_log("Read1 - ERROR");
                 return (-1);
             }
+            break;
         }
-    } while (!ends_with_newline(t->buf, begin + sofar) && ++read_iterations < MAX_READ_ITERATIONS_PER_CALL);
+        if (bytes_read == 0) {
+            log("EOF encountered on socket read.");
+            return (-1);
+        }
+
+        // Filter out telnet/MSDP negotiation if protocol is active; without it, take the raw bytes.
+        const std::string_view read_bytes(inbuf, static_cast<std::size_t>(bytes_read));
+        std::string_view typed = read_bytes.substr(0, read_bytes.find('\0'));
+        char filtered[MAX_STRING_LENGTH];
+        if (t->pProtocol) {
+            filtered[0] = '\0';
+            ProtocolInput(t, read_bytes, filtered);
+            typed = filtered;
+        }
+
+        if (!take_typed_text(t, typed, took_line)) {
+            return -1;
+        }
+        if (ends_with_newline(typed)) {
+            break;
+        }
+    }
 
     if (t->character)
         t->character->specials.timer = 0;
 
-    *(t->buf + begin + sofar) = 0;
-
-    // Return without processing if no newline has arrived yet.
-    for (i = begin; !ISNEWL(*(t->buf + i)); i++)
-        if (!*(t->buf + i))
-            return (0);
-
-    // Extract complete lines from t->buf. Note: the find-end loop below also consumes blank
-    // lines that directly follow a line.
-    for (i = 0, k = 0; *(t->buf + i);) {
-        if (!ISNEWL(*(t->buf + i)) && !(flag = (k >= (MAX_INPUT_LENGTH - 2))))
-            /* is this a backspace? */
-            if ((*(t->buf + i) == '\b') || ((unsigned char)*(t->buf + i) == 177))
-                if (k) { /* more than one char ? */
-                    if (*(tmp + --k) == '$')
-                        k--;
-                    i++;
-                } else
-                    i++; /* no or just one char.. Skip backsp */
-            else if (isascii(unaccent(*(t->buf + i))) && isprint(unaccent(*(t->buf + i)))) {
-                /* trans char, double for '$' (printf)	*/
-                if ((*(tmp + k) = *(t->buf + i)) == '$')
-                    *(tmp + ++k) = '$';
-                k++;
-                i++;
-            } else
-                i++;
-        else { /* the char pointed to IS a newline, or we've overflowed */
-            *(tmp + k) = 0;
-            /* is this a blank line? are they casting? end the cast if so */
-            if ((*tmp == 0) && (STATE(t) == CON_PLYNG) && IS_AFFECTED(t->character, AFF_WAITWHEEL))
-                break_spell(t->character);
-
-            /* they entered a command, no? so we update their last_input_time */
-            t->last_input_time = time(0);
-
-            const bool secret_input = is_secret_input_state(t->connected);
-
-            /* if they input !, then we repeat the last input */
-            if (!secret_input && *tmp == '!')
-                strcpy(tmp, t->last_input);
-            else if (!secret_input && *tmp == '^') {
-                if (!(failed_subst = perform_subst(t, t->last_input, tmp)))
-                    strcpy(t->last_input, tmp);
-            } else if (!secret_input && *tmp > ' ')
-                strcpy(t->last_input, tmp);
-
-            // COMMAND LOG
-            if (iCommands == 200) {
-                start_last_commands_over();
-                iCommands = 0;
-            }
-
-            if ((t->connected == CON_PLYNG) && (t->character)) {
-                write_last_command(last_command_line(t->descriptor, GET_NAME(t->character), tmp));
-            }
-
-            iCommands++;
-
-            if (!failed_subst)
-                write_to_q(tmp, &t->input);
-
-            if (t->snoop.snoop_by && !secret_input) {
-                SEND_TO_Q("% ", t->snoop.snoop_by->desc);
-                SEND_TO_Q(tmp, t->snoop.snoop_by->desc);
-                SEND_TO_Q("\n\r", t->snoop.snoop_by->desc);
-            }
-
-            if (flag) {
-                sprintf(buffer, "Line too long.  Truncated to:\n\r%s\n\r", tmp);
-                int trunc_wtd_result = write_to_descriptor(t->descriptor, buffer);
-                if (trunc_wtd_result == -1)
-                    return (-1);
-                /* trunc_wtd_result == -2: momentary EAGAIN on this one-off notice.
-                   Nothing buffered to preserve here (unlike process_output()'s
-                   t->output), so just drop the notice and keep processing --
-                   EAGAIN must not disconnect the player. */
-
-                // Bug: when the overflow is an unfinished tail with no newline after it, this
-                // loop passes the terminating NUL (ISNEWL('\0') is false) and scans stale
-                // t->buf bytes, possibly past the end of t->buf; the squelch below then copies
-                // that text back in as input.
-                /* skip the rest of the line */
-                for (; !ISNEWL(*(t->buf + i)); i++)
-                    ;
-            }
-
-            /* find end of entry */
-            for (; ISNEWL(*(t->buf + i)); i++)
-                ;
-
-            /* squelch the entry from the buffer */
-            for (squelch = 0;; squelch++)
-                if ((*(t->buf + squelch) = *(t->buf + i + squelch)) == '\0')
-                    break;
-            k = 0;
-            i = 0;
-        }
-    }
-    return 1;
+    return took_line ? 1 : 0;
 }
 
-char perform_subst_pnew[MAX_INPUT_LENGTH + 5];
-
-// Applies a ^old^new history substitution to orig and writes the result into subst.
-// Returns 0 on success, 1 on invalid pattern.
-// Bug: builds into perform_subst_pnew[MAX_INPUT_LENGTH + 5] and copies to subst without
-// checking length against MAX_INPUT_LENGTH.
+// Applies the ^old^new correction in subst to orig, the previous line, and writes the corrected
+// line back into subst. Returns 0 on success. Returns 1, after telling the player why, when the
+// correction has no second '^', orig does not hold the old text, or the corrected line would not
+// fit descriptor_data::last_input, where the caller stores it.
 int perform_subst(struct descriptor_data* t, char* orig, char* subst)
 {
-    char* pnew = perform_subst_pnew;
+    const std::string_view previous_line(orig);
+    const std::string_view correction = std::string_view(subst).substr(1);
 
-    char *first, *second, *strpos;
-
-    first = subst + 1;
-    if (!(second = strchr(first, '^'))) {
+    const std::size_t separator_position = correction.find('^');
+    if (separator_position == std::string_view::npos) {
         SEND_TO_Q("Invalid substitution.\n\r", t);
         return 1;
     }
 
-    *(second++) = '\0';
+    const std::string_view old_text = correction.substr(0, separator_position);
+    const std::string_view new_text = correction.substr(separator_position + 1);
 
-    if (!(strpos = strstr(orig, first))) {
+    const std::size_t match_position = previous_line.find(old_text);
+    if (match_position == std::string_view::npos) {
         SEND_TO_Q("Invalid substitution.\n\r", t);
         return 1;
     }
 
-    strncpy(pnew, orig, (strpos - orig));
-    pnew[(strpos - orig)] = '\0';
-    strcat(pnew, second);
-    if (((strpos - orig) + strlen(first)) < strlen(orig))
-        strcat(pnew, strpos + strlen(first));
-    strcpy(subst, pnew);
+    std::string corrected_line(previous_line);
+    corrected_line.replace(match_position, old_text.size(), new_text);
+    if (corrected_line.size() >= sizeof(t->last_input)) {
+        SEND_TO_Q("That would make the line too long.\n\r", t);
+        return 1;
+    }
 
+    strcpy(subst, corrected_line.c_str());
     return 0;
 }
 
@@ -2265,10 +2369,32 @@ void close_sockets(SocketType s)
 {
     log("Closing all sockets.");
     while (descriptor_list) {
+        // close_socket() frees the character of a connection it finds link-dead, and this one is
+        // still in a room with others.
+        if (descriptor_list->connected == CON_LINKLS && descriptor_list->character != nullptr) {
+            descriptor_list->character->desc = nullptr;
+            descriptor_list->character = nullptr;
+        }
         close_socket(descriptor_list);
     }
 
     rots_net::close_socket(s);
+}
+
+void end_snoops(descriptor_data& connection)
+{
+    const char_data* snooped = connection.snoop.snooping;
+    if (snooped != nullptr && snooped->desc != nullptr && snooped->desc->snoop.snoop_by == connection.character) {
+        snooped->desc->snoop.snoop_by = nullptr;
+    }
+    connection.snoop.snooping = nullptr;
+
+    char_data* snooper = connection.snoop.snoop_by;
+    if (snooper != nullptr && snooper->desc != nullptr && snooper->desc->snoop.snooping == connection.character) {
+        send_to_char("Your victim is no longer among us.\n\r", snooper);
+        snooper->desc->snoop.snooping = nullptr;
+    }
+    connection.snoop.snoop_by = nullptr;
 }
 
 void close_socket(descriptor_data* conn_descriptor, int drop_all)
@@ -2304,18 +2430,7 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
         --maxdesc;
     }
 
-    // Clear snoop links.
-    // Bug: dereferences snooping->desc and snoop_by->desc without checking for null.
-    if (conn_descriptor->snoop.snooping) {
-        conn_descriptor->snoop.snooping->desc->snoop.snoop_by = 0;
-        // A link-dead connection is closed a second time, when its player returns.
-        conn_descriptor->snoop.snooping = nullptr;
-    }
-    if (conn_descriptor->snoop.snoop_by) {
-        send_to_char("Your victim is no longer among us.\n\r", conn_descriptor->snoop.snoop_by);
-        conn_descriptor->snoop.snoop_by->desc->snoop.snooping = 0;
-        conn_descriptor->snoop.snoop_by = nullptr;
-    }
+    end_snoops(*conn_descriptor);
 
     if (conn_descriptor->character) {
         if (conn_descriptor->connected == CON_PLYNG) {
@@ -2340,6 +2455,7 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(conn_descriptor->character)),
                 TRUE);
             free_char(conn_descriptor->character);
+            conn_descriptor->character = nullptr;
             drop_all = 1;
         }
     } else {
@@ -2348,6 +2464,10 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
     }
 
     if ((conn_descriptor->connected != CON_LINKLS) || drop_all) {
+        // A character who stays in the game must not go on using the freed connection.
+        if (conn_descriptor->character && conn_descriptor->character->desc == conn_descriptor) {
+            conn_descriptor->character->desc = nullptr;
+        }
         //    mudlog("Detaching descriptor.", NRM, LEVEL_IMPL, TRUE);
         if (next_to_process == conn_descriptor) /* to avoid crashing the process loop */
             next_to_process = next_to_process->next;

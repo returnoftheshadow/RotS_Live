@@ -8,6 +8,7 @@
 #include "../handler.h"
 #include "../interpre.h"
 #include "../server_log.h"
+#include "rots/log_writer/log_destination.h"
 #include "rots/clocks/system_clock.h"
 #include "rots/pulse_timing/perf_stats.h"
 #include "../structs.h"
@@ -98,10 +99,12 @@ protected:
         fake_wall = FIVE_IN_THE_MORNING;
         perf_set_clock_for_tests(&FAKE_CLOCK);
         perf_reset_for_tests();
+        set_log_write_timer(&perf_log_write_timer()); // As the running game does.
     }
 
     void TearDown() override
     {
+        set_log_write_timer(nullptr);
         perf_reset_for_tests();
         perf_set_clock_for_tests(nullptr);
         perf_set_history_path_for_tests(nullptr);
@@ -2139,6 +2142,18 @@ TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
     perf_finish();
 
     EXPECT_GE(std::stod(column("log_write_worst_ms", 1)), 20.0);
+}
+
+TEST_F(PerfMonitor, AWriteTheGameWaitsForIsChargedToThePulse)
+{
+    // Each reading of the clock moves it, so a timed write takes one step.
+    const std::string logged = slow_pulse_with(PerfStep::ZONES, [] {
+        fake_steady_step_us = 200 * MS;
+        write_server_log("one\n");
+        fake_steady_step_us = 0;
+    });
+
+    EXPECT_NE(logged.find("log writes 200ms;"), std::string::npos) << logged;
 }
 
 TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)

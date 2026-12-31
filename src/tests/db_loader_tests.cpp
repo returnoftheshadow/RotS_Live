@@ -1,6 +1,7 @@
 #include "../account_cache.h"
 #include "../account_errors.h"
 #include "../account_index.h"
+#include "../account_interrupted_changes.h"
 #include "../account_management.h"
 #include "rots/account_domain/identity_rules.h"
 #include "rots/text_formatting/ascii.h"
@@ -73,8 +74,9 @@ int is_ok(char_data* keeper, char_data* customer, int shop_number);
 int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
+void build_directory(const char* TheDir);
 extern long top_idnum;
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 ACMD(do_alias);
@@ -1261,6 +1263,173 @@ TEST_F(DbLoader, BuildPlayerIndexIncludesLegacyAndAccountNativeCharacters)
     EXPECT_EQ(loaded_character.player_index, 1);
 }
 
+namespace {
+
+// One account whose character legolas, with player ID 222, is kept in account storage, and the
+// folders old player files are kept in.
+class LeftoverFilesAtBoot : public DbLoader {
+protected:
+    void SetUp() override
+    {
+        DbLoader::SetUp();
+        for (const char* folder : { "players/A-E", "players/F-J", "players/K-O", "players/P-T", "players/U-Z", "accounts" }) {
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            ASSERT_FALSE(error) << error.message();
+        }
+        ASSERT_NO_FATAL_FAILURE(create_account_with_legolas("alpha-admin", "player@example.com"));
+        account_errors::clear();
+    }
+
+    void TearDown() override
+    {
+        account_errors::clear();
+        DbLoader::TearDown();
+    }
+
+    static void create_account_with_legolas(const std::string& account_name, const std::string& email)
+    {
+        std::string error_message;
+        ASSERT_TRUE(account::create_account(".", account_name, email, "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
+        ASSERT_TRUE(account::admin_link_character(".", account_name, "legolas", 1700010102, nullptr, &error_message)) << error_message;
+        char_file_u legolas = make_stored_character("legolas");
+        legolas.level = 25;
+        legolas.specials2.idnum = 222;
+        ASSERT_TRUE(account::write_account_character_file(".", account_name, legolas, &error_message)) << error_message;
+    }
+
+    // Checks that the index holds legolas once, read from his account.
+    static void expect_legolas_from_his_account()
+    {
+        ASSERT_EQ(top_of_p_table, 0);
+        EXPECT_STREQ(player_table[0].name, "legolas");
+        EXPECT_EQ(player_table[0].idnum, 222);
+        EXPECT_EQ(player_table[0].level, 25);
+        EXPECT_NE(std::string(player_table[0].ch_file).find("legolas.character.json"), std::string::npos)
+            << player_table[0].ch_file;
+    }
+
+    // The one problem the boot reported to staff.
+    static std::string reported_problem()
+    {
+        const std::vector<account_errors::Entry> reported = account_errors::recent(10);
+        EXPECT_EQ(reported.size(), 1u);
+        return reported.empty() ? "" : reported.front().character + ": " + reported.front().reason;
+    }
+
+    // The test's own directory, the working directory while it runs.
+    rots_tests::TemporaryWorkingDirectory working_directory;
+    // An empty player index, put back as it was afterwards.
+    ScopedPlayerTableReset player_table_reset;
+};
+
+} // namespace
+
+TEST_F(LeftoverFilesAtBoot, AnOldFileOfTheSameCharacterDoesNotStopTheBoot)
+{
+    const std::string old_file = "players/K-O/legolas.20.2.222.1700010000.0";
+    write_file(old_file, "old");
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("legolas: Old player file '" + old_file + "' is a second copy of this character."), std::string::npos)
+        << reported_problem();
+    EXPECT_EQ(read_file_contents(old_file), "old") << "the old file is staff's to deal with";
+}
+
+TEST_F(LeftoverFilesAtBoot, AnOldFileWithAnotherPlayerIdDoesNotStopTheBoot)
+{
+    const std::string old_file = "players/K-O/legolas.20.2.111.1700010000.0";
+    write_file(old_file, "old");
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("has player ID 111, not 222: it may be someone else's character."), std::string::npos)
+        << reported_problem();
+    EXPECT_EQ(read_file_contents(old_file), "old") << "the old file is staff's to deal with";
+}
+
+TEST_F(LeftoverFilesAtBoot, OfTwoOldFilesTheNewerIsUsed)
+{
+    const std::string older_file = "players/A-E/aragorn.30.2.333.1700010000.0";
+    const std::string newer_file = "players/A-E/aragorn.20.2.333.1700020000.0";
+    // The folder can list them in the order they were written or the other way round.
+    for (const bool older_first : { true, false }) {
+        SCOPED_TRACE(older_first);
+        std::remove(older_file.c_str());
+        std::remove(newer_file.c_str());
+        write_file(older_first ? older_file : newer_file, "first");
+        write_file(older_first ? newer_file : older_file, "second");
+        const ScopedPlayerTableReset empty_index;
+        account_errors::clear();
+
+        build_directory("players/A-E/");
+
+        ASSERT_EQ(top_of_p_table, 0);
+        EXPECT_EQ(player_table[0].ch_file, newer_file);
+        EXPECT_EQ(player_table[0].level, 20);
+        EXPECT_NE(reported_problem().find(std::filesystem::path(newer_file).filename().string() + "' is used."), std::string::npos)
+            << reported_problem();
+        EXPECT_EQ(read_file_contents(older_file), older_first ? "first" : "second");
+    }
+}
+
+TEST_F(LeftoverFilesAtBoot, ARefusedDeletionKeepsAnEarlierCharactersArchive)
+{
+    build_player_index();
+    ASSERT_EQ(top_of_p_table, 0);
+    write_file("players/K-O/legolas.20.2.222.1700010000.0", "old");
+    std::filesystem::create_directory("players/ZZZ");
+    write_file("players/ZZZ/legolas", "an earlier legolas");
+
+    EXPECT_FALSE(delete_player_character_by_index(0));
+
+    EXPECT_EQ(read_file_contents("players/ZZZ/legolas"), "an earlier legolas");
+    expect_legolas_from_his_account();
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterInTwoAccountsStillStopsTheBoot)
+{
+    // Written straight to disk, because linking him to a second account is refused.
+    const std::string second_account = rots_tests::plant_account_record_with_unvalidated_email(
+        ".", "beta-admin", "other@example.com", { "legolas" });
+    rots_tests::plant_account_character_file(second_account, make_stored_character("legolas"));
+
+    EXPECT_EXIT(build_player_index(), ::testing::ExitedWithCode(1), "Duplicate character 'legolas' found in both an earlier account and account");
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterWhoseRenameWasCutOffIsPlayableAgain)
+{
+    account::AccountData account_data;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file(".", "alpha-admin", &account_data, &error_message)) << error_message;
+    ASSERT_TRUE(account::record_rename_started(".", account_data, "legolas", "gimli", &error_message)) << error_message;
+    std::error_code error;
+    std::filesystem::rename(account::account_character_player_path(".", "alpha-admin", "legolas"),
+        account::account_character_player_path(".", "alpha-admin", "gimli"), error);
+    ASSERT_FALSE(error) << error.message();
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("The server stopped while renaming legolas to gimli."), std::string::npos) << reported_problem();
+}
+
+TEST_F(LeftoverFilesAtBoot, ACharacterWhoseDeletionWasCutOffIsPlayableAgain)
+{
+    const std::string character_path = account::account_character_player_path(".", "alpha-admin", "legolas");
+    std::error_code error;
+    std::filesystem::rename(character_path, character_path + ".delete-pending", error);
+    ASSERT_FALSE(error) << error.message();
+
+    build_player_index();
+
+    expect_legolas_from_his_account();
+    EXPECT_NE(reported_problem().find("The server stopped while deleting legolas."), std::string::npos) << reported_problem();
+}
+
 TEST_F(DbLoader, LoadsAnAccountNativeCharacterIndexedUnderALongEmailAddress)
 {
     // Account-native paths ("./accounts/<bucket>/<email>/<name>.character.json") for long emails
@@ -2004,6 +2173,79 @@ TEST_F(DbLoader, CrashLoadConsumesStagedAccountBackedObjectBytesAndEquipsWearabl
     ASSERT_NE(character->carrying, nullptr);
     EXPECT_EQ(obj_index[character->carrying->item_number].virt, 1002);
     EXPECT_EQ(character->carrying->obj_flags.weight, 4);
+}
+
+namespace {
+// How long the characters of the rent tests were away.
+constexpr int HOURS_AWAY = 10;
+
+// Has a character with this much gold (in copper) come back from a save with this rent code, wearing
+// a helm, and says whether they still wear it. Rent is free: the save has an hourly cost of 0.
+bool keeps_helm_after_rent(int rent_code, int gold, int& gold_left)
+{
+    LoadedCharacter character;
+    char_file_u stored_character {};
+    std::snprintf(stored_character.name, sizeof(stored_character.name), "%s", "aragorn");
+    stored_character.sex = SEX_MALE;
+    stored_character.race = RACE_HUMAN;
+    stored_character.bodytype = 1;
+    stored_character.level = 10;
+    stored_character.language = LANG_HUMAN;
+    stored_character.specials2.load_room = 3001;
+    stored_character.weight = 210;
+    stored_character.height = 72;
+    store_to_char(&stored_character, character);
+    GET_GOLD(character) = gold;
+
+    objects_json::ObjectSaveData object_data;
+    object_data.rent.rentcode = rent_code;
+    object_data.rent.net_cost_per_hour = 0;
+    object_data.rent.time = static_cast<int>(time(nullptr)) - HOURS_AWAY * SECS_PER_REAL_HOUR;
+    object_data.objects.push_back(objects_json::ObjectRecord {});
+    object_data.objects[0].item_number = 1001;
+    object_data.objects[0].wear_pos = WEAR_HEAD;
+    object_data.objects[0].weight = 7;
+    object_data.objects[0].values = { 0, 0, 2, 0, 0 };
+    std::string object_bytes;
+    std::string error_message;
+    EXPECT_TRUE(objects_json::object_save_data_to_binary(object_data, &object_bytes, &error_message))
+        << error_message;
+    stage_account_backed_object_bytes_for_character(character, object_bytes.data(), object_bytes.size());
+
+    FILE* fp = Crash_load(character);
+    EXPECT_NE(fp, nullptr);
+    if (fp != nullptr) {
+        std::fclose(fp);
+    }
+    gold_left = GET_GOLD(character);
+    return character->equipment[WEAR_HEAD] != nullptr;
+}
+} // namespace
+
+// Rent has cost nothing for years, so every save has an hourly cost of 0.
+TEST_F(DbLoader, CrashLoadKeepsTheGearOfEveryoneWhoseRentWasFree)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    ensure_test_world_room(3001);
+    for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT, RENT_CAMP, RENT_QUIT }) {
+        for (const int gold : { 0, 500 }) {
+            int gold_left = 0;
+            EXPECT_TRUE(keeps_helm_after_rent(rent_code, gold, gold_left)) << rent_code << ", " << gold;
+            EXPECT_EQ(gold_left, gold) << rent_code;
+        }
+    }
+}
+
+// Below zero, 0 used to count as more than they could pay.
+TEST_F(DbLoader, CrashLoadKeepsTheGearOfACharacterBelowZeroGoldWhoseRentWasFree)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    ensure_test_world_room(3001);
+    for (const int rent_code : { RENT_CRASH, RENT_RENTED, RENT_FORCED, RENT_TIMEDOUT }) {
+        int gold_left = 0;
+        EXPECT_TRUE(keeps_helm_after_rent(rent_code, -647483648, gold_left)) << rent_code;
+        EXPECT_EQ(gold_left, -647483648) << rent_code;
+    }
 }
 
 int Crash_obj2store(const obj_data* obj, const char_data* ch, int pos, FILE* fl);
@@ -4386,7 +4628,7 @@ TEST_F(DbLoader, SavingLinkedCharacterRefreshesStalePlayerIndexToAccountNativePa
 }
 
 /* The bank must know a save worked (bank_save_character, mob_progs/banker.cpp).
- * save_char and Crash_crashsave return nothing; each sets its flag on the
+ * save_char and Crash_crashsave each set a flag on the
  * character only where its file was really written. Run for real here: the
  * banker tests replace the saver with a stand-in. */
 TEST_F(DbLoader, SaveResultFlagsAreSetOnlyWhereTheFileWasWritten)

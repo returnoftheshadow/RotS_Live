@@ -69,6 +69,10 @@ void send_to_sector(const char* messg, int sector_type);
 // Unlinks and frees d unless left link-dead with drop_all false; callers must clear any
 // remaining character->desc pointer when d is freed under a link-dead character.
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
+// Ends the snoop connection's player does, and the one done to them, telling the snooper. Needed
+// whenever a connection closes or leaves the body it plays, before it leaves: a snoop is found
+// through that body.
+void end_snoops(descriptor_data& connection);
 // Closes connections whose fixed state deadline has reached now.
 void check_state_deadlines(time_t now);
 // Interrupts ch's active spell or command delay.
@@ -129,6 +133,25 @@ int write_to_descriptor(SocketType desc, const char* text, std::size_t length);
 int write_to_descriptor(SocketType desc, const char* txt);
 // Appends txt to queue, truncating txt in place at 255 bytes if longer.
 void write_to_q(char* txt, struct txt_q* queue);
+// How many typed lines may wait on a connection that has not entered the game. process_input()
+// closes the connection when that many are waiting, so a stranger cannot fill the server's memory.
+inline constexpr int MAX_LINES_WAITING_BEFORE_GAME = 25;
+// How many waiting lines a player may take from the game to the character menu: as many as leave
+// room for one more there without reaching MAX_LINES_WAITING_BEFORE_GAME.
+inline constexpr int MAX_LINES_TAKEN_TO_MENU = MAX_LINES_WAITING_BEFORE_GAME - 2;
+// How many typed lines may wait on a connection in the game: 75 seconds of commands. One more
+// clears the waiting lines and ignores the rest of the burst that held them.
+inline constexpr int MAX_LINES_WAITING_IN_GAME = 300;
+// How many of the next lines still run when the waiting lines are cleared.
+inline constexpr int LINES_KEPT_WHEN_CLEARED = 2;
+// How many lines in two pulses, half a second, are a burst rather than someone typing. Two, because
+// the game often reads a steady stream only every other pulse (wait_for_next_pulse()).
+inline constexpr int BURST_LINES_IN_TWO_PULSES = 6;
+// Removes every line of queue after the first lines_to_keep.
+void clear_queue_after(txt_q& queue, int lines_to_keep);
+// Lets connection's lines count again once two pulses bring too few to be the rest of a burst.
+// Called once a pulse, after the pulse's input has been read.
+void stop_ignoring_input_after_burst(descriptor_data& connection);
 // Appends txt to d's output buffer, marking overflow if the output limit is exceeded.
 void write_to_output(const char* txt, struct descriptor_data* d);
 // Returns writable bytes left before write_to_output enters overflow (0 if already overflowed).

@@ -64,6 +64,7 @@ SOURCES := \
     graph.cpp \
     handler.cpp \
     interpre.cpp \
+    account_interrupted_changes.cpp \
     account_management.cpp \
     account_management_assets.cpp \
     account_management_filesystem.cpp \
@@ -117,6 +118,7 @@ SOURCES := \
     player_id_record.cpp \
     profession_points.cpp \
     profs.cpp \
+    program_end.cpp \
     prompt_marker.cpp \
     protocol.cpp \
     ranger.cpp \

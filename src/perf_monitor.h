@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <ctime>
 
+class LogWriteTimer;
+
 using rots::pulse_timing::PerfNetwork;
 using rots::pulse_timing::PerfScriptKind;
 using rots::pulse_timing::PerfServerUse;
@@ -107,6 +109,9 @@ private:
 // Counts writes to the game log made on another thread since the last call: their total time and the
 // longest one. No pulse waited for them, so none is charged with them.
 void perf_add_background_log_writes(int64_t total_us, int64_t longest_us);
+
+// Counts the server log's writes in the two ways above. For set_log_write_timer() (server_log.h).
+LogWriteTimer& perf_log_write_timer();
 
 // Says, for as long as it lives, that a script or mob program is running, so that a hang can name
 // it, and times the outermost one, so that a slow pulse can too. Scopes nest: the end of one gives

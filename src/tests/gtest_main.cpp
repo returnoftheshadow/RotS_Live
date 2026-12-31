@@ -14,6 +14,9 @@ static_assert(std::is_unsigned<char>::value,
 
 extern room_data world;
 
+// How many typed lines last_cmds holds now.
+extern int iCommands;
+
 // AddressSanitizer's defaults for the unit tests: the ASan CI job's ASAN_OPTIONS
 // (.github/workflows/asan.yml; keep the two in step). An ASAN_OPTIONS variable still overrides
 // them. Leak checks stay off because LeakSanitizer needs ptrace, which qemu-i386 lacks, and that
@@ -25,6 +28,16 @@ extern "C" const char* __asan_default_options()
 }
 
 #ifdef TESTING
+namespace {
+
+// The game empties last_cmds in the working directory after every 200 typed lines. Counting from
+// zero in each test keeps the lines of other tests from making it do so in the source folder.
+class TypedLineCountReset : public ::testing::EmptyTestEventListener {
+    void OnTestStart(const ::testing::TestInfo&) override { iCommands = 0; }
+};
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
     ::testing::InitGoogleTest(&argc, argv);
@@ -43,6 +56,8 @@ int main(int argc, char* argv[])
         std::fprintf(stderr, "Could not start the socket library: error %d\n", socket_startup_error);
         return 1;
     }
+    // GoogleTest deletes the listener.
+    ::testing::UnitTest::GetInstance()->listeners().Append(new TypedLineCountReset);
     const int test_result = RUN_ALL_TESTS();
     rots_net::shutdown();
     return test_result;

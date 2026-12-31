@@ -175,6 +175,7 @@ Material ids:
 | `/20` | Program | Not saved and has no effect on the prototype. Leave it alone. |
 | `/21` | Script vnum | A `world/scr` script number (not mudlle); `0` = none. Object triggers: ON_DAMAGE, ON_EAT, ON_ENTER, ON_EXAMINE_OBJECT, ON_DRINK, ON_PULL, ON_WEAR. The number is not checked to exist. |
 | `/22` | Version | Refreshes players' saved copies at their next login (or when taken out of a bank vault) when this differs from the copy's version: affects, extra flags and bitvector come from the prototype; broken flag, drink/light and container contents, timer are kept; an enchant stays if the weapon can still be enchanted (not magic, no affects of its own) and is lost if not; scalps never refresh. No typed number: exactly `b` bumps to the highest number used + 1, exactly `o` turns it off (keeps the number), blank keeps it. Shown as `none`, `3 (on)` or `3 (off)`. `%h` shows the help. Every change players should get needs its own bump: change the object again without bumping and copies already refreshed keep what they have. The next bump counts up from the number in the world file, so if the file is replaced by an older copy (a backup, a stale copy from another port) the numbers go back: copies holding a higher number are refreshed back to the older object, and copies already stamped with a number are skipped until a bump passes it. |
+| `/23` | Skin of | Vnum of the base object, `0` = none. A skin keeps its own aliases and descriptions (`/1`-`/5`) and takes every stat from the base; only cost (`/14`) and material (`/18`) can be its own. See `docs/systems/object-skins.md`. |
 | `/49` | Creation sequence | See “Editing workflow” above. |
 | `/50` | List | Calls `list_object()` and prints every field for auditing. |
 
@@ -238,14 +239,17 @@ Copy values from similar objects with `/50` when in doubt.
 - `/19` takes at most **two** `(location modifier)` pairs. `location` is an
   `APPLY_*` code from the table below.
 - For `APPLY_BITVECTOR` (location `28`), `modifier` is the bit number from the
-  affect-bit table (e.g. `0` detect hidden, `7` sanctuary).
+  affect-bit table (e.g. `4` detect magic, `23` swim).
 - For `APPLY_SPELL` (location `27`), `modifier & 255` is the spell number
-  (numbers of 128 and above are ignored). The old `256 * level + spell` form
-  still parses, but the level part is never used.
+  (0-255). The resist spells `161` fire, `162` cold, `163` lightning, `164`
+  illusion, `165` physical and `166` dark also take a strength in percent:
+  `strength * 256 + spell`, so `(27 10401)` is 40% fire resistance
+  (`40 * 256 + 161`). 100 is the most; with no strength the wearer's level is
+  used. For every other spell that part is ignored.
 - Locations `30` (resistance) and `31` (vulnerability) take a bit number
-  documented in `MAN SHAPE MOB 36`.
+  documented in `MAN SHAPE MOB2 36`.
 - Test unusual combinations before shipping them, and ask an implementor
-  before granting powerful affects like sanctuary.
+  before granting powerful affects.
 
 The affect-bit reference:
 
@@ -254,35 +258,17 @@ The affect-bit reference:
 | 0 | AFF_DETECT_HIDDEN |
 | 1 | AFF_INFRARED |
 | 2 | AFF_SNEAK |
-| 3 | AFF_HIDE |
 | 4 | AFF_DETECT_MAGIC |
-| 5 | AFF_CHARM |
-| 6 | AFF_CURSE |
-| 7 | AFF_SANCTUARY |
-| 8 | AFF_TWOHANDED |
 | 9 | AFF_INVISIBLE |
 | 10 | AFF_MOONVISION |
-| 11 | AFF_POISON |
-| 12 | AFF_SHIELD |
 | 13 | BREATHE |
-| 14 | GROUP (unused) |
-| 15 | AFF_CONFUSE |
-| 16 | AFF_SLEEP |
-| 17 | AFF_BASH |
 | 18 | AFF_FLYING |
 | 19 | AFF_DETECT_INVISIBLE |
-| 20 | AFF_FEAR |
 | 21 | AFF_BLIND |
-| 22 | AFF_FOLLOW |
 | 23 | AFF_SWIM |
-| 24 | AFF_HUNT |
 | 25 | AFF_EVASION |
-| 26 | AFF_WAITING |
-| 27 | AFF_WAITWHEEL |
-| 28 | (unused) |
 | 29 | AFF_CONCENTRATION |
 | 30 | AFF_HAZE |
-| 31 | AFF_HALLUCINATE |
 
 Use the following `APPLY_*` codes when filling the `(location modifier)` pairs:
 
@@ -315,11 +301,11 @@ Use the following `APPLY_*` codes when filling the `(location modifier)` pairs:
 | 24 | APPLY_SPEED | Energy regen (attack speed) |
 | 25 | APPLY_PERCEPTION | Perception |
 | 26 | APPLY_ARMOR | **No effect** |
-| 27 | APPLY_SPELL | Spell number in `modifier & 255`; the level part is ignored |
+| 27 | APPLY_SPELL | Spell number; for the resist spells 161-166, `strength * 256 + spell` (see above) |
 | 28 | APPLY_BITVECTOR | Affect bit number (see table above) |
 | 29 | APPLY_MANA_REGEN | Mana regen per tick |
-| 30 | APPLY_RESISTANCE | Resistance bit number (`MAN SHAPE MOB 36`) |
-| 31 | APPLY_VULNERABILITY | Vulnerability bit number (`MAN SHAPE MOB 36`) |
+| 30 | APPLY_RESISTANCE | Resistance bit number (`MAN SHAPE MOB2 36`) |
+| 31 | APPLY_VULNERABILITY | Vulnerability bit number (`MAN SHAPE MOB2 36`) |
 | 32 | APPLY_MAUL | Does nothing on items |
 | 33 | APPLY_BEND | Bend |
 | 34-37 | APPLY_PK_* | Not for items: logs a SYSERR |

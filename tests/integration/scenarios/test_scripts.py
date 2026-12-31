@@ -90,6 +90,12 @@ FINAL_LINE = "Who is next?"
 # What the room reads as the forced porter gives the plain smith the token (perform_give,
 # act_obj1.cpp).
 PORTER_GIVES_TOKEN = "A porter gives a star token to a plain smith."
+# The crier (mob 1730): hearing speech, says "First.", waits four passes, says "Second." and
+# waits four passes again as the script's last row.
+CRIER = ScriptMob(vnum=1730, keyword="crier", short_description="a crier")
+# Seconds to keep listening after the crier's second line: long enough for three more of its
+# one-second waits to end.
+REPEAT_WINDOW_SECONDS = 3.5
 # What the foremen say before their wait (scripts 1702 and 1721).
 FAREWELL_LINE = "Goodbye, then."
 # What the foremen say after their wait.
@@ -247,6 +253,26 @@ def test_a_finished_script_leaves_no_script_delay_on_its_mob(server) -> None:
     delay_command = int(delay.group(1))
     delay_value = int(delay.group(2))
     assert (delay_command, delay_value) == (0, 0), stat
+
+
+@pytest.mark.scripts_delays
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR)
+@placed(CRIER)
+def test_a_script_ending_in_a_wait_ends_when_the_wait_does(server) -> None:
+    """Pins a script whose last row is DO_WAIT ending with that wait.
+
+    run_script's DO_WAIT (script.cpp) records the row to go on from, or none at the last row.
+    Kept from the previous wait instead, that row makes the crier say "Second." once a second
+    for as long as it exists. Nothing here draws a random number.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+
+    spoken = implementor.command("say Go on.").text
+    assert said(CRIER.short_description, "First.") in spoken, spoken
+    second_line = said(CRIER.short_description, "Second.")
+    heard = settled_expect(implementor, [second_line], settle=REPEAT_WINDOW_SECONDS, timeout=WAIT_TIMEOUT_SECONDS)
+    assert heard.count(second_line) == 1, heard
 
 
 @pytest.mark.scripts_delays
@@ -696,8 +722,8 @@ def test_load_obj_x_copies_the_given_object(server) -> None:
     assert SCRIBE_GIVES_CAP in reply, reply
 
 
-# The limit a script's write to hit points is clamped to (MAX_SCRIPT_HIT_VALUE and
-# MIN_SCRIPT_HIT_VALUE, script.cpp).
+# The most a script's write to hit points stores (MAX_SCRIPT_HIT_VALUE, script.cpp). The least was
+# once this far below zero.
 SCRIPT_HIT_LIMIT = 1000000
 # Every 1700s mob's constitution (mob/17.mob): the update_pos margins below rest on it.
 MOB_CONSTITUTION = 10
@@ -781,8 +807,43 @@ DOOMED_LIES_DEAD = "A doomed wrestler is lying here, dead."
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR)
 @placed(DOOMED)
+def test_a_script_hit_write_far_below_zero_only_stuns_the_mob(server) -> None:
+    """Pins a script hit write of -5000000 storing 0, which stuns its mob until the next game hour.
+
+    allowed_script_hit (script.cpp) stops the write at 0 for a mob whose constitution is 4 or
+    more, and update_pos sets POSITION_STUNNED. The hour's fast updates give the mob hit points
+    back, so the hourly sweep finds it above zero and it stands up again. Nothing here draws a
+    random number that decides the outcome: the hour's gain is above zero.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    give_new_object(implementor, world.OBJECT_GREY_PEBBLE, "pebble", DOOMED.keyword)
+
+    stat = read_stat(implementor, f"mob {DOOMED.keyword}")
+    hit_match = HIT_POINTS_AND_GAIN_PATTERN.search(stat)
+    assert hit_match is not None, stat
+    assert int(hit_match.group(1)) == 0, stat
+    assert int(hit_match.group(3)) > 0, stat
+    assert first_number(CONSTITUTION_PATTERN, stat) == MOB_CONSTITUTION, stat
+    assert stat_value(POSITION_PATTERN, stat) == "Stunned", stat
+
+    hour = server.text_after_hours(implementor)
+    assert death_cry(DOOMED.short_description) not in hour, hour
+    stat = read_stat(implementor, f"mob {DOOMED.keyword}")
+    assert first_number(HIT_POINTS_AND_GAIN_PATTERN, stat) > 0, stat
+    assert stat_value(POSITION_PATTERN, stat) == "Standing", stat
+
+
+@pytest.mark.scripts_actions
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a script's hit write stops at 0, so the mob is only stunned",
+)
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR)
+@placed(DOOMED)
 def test_a_script_hit_write_far_below_zero_leaves_the_mob_dead_until_the_hourly_sweep(server) -> None:
-    """Pins a script hit write of -5000000 leaving its mob dead, and the next game hour killing it.
+    """Legacy pin: a script hit write of -5000000 leaves its mob dead, and the next game hour kills it.
 
     The write is clamped to -1000000 and update_pos sets POSITION_DEAD; point_update
     (limits.cpp) then finds the dead mob in its hourly sweep and calls die(), whose death cry

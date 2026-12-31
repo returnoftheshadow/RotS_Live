@@ -549,7 +549,7 @@ inline constexpr int INDOORS = (1 << 3);
 inline constexpr int NORIDE = (1 << 4);
 inline constexpr int PERMAFFECT = (1 << 5);
 inline constexpr int SHADOWY = (1 << 6);
-inline constexpr int NO_MAGIC = (1 << 7);
+inline constexpr int NO_BLINK = (1 << 7);
 inline constexpr int TUNNEL = (1 << 8);
 inline constexpr int PRIVATE = (1 << 9);
 inline constexpr int GODROOM = (1 << 10);
@@ -752,7 +752,8 @@ inline constexpr int DRUNK = 0;
 inline constexpr int FULL = 1;
 inline constexpr int THIRST = 2;
 
-/* Bitvector for 'affected_by' */
+/* Bitvector for 'affected_by'. When a status is added or changes what it does, also update the list
+ * in unsuitable_status.h of those builders should not set, and its name in affected_bits. */
 inline constexpr int AFF_DETECT_HIDDEN = (1 << 0);
 inline constexpr int AFF_INFRARED = (1 << 1);
 inline constexpr int AFF_SNEAK = (1 << 2);
@@ -2055,6 +2056,7 @@ struct txt_block {
 struct txt_q {
     struct txt_block* head; // First queued block (null when empty).
     struct txt_block* tail; // Last queued block (null when empty).
+    int line_count; // How many blocks are queued.
 };
 
 /* modes of connectedness */
@@ -2160,7 +2162,9 @@ struct descriptor_data {
     // flush needs a leading break (kept separate from prompt_mode: merging the two let a new
     // command's prompt_mode suppress the break a previous pulse's prompt still needed).
     bool bare_prompt_pending;
-    char buf[MAX_STRING_LENGTH]; /* buffer for raw input			*/
+    char buf[MAX_STRING_LENGTH]; /* the unfinished line at the end of the input so far */
+    // True after an unfinished line filled buf and was cut: input is dropped up to its Enter.
+    bool skipping_long_line = false;
     char last_input[MAX_INPUT_LENGTH]; /* the last input			*/
     char small_outbuf[SMALL_BUFSIZE]; /* standard output bufer		*/
     char* output; /* ptr to the current output buffer	*/
@@ -2170,6 +2174,10 @@ struct descriptor_data {
     time_t last_input_time; /* time(0) of last_input               */
     struct txt_block* large_outbuf; /* ptr to large buffer, if we need it */
     struct txt_q input; /* q of unprocessed input		*/
+    // True after too many waiting lines were cleared, while the rest of the burst still arrives.
+    bool ignoring_burst = false;
+    int burst_lines_this_pulse = 0; // Lines ignored this pulse; a clear counts as a whole burst.
+    int burst_lines_last_pulse = 0; // Lines ignored the pulse before.
     struct char_data* character; /* linked to char			*/
     struct char_data* original; /* original char if switched		*/
     struct snoop_data snoop; /* to snoop people			*/

@@ -211,7 +211,7 @@ int has_already(const struct obj_data* item, int shop_nr)
 void shopping_buy(char* arg, struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
-    char argm[100], buf[MAX_STRING_LENGTH];
+    char argm[MAX_INPUT_LENGTH], buf[MAX_STRING_LENGTH];
     struct obj_data* temp1;
     int tmp, objnum;
 
@@ -302,7 +302,7 @@ void shopping_buy(char* arg, struct char_data* ch,
 // moving unique non-trash items into shop_nr's stock room (extracting duplicates/produced items).
 void shopping_sell(char* arg, struct char_data* ch, struct char_data* keeper, int shop_nr)
 {
-    char argm[100], buf[MAX_STRING_LENGTH];
+    char argm[MAX_INPUT_LENGTH], buf[MAX_STRING_LENGTH];
     struct obj_data* temp1;
 
     if (!(is_ok(keeper, ch, shop_nr)))
@@ -375,7 +375,7 @@ void shopping_sell(char* arg, struct char_data* ch, struct char_data* keeper, in
 void shopping_value(char* arg, struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
-    char argm[100], buf[MAX_STRING_LENGTH];
+    char argm[MAX_INPUT_LENGTH], buf[MAX_STRING_LENGTH];
     struct obj_data* temp1;
 
     if (!(is_ok(keeper, ch, shop_nr)))

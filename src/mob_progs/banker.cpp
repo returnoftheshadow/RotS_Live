@@ -374,9 +374,9 @@ void bank_set_character_saver(std::function<bool(struct char_data*, bool)> saver
 void bank_set_clock(std::function<time_t()> clock) { g_clock = clock; }
 time_t bank_now() { return g_clock ? g_clock() : time(0); }
 
-/* save_char and Crash_crashsave return nothing and fail quietly. Each sets
- * its flag on the character only where its file was really written (see
- * structs.h), so clearing both first tells this caller whether they did.
+/* save_char and Crash_crashsave each set a flag on the character only where
+ * its file was really written (see structs.h), so clearing both first tells
+ * this caller which of them did.
  * The banker tests install a stand-in; this real branch is run, with writes
  * made to fail, by DbLoader.SaveResultFlagsAreSetOnlyWhereTheFileWasWritten. */
 bool bank_save_character(struct char_data* ch, bool objects_too, bool* character_written)

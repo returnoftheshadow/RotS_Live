@@ -44,7 +44,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
-| `equipment_ratings` | Decides how a weapon's or a piece of armour's numbers become its damage, speed, absorption and kind of hit. | Weapon damage in tenths, swing speed, armour absorption, a weapon type's attack number | Yes |
+| `equipment_ratings` | Decides how a weapon's or a piece of armour's numbers become its damage, speed, absorption and kind of hit. | Weapon damage in tenths, swing speed and the attack energy it gives, armour absorption, a weapon type's attack number | Yes |
 | `character_creation` | Decides how abilities are rolled and raised and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls and rises, maximum hit points, mana and moves, practice sessions, skill knowledge, experience per level, starting records, level gains | Partly: `ability_rolls.h`, `experience.h`, `maximum_pools.h`, `practice_sessions.h`, `skill_knowledge.h`, `stat_rise.h` |
 | `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
 | `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |
@@ -73,6 +73,10 @@ dependencies.
   board list each have a copy in a component. Change the server and the copy together, until
   [the step that removes one](#copied-game-rules) is done. A new skill also needs its saved name in
   `persistence_codec`.
+- **Logging:** a component reports a problem through the `diagnostic_log::DiagnosticLogger` it is
+  given, and never knows where the line goes. Server code calls `log()` or `mudlog()`, which write
+  through `server_log.h`. `log_writer` only gets those lines to the disk, so call it from
+  `server_log.cpp` alone. `crash_report` is for signal handlers, which may not use any of the others.
 - **Commands:** a new command needs its name in `typed_commands/input_command_list.h` and its
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
@@ -85,8 +89,9 @@ dependencies.
   time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call
   `rand()` or read the system clock inside a rule.
 - **Names and emails:** `account_domain/identity_rules.h` checks account names, emails, passwords
-  and the names of existing characters. A new character's name must also pass `valid_name` in
-  `ban.cpp`, which sets shorter limits and refuses banned names. `storage_keys/identity.h`
+  and the names of existing characters. A name somebody chooses must also pass
+  `new_character_name_refusal` (`new_character_names.h`), which sets shorter limits and refuses
+  filler words and forbidden words. `storage_keys/identity.h`
   makes and checks stored keys, and gives no reasons.
 - **Player IDs:** the game gives out one above the highest in the player index or in
   `misc/highest_player_id` (`player_id_record.h`). `PlayerIdCounter` in

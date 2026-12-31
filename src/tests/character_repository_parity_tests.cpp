@@ -600,23 +600,12 @@ TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
         StoreError::ALREADY_EXISTS);
     expect_both_refuse(ARAGORN, "Legolas", "This account already has a character named 'legolas'.",
         StoreError::ALREADY_EXISTS);
+    expect_both_refuse(ARAGORN, "Gimli", "Another account already has a character named 'gimli'.",
+        StoreError::ALREADY_EXISTS);
     expect_both_refuse({ FIRST_EMAIL, "Gimli" }, "Strider",
         "Character is not linked to this account.", StoreError::NOT_FOUND);
     EXPECT_EQ(repository_records(), before);
     EXPECT_EQ(server_records(), before);
-}
-
-// The server checks the new name against the renamed character's own account only, so two accounts
-// can end up listing one name. The repository refuses a name any account lists.
-TEST_F(CharacterRepositoryParity, ARenameOntoAnotherAccountsNameIsRefusedOnlyByTheRepository)
-{
-    import();
-    const std::map<std::string, std::string> before = repository_records();
-    EXPECT_TRUE(account::admin_rename_linked_character(
-        SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error));
-    EXPECT_EQ(
-        error_of(repository.rename_character(ARAGORN, "Gimli", NOW)), StoreError::ALREADY_EXISTS);
-    EXPECT_EQ(repository_records(), before);
 }
 
 TEST_F(CharacterRepositoryParity, ImportInvalidatesAnIndexBuiltOverTheEmptyStore)

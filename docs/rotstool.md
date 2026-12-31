@@ -645,7 +645,9 @@ names them and names the newest account backup, if there is one:
   email address. Find it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game
   uses the first three names too while it deletes a character.
 
-Keep the game stopped and copy the `lib` directory before you start. Delete each
+Keep the game stopped until you have finished, and copy the `lib` directory before you start. A
+starting server settles `.delete-pending` files itself: it puts them back when the account still
+lists the character, and deletes them when it does not. Delete each
 `.restore-pending` file, because the bundle still holds the whole one. Then look at the
 `characters` in the account's `account.json`, and pick the case that fits.
 

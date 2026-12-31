@@ -2007,7 +2007,7 @@ ACMD(do_help)
      * the manual: `help <argument>' or `man <chapter> <argument'.
      */
     if (*argument) {
-        if (!help_content[num].keyword || !help_content[num].file) {
+        if (!help_content[num].keyword || !help_content[num].file || !help_content[num].index) {
             send_to_char("No such help available.\n\r", ch);
             return;
         }
@@ -2021,17 +2021,13 @@ ACMD(do_help)
 
             if (!(chk = strn_cmp(argument, help_content[num].index[mid].keyword, minlen))) {
                 fseek(help_content[num].file, help_content[num].index[mid].pos, SEEK_SET);
-                *buf2 = '\0';
-                for (;;) {
-                    // Bug: fgets() return is unchecked: at EOF before '#', buf keeps its last line
-                    // and the loop appends it to buf2 without end, overrunning buf2 (an entry over
-                    // MAX_STRING_LENGTH overruns it too).
-                    fgets(buf, 80, help_content[num].file);
-                    if (*buf == '#')
-                        break;
-                    buf2pt += sprintf(buf2pt, "%s", buf);
+                // Its own string: a page can be longer than the shared buffers. It ends at its '#'
+                // line, or at the end of a file that lacks one.
+                std::string page;
+                while (fgets(buf, 80, help_content[num].file) && *buf != '#') {
+                    page += buf;
                 }
-                page_string(ch->desc, buf2, 1);
+                page_string(ch->desc, page.data(), 1);
                 return;
             } else if (bot >= top) {
                 sprintf(buf2, "There is no entry for '%s' in the %s chapter.\r\n", argument,
@@ -2122,7 +2118,7 @@ ACMD(do_who)
 {
     struct descriptor_data* d;
     struct char_data* tch;
-    char name_search[80];
+    char name_search[MAX_INPUT_LENGTH];
     char mode;
     int low = 0, high = LEVEL_IMPL, i, localwho = 0;
     int short_list = 0, num_can_see = 0;
@@ -2317,7 +2313,7 @@ ACMD(do_users)
 {
     char line[200], idletime[10], profname[20];
     char state[100], *timeptr;
-    char name_search[80], host_search[80];
+    char name_search[MAX_INPUT_LENGTH], host_search[MAX_INPUT_LENGTH];
     char mode, *format;
     int low = 0, high = LEVEL_IMPL;
     unsigned int i;
