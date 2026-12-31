@@ -4,8 +4,8 @@
 #include "../objects_json.h"
 #include "../structs.h"
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_import_plan.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_keys/player_paths.h"
 #include "temporary_working_directory.h"
@@ -23,7 +23,9 @@
 // character is linked to an account.
 namespace {
 using namespace rots::storage_fs;
+using rots::storage_keys::game_account_folder;
 using rots::storage_keys::player_folder;
+using rots::storage_keys::unclaimed_file;
 namespace disk = std::filesystem;
 
 constexpr char EMAIL[] = "tester@example.com";

@@ -1,11 +1,11 @@
-#ifndef ROTS_STORAGE_FS_GAME_PLAYER_PATHS_H
-#define ROTS_STORAGE_FS_GAME_PLAYER_PATHS_H
+#ifndef ROTS_STORAGE_KEYS_GAME_PLAYER_PATHS_H
+#define ROTS_STORAGE_KEYS_GAME_PLAYER_PATHS_H
 
 #include <string>
 #include <string_view>
 
 // Where the game keeps player data, relative to its lib directory and with '/' separators.
-namespace rots::storage_fs {
+namespace rots::storage_keys {
 
 // One file in the folder that root keeps for name's first letter. name must be normalized;
 // extension follows it as given.
@@ -23,6 +23,6 @@ namespace rots::storage_fs {
 // plain subfolders of the account's folder and ends in file.
 [[nodiscard]] bool owned_asset_path(std::string_view path, std::string_view file);
 
-} // namespace rots::storage_fs
+} // namespace rots::storage_keys
 
 #endif

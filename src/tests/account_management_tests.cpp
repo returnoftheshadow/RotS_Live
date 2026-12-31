@@ -1,6 +1,7 @@
 #include "../account_index.h"
 #include "../account_errors.h"
 #include "../account_management.h"
+#include "../account_management_stored_paths.h"
 #include "../exploits_json.h"
 #include "../objects_json.h"
 #include "../owned_character.h"
@@ -6066,4 +6067,21 @@ TEST_F(AccountManagement, RefusesToRenameALinkedCharacterWhoseCharacterFileIsMis
     // The object and exploits files must not have been left half-moved either.
     EXPECT_TRUE(path_is_present(account::account_character_object_path(temp_directory.path(), account_data.account_name, "oldname")));
     EXPECT_TRUE(path_is_present(account::account_character_exploits_path(temp_directory.path(), account_data.account_name, "oldname")));
+}
+
+TEST_F(AccountManagement, SafeRelativeObjectPathRejectsColonSegmentsAndInvalidBasenames)
+{
+    const std::string expected = "bob.objects.json";
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("bob.objects.json", expected), expected);
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("legacy/bob.objects.json", expected), "legacy/bob.objects.json");
+
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("C:/bob.objects.json", expected), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("sub/d:drive/bob.objects.json", expected), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("", expected), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("bob.objects.json", ""), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty(".", "."), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("..", ".."), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("a/b", "a/b"), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("a\\b", "a\\b"), "");
+    EXPECT_EQ(account::safe_relative_object_path_or_empty("C:bob.objects.json", "C:bob.objects.json"), "");
 }

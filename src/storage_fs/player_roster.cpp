@@ -1,7 +1,7 @@
 #include "rots/storage_fs/player_roster.h"
 #include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
@@ -252,7 +252,7 @@ namespace {
             }
 
             if (!email.empty()) {
-                const std::string expected = game_account_folder(email);
+                const std::string expected = keys::game_account_folder(email);
                 if (own_folder && folder.generic_string() + "/" != expected) {
                     report(Kind::MISPLACED_ACCOUNT, subject);
                 }
@@ -290,7 +290,7 @@ namespace {
             const std::string file = subject.name + keys::CHARACTER_SUFFIX;
             std::vector<fs::path> paths { folder / file };
             if (linked_path != file) {
-                if (owned_asset_path(linked_path, file)) {
+                if (keys::owned_asset_path(linked_path, file)) {
                     paths.push_back(folder / linked_path);
                 } else {
                     report(Kind::WRONG_LINK, subject);

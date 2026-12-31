@@ -29,6 +29,11 @@ inline constexpr char LEGACY_INVENTORY_SUFFIX[] = ".obj";
 // Legacy exploit log file suffix appended to the normalized name.
 inline constexpr char LEGACY_EXPLOITS_SUFFIX[] = ".exploits";
 
+// Suffix added to a character file set aside until account.json is replaced.
+inline constexpr std::string_view DELETE_PENDING_SUFFIX = ".delete-pending";
+// File in an account's folder recording an in-progress character rename.
+inline constexpr std::string_view RENAME_RECORD_FILE = "character-rename.pending";
+
 // Returns the bucket folder for a character name, account name, or email address based on its
 // first character (ASCII case-insensitive); callers must trim leading whitespace first.
 [[nodiscard]] std::string_view player_folder(std::string_view name);

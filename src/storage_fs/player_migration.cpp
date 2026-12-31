@@ -2,7 +2,7 @@
 #include "player_paths.h"
 #include "rots/legacy_player_codec/legacy_migration_adapter.h"
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
 #include <algorithm>

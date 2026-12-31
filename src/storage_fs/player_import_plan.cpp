@@ -2,7 +2,7 @@
 #include "rots/legacy_player_codec/legacy_password.h"
 #include "rots/legacy_player_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/identity.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"

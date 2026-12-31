@@ -1,6 +1,6 @@
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_import_plan.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -11,6 +11,7 @@ namespace rots::storage_fs {
 namespace {
     using namespace legacy_player_codec;
     using namespace persistence_codec;
+    using namespace storage_keys;
     using Reason = PlayerImportRefusal::Reason;
     using Snapshot = std::vector<SnapshotFile>;
 

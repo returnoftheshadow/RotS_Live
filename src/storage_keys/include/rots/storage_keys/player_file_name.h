@@ -24,6 +24,8 @@ struct LegacyPlayerFileName {
     // The third field, or 0 when it is missing, not a whole number or too large.
     std::uint64_t indexed_id = 0;
     bool id_overflowed = false; // The third field starts with a number too large for indexed_id.
+    // The fourth field (Unix save time), or 0 when it is missing, not all digits or too large.
+    std::int64_t saved_at = 0;
 };
 
 // Parses file_name into its legacy player file components, or returns std::nullopt when it has

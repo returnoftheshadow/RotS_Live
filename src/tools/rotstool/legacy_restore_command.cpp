@@ -6,8 +6,8 @@
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/character_record.h"
-#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_roster.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
 #include "rotstool_command.h"
@@ -42,8 +42,6 @@ namespace {
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
     // Added to the name of a live file set aside while --unlink restores over it.
     constexpr std::string_view REPLACED_PENDING_SUFFIX = ".replaced-pending";
-    // Added to the name of an account's character file set aside until account.json is replaced.
-    constexpr std::string_view DELETE_PENDING_SUFFIX = ".delete-pending";
 
     // Parsed CLI arguments for one rotstool legacy restore invocation.
     struct LegacyRestoreOptions {
@@ -461,7 +459,7 @@ namespace {
         }
 
         if (character_rel != expected_character
-            || !rots::storage_fs::owned_asset_path(object_rel, expected_objects)
+            || !keys::owned_asset_path(object_rel, expected_objects)
             || exploits_rel != expected_exploits) {
             out_error_message = "refusing to restore: account-native asset paths are not safe canonical paths.";
             return false;
@@ -761,7 +759,7 @@ namespace {
         removals.reserve(asset_paths.size());
         for (const std::filesystem::path& asset_path : asset_paths) {
             std::filesystem::path staged_path = asset_path;
-            staged_path += DELETE_PENDING_SUFFIX;
+            staged_path += keys::DELETE_PENDING_SUFFIX;
             removals.push_back(StagedRemoval {
                 asset_path,
                 std::move(staged_path),
@@ -1016,9 +1014,9 @@ namespace {
         return pending;
     }
 
-    // Adds the name of each of the character's files that waits for deletion in an account's folder
-    // to in_out_names. Leaves out the folder, which is an email address. Returns false when the
-    // accounts directory could not be searched.
+    // Adds the name of each of the character's files waiting for deletion, and any pending
+    // character rename record, found under accounts_dir to in_out_names. Leaves out the folder,
+    // which is an email address. Returns false when the accounts directory could not be searched.
     bool find_files_pending_deletion(const std::filesystem::path& accounts_dir,
         std::string_view normalized_char_name, std::vector<std::string>& in_out_names)
     {
@@ -1029,7 +1027,7 @@ namespace {
         }
 
         const std::string name(normalized_char_name);
-        const std::string pending(DELETE_PENDING_SUFFIX);
+        const std::string pending(keys::DELETE_PENDING_SUFFIX);
         const std::array<std::string, 4> pending_names {
             name + keys::CHARACTER_SUFFIX + pending,
             name + keys::INVENTORY_SUFFIX + pending,
@@ -1041,7 +1039,12 @@ namespace {
         for (; !error && entry != end; entry.increment(error)) {
             const std::filesystem::path filename = entry->path().filename();
             const std::string file = filename.string();
-            if (std::find(pending_names.begin(), pending_names.end(), file) != pending_names.end()) {
+            const bool is_rename_record = file == keys::RENAME_RECORD_FILE;
+            const bool is_pending_deletion
+                = std::find(pending_names.begin(), pending_names.end(), file) != pending_names.end();
+            if (is_rename_record) {
+                in_out_names.emplace_back(keys::RENAME_RECORD_FILE);
+            } else if (is_pending_deletion) {
                 in_out_names.push_back(file);
             }
         }

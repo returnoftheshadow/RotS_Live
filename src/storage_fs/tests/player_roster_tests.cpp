@@ -1,7 +1,7 @@
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/character_record.h"
-#include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_roster.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "storage_fixture.h"
 #include <array>
 #include <limits>
@@ -369,7 +369,7 @@ TEST(OwnedAssetPath, AcceptsTheFileItselfOrOneInPlainSubfolders)
     const std::string file = "bob.character.json";
     const std::array<std::string, 3> accepted_paths { file, "old/" + file, "a/b/" + file };
     for (const std::string& path : accepted_paths) {
-        EXPECT_TRUE(owned_asset_path(path, file)) << path;
+        EXPECT_TRUE(rots::storage_keys::owned_asset_path(path, file)) << path;
     }
 
     const std::vector<std::string> rejected_paths {
@@ -377,7 +377,7 @@ TEST(OwnedAssetPath, AcceptsTheFileItselfOrOneInPlainSubfolders)
         "c:/" + file, "old\\x/" + file, "old\\" + file, file + "/", "old/x" + file
     };
     for (const std::string& path : rejected_paths) {
-        EXPECT_FALSE(owned_asset_path(path, file)) << path;
+        EXPECT_FALSE(rots::storage_keys::owned_asset_path(path, file)) << path;
     }
 }
 

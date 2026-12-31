@@ -945,6 +945,27 @@ TEST(RotstoolLegacyCommands, RestoreIgnoresPendingFilesOfOtherCharactersAndSaysW
     EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
 }
 
+TEST(RotstoolLegacyCommands, RestoreRefusesAnInterruptedRenameWithoutExposingTheAccountEmail)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    write_archived_pippin(lib);
+    const fs::path rename_record = lib / "accounts/P-T/player@example.com/character-rename.pending";
+    write_file(rename_record, "oldname newname\n");
+    const std::map<std::string, std::string> before = read_tree(lib);
+
+    const RestoreRun refused = restore_pippin(lib, false);
+    EXPECT_EQ(refused.status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(refused.errors.find("'character-rename.pending'"), std::string::npos) << refused.errors;
+    EXPECT_EQ(refused.errors.find("player@example.com"), std::string::npos) << refused.errors;
+    EXPECT_EQ(read_tree(lib), before);
+
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(rename_record, error)) << error.message();
+    const RestoreRun restored = restore_pippin(lib, false);
+    EXPECT_EQ(restored.status, rotstool::EXIT_CODE_SUCCESS) << restored.errors;
+}
+
 TEST(RotstoolLegacyCommands, RestoreOfAnUnownedCharacterRefusesALaterSavesFiles)
 {
     for (const std::string file : { "plrobjs/P-T/pippin.obj", "exploits/P-T/pippin.exploits" }) {

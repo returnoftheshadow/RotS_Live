@@ -3,6 +3,7 @@
 #include "account_management_error_message.h"
 #include "account_management_identity.h"
 #include "account_management_storage.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/player_paths.h"
 
 namespace account {
@@ -161,27 +162,15 @@ std::string resolved_exploits_path(const AccountData& account, const std::string
 
 std::string safe_relative_object_path_or_empty(const std::string& object_path, const std::string& expected_basename)
 {
-    if (object_path.empty())
+    const bool invalid_basename = expected_basename.empty() || expected_basename == "."
+        || expected_basename == ".." || expected_basename.find_first_of("/\\:") != std::string::npos;
+    if (object_path.empty() || invalid_basename) {
         return "";
-    if (object_path[0] == '/' || object_path.find('\\') != std::string::npos)
-        return "";
-
-    size_t segment_start = 0;
-    while (segment_start <= object_path.size()) {
-        const size_t slash = object_path.find('/', segment_start);
-        const size_t segment_end = (slash == std::string::npos) ? object_path.size() : slash;
-        const std::string segment = object_path.substr(segment_start, segment_end - segment_start);
-        if (segment.empty() || segment == "." || segment == "..")
-            return "";
-        if (slash == std::string::npos)
-            break;
-        segment_start = slash + 1;
     }
 
-    const size_t last_slash = object_path.find_last_of('/');
-    const std::string basename = (last_slash == std::string::npos) ? object_path : object_path.substr(last_slash + 1);
-    if (basename != expected_basename)
+    if (!rots::storage_keys::owned_asset_path(object_path, expected_basename)) {
         return "";
+    }
 
     return object_path;
 }
