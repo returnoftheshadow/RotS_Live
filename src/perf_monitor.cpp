@@ -10,7 +10,6 @@
 #include "comm.h"
 #include "game_boot_options.h"
 #include "interpre.h"
-#include "rots/log_writer/log_writer.h"
 #include "rots/net/rots_net.h"
 #include "rots/pulse_timing/log_limiter.h"
 #include "rots/pulse_timing/script_place.h"
@@ -589,9 +588,12 @@ public:
     void start_write() override { timed_write.emplace(); }
     void end_write() override { timed_write.reset(); }
 
-    void add_background_writes(const log_writer::WriteReport& report) override
+    void add_background_writes(
+        std::chrono::microseconds total_time, std::chrono::microseconds longest_write) override
     {
-        perf_add_background_log_writes(report.total_time.count(), report.longest_write.count());
+        const int64_t total_us = total_time.count();
+        const int64_t longest_us = longest_write.count();
+        perf_add_background_log_writes(total_us, longest_us);
     }
 
 private:

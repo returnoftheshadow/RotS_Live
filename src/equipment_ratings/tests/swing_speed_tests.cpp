@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 using rots::equipment_ratings::combined_swing_speed;
 using rots::equipment_ratings::swing_energy;
 using rots::equipment_ratings::swing_speed_limit;
@@ -92,5 +94,31 @@ TEST(SwingSpeed, SkillsRaiseTheLimitAndStealthCountsHalf)
 TEST(SwingSpeed, AWeaponThatCannotBeSwungGivesNoEnergy)
 {
     EXPECT_EQ(swing_energy(0), 0);
+    EXPECT_EQ(swing_energy(-100), 0);
+    EXPECT_EQ(swing_energy(-500), 0);
     EXPECT_GT(swing_energy(20408), 0);
+}
+
+TEST(SwingSpeed, ShapedLightWeaponDoesNotOverflowWieldedSpeed)
+{
+    WieldedWeapon weapon;
+    weapon.strength = 20;
+    weapon.dexterity = 150;
+    weapon.weight = 1;
+    weapon.bulk = -2;
+
+    // dexterity_speed = 375000000, strength_part / 5 = -20000000, dexterity_part / 5 = 525000000.
+    EXPECT_EQ(wielded_swing_speed(weapon), 505000000);
+}
+
+TEST(SwingSpeed, ExtremeStrengthClampsWieldedSpeedToIntMax)
+{
+    WieldedWeapon weapon;
+    weapon.strength = 500;
+    weapon.dexterity = 10;
+    weapon.weight = 1;
+    weapon.bulk = -2;
+    weapon.two_handed = true;
+
+    EXPECT_EQ(wielded_swing_speed(weapon), std::numeric_limits<int>::max());
 }

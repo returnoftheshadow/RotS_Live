@@ -10,7 +10,6 @@
 
 namespace log_writer {
 class LogDestination;
-struct WriteReport;
 }
 
 // Told of every write to the server log, so that somebody can measure them. The log does not know
@@ -21,8 +20,9 @@ public:
     virtual void start_write() = 0;
     virtual void end_write() = 0;
 
-    // Called with what the background log wrote since the last call.
-    virtual void add_background_writes(const log_writer::WriteReport& report) = 0;
+    // Called with the total time and longest single write the background log spent since the last call.
+    virtual void add_background_writes(
+        std::chrono::microseconds total_time, std::chrono::microseconds longest_write) = 0;
 
 protected:
     // Not virtual: nobody deletes a timer through this class.

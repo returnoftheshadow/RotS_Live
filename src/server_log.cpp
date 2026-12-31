@@ -35,8 +35,8 @@ FileLog& last_commands_log()
     return log;
 }
 
-// Null while nobody measures the writes.
-LogWriteTimer* write_timer = nullptr;
+// Null while nobody measures the writes. Atomic so signal-handler logging reads it safely.
+std::atomic<LogWriteTimer*> write_timer(nullptr);
 
 // Lines go here while it is not null, and to the destinations otherwise. A plain pointer, so that a
 // signal handler can take it away.
@@ -44,7 +44,9 @@ std::atomic<LogWriter*> line_writer(nullptr);
 // Owns the writer from the start until its thread has ended. It outlives line_writer when a crash
 // handler gives up on the writer.
 std::atomic<LogWriter*> background_log(nullptr);
-static_assert(std::atomic<LogWriter*>::is_always_lock_free, "a signal handler needs a lock-free pointer");
+static_assert(std::atomic<LogWriter*>::is_always_lock_free
+        && std::atomic<LogWriteTimer*>::is_always_lock_free,
+    "a signal handler needs lock-free pointers");
 
 } // namespace
 
@@ -174,9 +176,11 @@ void report_background_log()
     }
 
     const log_writer::WriteReport report = writer->take_report();
-    if (write_timer != nullptr) {
-        write_timer->add_background_writes(report);
+    LogWriteTimer* const timer = write_timer;
+    if (timer != nullptr) {
+        timer->add_background_writes(report.total_time, report.longest_write);
     }
+
     if (report.lost_lines > 0) {
         const std::string message = "SYSERR: " + std::to_string(report.lost_lines)
             + " log lines were lost because the disk was too slow.";
