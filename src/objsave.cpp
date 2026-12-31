@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rots/account_domain/email_redaction.h"
 #include "rots/storage_keys/player_paths.h"
 #include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
@@ -31,7 +32,6 @@
 #include "structs.h"
 #include "utils.h"
 #include "account_management.h"
-#include "account_management_legacy_conversion.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -290,7 +290,7 @@ bool refresh_account_backed_object_file(const char_data* character)
     if (account::write_linked_character_object_file(".", GET_NAME(character), object_bytes, &error_message))
         return true;
     if (!error_message.empty()) {
-        const std::string redacted_error = account::obfuscate_account_emails_in_error(error_message);
+        const std::string redacted_error = rots::account_domain::obfuscate_emails_in_text(error_message);
         sprintf(buf1, "SYSERR: failed to refresh account-native object file for %s: %s",
             GET_NAME(character), redacted_error.c_str());
         log(buf1);
@@ -1727,8 +1727,8 @@ void Crash_extract_norents(struct obj_data* obj)
 }
 
 // Saves a player's carried items, worn gear, aliases, and followers with rent_code, refreshes
-// the account-backed object copy when completely written, and clears PLR_CRASH. Returns whether both
-// copies were written whole.
+// the account-backed object copy when completely written, and clears PLR_CRASH on success.
+// Returns whether both copies were written whole.
 bool Crash_crashsave(struct char_data* ch, int rent_code)
 {
     struct rent_info rent {};
@@ -1773,9 +1773,10 @@ bool Crash_crashsave(struct char_data* ch, int rent_code)
      * still parse (refresh is tolerant of a missing follower section) and
      * would replace the account's good copy with a short one. */
     const bool refreshed = wrote_aliases && written && closed && refresh_account_backed_object_file(ch);
-    if (refreshed)
+    if (refreshed) {
         ch->specials.saved_object_file = true; /* see structs.h */
-    REMOVE_BIT(PLR_FLAGS(ch), PLR_CRASH);
+        REMOVE_BIT(PLR_FLAGS(ch), PLR_CRASH);
+    }
     return refreshed;
 }
 

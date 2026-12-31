@@ -426,3 +426,21 @@ TEST_F(InterruptedAccountChanges, ASecondRenameWaitsUntilTheFirstIsSettled)
     EXPECT_NE(error_message.find("interrupted"), std::string::npos) << error_message;
     EXPECT_TRUE(has_character("legolas", "his own"));
 }
+
+TEST_F(InterruptedAccountChanges, RecordingARenameRefusesAnInvalidAccountStorageDirectory)
+{
+    // Pre-create the sentinel directory so an unguarded write would succeed.
+    std::error_code error;
+    fs::create_directories("accounts/__invalid_account__", error);
+    ASSERT_TRUE(!error) << error.message();
+
+    account::AccountData invalid_account;
+    invalid_account.account_name = "broken-acct";
+    std::string error_message;
+
+    EXPECT_FALSE(account::record_rename_started(".", invalid_account, "legolas", "gimli", &error_message));
+
+    EXPECT_NE(error_message.find("no resolvable storage key"), std::string::npos) << error_message;
+    EXPECT_FALSE(fs::exists("accounts/__invalid_account__/character-rename.pending", error));
+    EXPECT_FALSE(error) << error.message();
+}

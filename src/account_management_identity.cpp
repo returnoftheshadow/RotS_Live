@@ -12,6 +12,7 @@
 #include "rots/account_domain/account_changes.h"
 #include "rots/account_domain/account_emails.h"
 #include "rots/account_domain/code_answers.h"
+#include "rots/account_domain/email_redaction.h"
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/mailed_code.h"
 #include "rots/storage_keys/player_paths.h"
@@ -1200,7 +1201,8 @@ bool may_take_new_name(const std::string& root_directory, const std::string& cha
     std::string owner;
     std::string lookup_error;
     if (!find_character_owner_account(root_directory, normalized_new_name, &owner, &lookup_error)) {
-        set_error(error_message, "Whether an account already has that name could not be checked: " + obfuscate_account_emails_in_error(lookup_error));
+        const std::string redacted_lookup_error = rots::account_domain::obfuscate_emails_in_text(lookup_error);
+        set_error(error_message, "Whether an account already has that name could not be checked: " + redacted_lookup_error);
         return false;
     }
     if (!owner.empty()) {
@@ -1449,7 +1451,7 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
             if (!released) {
                 const legacy_archive::ArchiveFailure& release_failure = *released.error();
                 const std::string redacted_release
-                    = obfuscate_account_emails_in_error(release_failure.message);
+                    = rots::account_domain::obfuscate_emails_in_text(release_failure.message);
                 std::fprintf(stderr,
                     "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
                     character_name.c_str(), account_name.c_str(), redacted_release.c_str());
@@ -1462,7 +1464,7 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
         bool record_committed = false;
         std::string write_error;
         if (!write_account_file(root_directory, committed_account, &write_error, &record_committed)) {
-            const std::string redacted_write_error = obfuscate_account_emails_in_error(write_error);
+            const std::string redacted_write_error = rots::account_domain::obfuscate_emails_in_text(write_error);
             if (!record_committed) {
                 if (redacted_write_error.empty()) {
                     set_error(error_message, "Failed to save account record before archiving legacy files.");
@@ -1482,7 +1484,7 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
                 if (!released) {
                     const legacy_archive::ArchiveFailure& release_failure = *released.error();
                     const std::string redacted_release
-                        = obfuscate_account_emails_in_error(release_failure.message);
+                        = rots::account_domain::obfuscate_emails_in_text(release_failure.message);
                     std::fprintf(stderr,
                         "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
                         character_name.c_str(), account_name.c_str(), redacted_release.c_str());
@@ -1520,7 +1522,7 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
             bool revert_committed = false;
             std::string revert_error;
             const bool reverted = write_account_file(root_directory, stored_account, &revert_error, &revert_committed);
-            const std::string redacted_revert_error = obfuscate_account_emails_in_error(revert_error);
+            const std::string redacted_revert_error = rots::account_domain::obfuscate_emails_in_text(revert_error);
             if (reverted || revert_committed) {
                 if (!reverted && revert_committed) {
                     if (redacted_revert_error.empty()) {
@@ -1721,6 +1723,7 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
         bool existed = false;
     };
 
+    // Stage first to hide the character if delete stops early; undo_delete() restores it last.
     std::vector<StagedRemoval> staged_removals = {
         { character_path, character_path + DELETE_PENDING_SUFFIX, "account character file", false },
         { object_path, object_path + DELETE_PENDING_SUFFIX, "account object file", false },

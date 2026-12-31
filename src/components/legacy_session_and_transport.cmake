@@ -139,6 +139,7 @@ rots_component(
         tests/game_heartbeat_tests.cpp
         tests/command_interpreter_callback_tests.cpp
         tests/command_interpreter_parsing_tests.cpp
+        tests/crash_save_tests.cpp
         tests/delayed_command_target_check_tests.cpp
         tests/perf_monitor_tests.cpp
         tests/server_log_tests.cpp
