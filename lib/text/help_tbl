@@ -1713,7 +1713,7 @@ TOGGLE HAS BEEN REMOVED. USE SET
 #
 SPLIT
 
-Usage:  SPLIT <amount to split>
+Usage:  SPLIT <amount> <gold|silver|copper>
 
 SPLIT is used to split money among people in your group who are in the same
 room as you.  When you split coins, you split them between everyone, including

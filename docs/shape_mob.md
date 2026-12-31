@@ -134,9 +134,10 @@ change nothing and show the current master and the usage line.
 | `/36` | Resistances | Bitvector of groups; the prompt lists them (see "Resistances"). |
 | `/37` | Vulnerabilities | Same groups as `/36`. |
 | `/38` | Script | Script vnum (`world/scr`, see `docs/shape_script.md`); `0` = none. Separate from `/29`. |
-| `/39` | Roleplay flag | Race bitmask used by guildmasters (`RP_RACE_CHECK`): when non-zero, only races whose bit is set may practise. `0` = no restriction. |
+| `/39` | Roleplay flag | Race bitmask (`RP_RACE_CHECK`): when non-zero, guildmasters, shopkeepers (classic and barter), receptionists and gatekeepers serve only races whose bit is set. `0` = no restriction. |
 | `/40` | Spirit | Spirit points spent when the mob casts cleric/mystic spells and curse. |
 | `/41` | Will teach | Race bitmask for guildmasters (`WILL_TEACH`): the races this guildmaster teaches. Only matters for guildmaster mobs. |
+| `/42` | Options | Text field with settings for the mob's program, one per line. Some work on any mob. |
 | `/49` | Guided creation | See below. |
 | `/50` | List | Prints every field. |
 
@@ -437,7 +438,7 @@ number.
 - **Body type matters**: choose the right `/26` for hit locations.
 - **Programs vs scripts**: `/29` and `/38` are separate systems; check which one
   a mob uses before changing behaviour (`docs/data-formats/mudlle-and-scripts.md`).
-- **Training mobs**: `/41` and `/39` only matter for hard-coded guildmasters.
+- **Training mobs**: `/41` only matters for hard-coded guildmasters. `/39` works for them too, and also for shopkeepers, receptionists and gatekeepers.
 
 ## Example: Updating a city guard
 

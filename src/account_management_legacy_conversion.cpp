@@ -147,30 +147,36 @@ namespace {
     }
 } // namespace
 
-bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message)
+bool find_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* out_path, std::string* error_message)
 {
-    if (resolved_path == nullptr) {
+    if (out_path == nullptr) {
         set_error(error_message, "Resolved player-file path output must not be null.");
         return false;
     }
 
+    out_path->clear();
     bool found_versioned_path = false;
-    if (!find_versioned_legacy_player_file_path(root_directory, character_name, resolved_path, &found_versioned_path, error_message))
+    if (!find_versioned_legacy_player_file_path(root_directory, character_name, out_path, &found_versioned_path, error_message))
         return false;
-    if (found_versioned_path) {
-        set_error(error_message, "");
-        return true;
-    }
 
     const std::string canonical_path = legacy_player_file_path(root_directory, character_name);
-    if (path_exists(canonical_path)) {
-        *resolved_path = canonical_path;
-        set_error(error_message, "");
-        return true;
+    if (!found_versioned_path && path_exists(canonical_path))
+        *out_path = canonical_path;
+    return true;
+}
+
+bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message)
+{
+    std::string found_path;
+    if (!find_legacy_player_file_path(root_directory, character_name, resolved_path == nullptr ? nullptr : &found_path, error_message))
+        return false;
+    if (found_path.empty()) {
+        set_error(error_message, "Failed to open legacy file '" + legacy_player_file_path(root_directory, character_name) + "': " + std::strerror(ENOENT));
+        return false;
     }
 
-    set_error(error_message, "Failed to open legacy file '" + canonical_path + "': " + std::strerror(ENOENT));
-    return false;
+    *resolved_path = found_path;
+    return true;
 }
 
 namespace {

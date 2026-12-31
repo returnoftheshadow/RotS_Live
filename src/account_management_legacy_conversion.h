@@ -31,6 +31,11 @@ struct StagedLegacyMigration {
     std::string partial_bundle_id;
 };
 
+// Sets *out_path to the character's legacy player file, a versioned one before the flat one, or to ""
+// when it has none. Returns false, setting *error_message, when that cannot be told: the folder
+// cannot be read, or holds more than one version.
+bool find_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* out_path, std::string* error_message);
+
 // Resolves a character's legacy player file, preferring a versioned file over the flat path.
 bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message);
 

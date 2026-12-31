@@ -31,6 +31,7 @@
 #include "structs.h"
 #include "utils.h"
 #include "account_management.h"
+#include "account_management_legacy_conversion.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -289,8 +290,9 @@ bool refresh_account_backed_object_file(const char_data* character)
     if (account::write_linked_character_object_file(".", GET_NAME(character), object_bytes, &error_message))
         return true;
     if (!error_message.empty()) {
+        const std::string redacted_error = account::obfuscate_account_emails_in_error(error_message);
         sprintf(buf1, "SYSERR: failed to refresh account-native object file for %s: %s",
-            GET_NAME(character), error_message.c_str());
+            GET_NAME(character), redacted_error.c_str());
         log(buf1);
     }
     return false;
@@ -690,9 +692,6 @@ FILE* Crash_load(char_data* character)
         return fail_closed();
     }
 
-    // Bug: computes cost using uninitialized num_of_hours before the conditional assignment below.
-    cost = (rent.net_cost_per_hour * RENT_HALFTIME * num_of_hours / (RENT_HALFTIME + num_of_hours));
-
     /* now we're finding out how long we need to charge them */
     if ((rent.rentcode == RENT_RENTED) || (rent.rentcode == RENT_TIMEDOUT) || (rent.rentcode == RENT_FORCED)) {
         num_of_hours = (time(0) - rent.time) / SECS_PER_REAL_HOUR;
@@ -706,14 +705,16 @@ FILE* Crash_load(char_data* character)
         cost /= 100; /* TEMPORARY fix for high rent. should be looked into */
 
         /* can they pay for their rent? */
-        if (cost > GET_GOLD(character)) {
+        if (cost > 0 && cost > GET_GOLD(character)) {
             equip_lost = 1;
             sprintf(buf, "%s entering game, rented equipment lost (no $).",
                 GET_NAME(character));
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(character)), TRUE);
         } else {
             equip_lost = 0;
-            GET_GOLD(character) = std::max(GET_GOLD(character) - cost, 0);
+            if (cost > 0) {
+                GET_GOLD(character) = std::max(GET_GOLD(character) - cost, 0);
+            }
         }
     }
 
@@ -1726,19 +1727,20 @@ void Crash_extract_norents(struct obj_data* obj)
 }
 
 // Saves a player's carried items, worn gear, aliases, and followers with rent_code, refreshes
-// the account-backed object copy when completely written, and clears PLR_CRASH.
-void Crash_crashsave(struct char_data* ch, int rent_code)
+// the account-backed object copy when completely written, and clears PLR_CRASH. Returns whether both
+// copies were written whole.
+bool Crash_crashsave(struct char_data* ch, int rent_code)
 {
     struct rent_info rent {};
     int j;
     FILE* fp;
 
     if (IS_NPC(ch))
-        return;
+        return false;
 
     if (!(fp = Crash_get_file_by_name(GET_NAME(ch), "wb"))) {
         log("Couldn't open save file.");
-        return;
+        return false;
     }
     rent.rentcode = rent_code;
 
@@ -1746,12 +1748,12 @@ void Crash_crashsave(struct char_data* ch, int rent_code)
     if (!Crash_write_rentcode(ch, fp, &rent)) {
         log("crashsave: mark1");
         fclose(fp);
-        return;
+        return false;
     }
     if (!Crash_save(ch->carrying, ch, MAX_WEAR, fp)) {
         fclose(fp);
         log("crashsave: mark2");
-        return;
+        return false;
     }
     Crash_restore_weight(ch->carrying);
 
@@ -1759,7 +1761,7 @@ void Crash_crashsave(struct char_data* ch, int rent_code)
         if (ch->equipment[j]) {
             if (!Crash_save(ch->equipment[j], ch, j, fp)) {
                 fclose(fp);
-                return;
+                return false;
             }
             Crash_restore_weight(ch->equipment[j]);
         }
@@ -1774,6 +1776,61 @@ void Crash_crashsave(struct char_data* ch, int rent_code)
     if (refreshed)
         ch->specials.saved_object_file = true; /* see structs.h */
     REMOVE_BIT(PLR_FLAGS(ch), PLR_CRASH);
+    return refreshed;
+}
+
+// Writes to path the object file of a player with <ch>'s aliases and no gear or followers. Returns
+// false, perhaps leaving part of the file, when it cannot be written whole.
+static bool write_object_file_without_belongings(char_data* ch, const std::string& path)
+{
+    FILE* file = fopen(path.c_str(), "wb");
+    if (!file) {
+        return false;
+    }
+
+    rent_info rent { };
+    rent.rentcode = RENT_CRASH;
+    rent.time = time(0);
+    follower_file_elem no_more_followers { };
+    no_more_followers.fol_vnum = -17;
+    const bool written = Crash_write_rentcode(ch, file, &rent) && Crash_alias_save(ch, file)
+        && fwrite(&no_more_followers, sizeof(no_more_followers), 1, file) == 1 && !ferror(file);
+    const bool closed = fclose(file) == 0;
+    return written && closed;
+}
+
+bool Crash_save_without_belongings(char_data* ch)
+{
+    char filename[MAX_INPUT_LENGTH];
+    if (IS_NPC(ch) || !Crash_get_filename(GET_NAME(ch), filename)) {
+        return false;
+    }
+
+    const std::filesystem::path temp_path(std::string(filename) + ".tmp");
+    if (!write_object_file_without_belongings(ch, temp_path.string())) {
+        vmudlog(BRF, "SYSERR: could not write an object file without belongings for %s.", GET_NAME(ch));
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    std::error_code rename_error;
+    std::filesystem::rename(temp_path, filename, rename_error);
+    if (rename_error) {
+        vmudlog(BRF, "SYSERR: could not replace the object file of %s: %s", GET_NAME(ch), rename_error.message().c_str());
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    // The account's copy is the one a login reads, so it is written last: until then a login still
+    // finds the belongings.
+    if (!refresh_account_backed_object_file(ch)) {
+        vmudlog(BRF, "SYSERR: could not save %s without belongings in its account.", GET_NAME(ch));
+        Crash_crashsave(ch); // Puts the belongings back in whichever copy lost them.
+        return false;
+    }
+
+    REMOVE_BIT(PLR_FLAGS(ch), PLR_CRASH);
+    return true;
 }
 
 // Quietly removes the unrentable items <wearer> wears and those inside its gear.
@@ -2073,10 +2130,9 @@ int Crash_offer_rent(struct char_data* ch, struct char_data* receptionist,
             (factor == RENT_FACTOR ? " for the first day" : ""));
         act(buf, FALSE, receptionist, 0, ch, TO_VICT);
     }
-    // Bug: resets totalcost to 0 here; if GET_GOLD(ch) < 0, the branch below divides by
-    // totalcost (0) twice.
+    // Rent is free for now. A cost of 0 lasts anyone a lifetime, even someone below zero gold.
     totalcost = 0;
-    if (GET_GOLD(ch) < RENT_HALFTIME * totalcost)
+    if (totalcost > 0 && GET_GOLD(ch) < RENT_HALFTIME * totalcost)
         timeval = RENT_HALFTIME * GET_GOLD(ch) / totalcost / (RENT_HALFTIME - GET_GOLD(ch) / totalcost);
     else
         timeval = 99999;

@@ -13,6 +13,7 @@
 #include <array>
 #include <ctype.h>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdio.h>
@@ -66,6 +67,20 @@ ACMD(do_gsay);
 ACMD(do_say);
 ACMD(do_hit);
 
+// Saves <ch> as it will be once it has quit: an immortal keeps its belongings and a mortal drops
+// them. Returns false when it could not, so that quitting would lose or duplicate something.
+static bool save_before_quitting(char_data* ch)
+{
+    if (!save_char(ch, NOWHERE, 0)) {
+        return false;
+    }
+
+    if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
+        return Crash_crashsave(ch, RENT_QUIT);
+    }
+    return Crash_save_without_belongings(ch);
+}
+
 ACMD(do_quit)
 {
     affected_type* aff = affected_by_spell(ch, SPELL_FAME_WAR);
@@ -95,6 +110,14 @@ ACMD(do_quit)
         return;
     }
 
+    if (!save_before_quitting(ch)) {
+        send_to_char("You could not be saved, so you are still in the game. Please try again in a moment, "
+                     "and tell an immortal if this goes on.\n\r",
+            ch);
+        vmudlog(BRF, "SYSERR: %s could not be saved, so was not let out of the game.", GET_NAME(ch));
+        return;
+    }
+
     if (GET_LEVEL(ch) >= LEVEL_IMMORT)
         act("Goodbye, friend.. Come back soon!", FALSE, ch, 0, 0, TO_CHAR);
     else
@@ -112,7 +135,6 @@ ACMD(do_quit)
     }
 
     if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
-        Crash_crashsave(ch, RENT_QUIT);
         if (!extract_worn_gear(ch, gear_change::quiet)) {
             return;
         }
@@ -122,7 +144,6 @@ ACMD(do_quit)
     } else {
         /* same as above */
         extract_char(ch);
-        Crash_crashsave(ch);
     }
 }
 
@@ -655,34 +676,38 @@ ACMD(do_report)
     }
 }
 
-// Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper.
-// Bug: on an unrecognized coin type after a positive number, prints an error then still returns
-// amount (splitting as copper) instead of 0.
+// Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper. An
+// amount too big for an int is the biggest int, which is more than anyone has. Returns 0 after
+// telling character what is wrong when there is no amount or no kind of coin.
 int calculate_gold_amount(char* text, char* argument, const char_data* character)
 {
     char* current_argument = one_argument(argument, text);
 
     int amount = 0;
     if (is_number(text)) {
-        amount = atoi(text);
+        // strtol gives the biggest long for a number that does not fit, where atoi promises nothing.
+        amount = static_cast<int>(
+            std::min<long>(std::strtol(text, nullptr, 10), std::numeric_limits<int>::max()));
         if (amount > 0) {
             one_argument(current_argument, text);
             if (string_func::equals(text, "gold") || string_func::equals(text, "silver") || string_func::equals(text, "copper")) {
                 /* save some strcmp'ing time since only the previous three
                  * arguments could possibly have made it here */
+                long long copper = amount;
                 switch (*text) {
                 case 'g':
-                    amount *= 1000;
+                    copper *= COPP_IN_GOLD;
                     break;
                 case 's':
-                    amount *= 100;
+                    copper *= COPP_IN_SILV;
                     break;
                 case 'c':
-                    amount *= 1;
                     break;
                 }
+                amount = static_cast<int>(std::min<long long>(copper, std::numeric_limits<int>::max()));
             } else {
                 send_to_char("You must specify what type of coin to split.\r\n", character);
+                return 0;
             }
         } else {
             send_to_char("Sorry, you can't do that.\n\r", character);
@@ -1582,8 +1607,8 @@ ACMD(do_wimpy);
 
 ACMD(do_set)
 {
-    char command[50];
-    char arg[250];
+    char command[MAX_INPUT_LENGTH];
+    char arg[MAX_INPUT_LENGTH];
 
     int change_index, tmp2, len;
 

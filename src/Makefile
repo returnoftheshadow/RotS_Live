@@ -60,6 +60,7 @@ SOURCES := \
     graph.cpp \
     handler.cpp \
     interpre.cpp \
+    account_interrupted_changes.cpp \
     account_management.cpp \
     account_management_assets.cpp \
     account_management_filesystem.cpp \

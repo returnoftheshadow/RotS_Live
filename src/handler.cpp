@@ -1554,10 +1554,7 @@ bool cast_quietly_worn_gear(char_data* wearer, poison_before_gear prior_poison,
 struct obj_data* unequip_char(struct char_data* ch, int pos, gear_change change)
 {
     int j;
-    int was_poisoned = 0;
     struct obj_data* obj;
-
-    was_poisoned = IS_AFFECTED(ch, AFF_POISON);
 
     assert(pos >= 0 && pos < MAX_WEAR);
 
@@ -1600,7 +1597,7 @@ struct obj_data* unequip_char(struct char_data* ch, int pos, gear_change change)
         }
     }
 
-    // An affect removal (spell handler or poison damage) can free the wearer, leaving obj unowned.
+    // An affect removal (spell handler) could free the wearer, leaving obj unowned.
     freed_watch wearer_watch(ch);
     for (j = 0; j < MAX_OBJ_AFFECT; j++) {
         if (!changes_wearer_through_affect(obj, j, change)) {
@@ -1619,30 +1616,7 @@ struct obj_data* unequip_char(struct char_data* ch, int pos, gear_change change)
 
     affect_total(ch);
 
-    // Special case for poisoned objects.  The wearer should get poison damage
-    // when wearing/removing something poisoned. A dying wearer being stripped, or one in no room
-    // (being removed from the game), is not hurt: that death would be a second one.
-    if (change == gear_change::cast && was_poisoned != 0 && !IS_AFFECTED(ch, AFF_POISON)
-        && GET_POS(ch) > POSITION_DEAD && ch->in_room != NOWHERE) {
-        extern void raw_kill(struct char_data * ch, const char_data * killer, int attacktype);
-
-        damage(ch, ch, 5, SPELL_POISON, 0);
-        if (wearer_watch.freed()) {
-            obj->carried_by = nullptr;
-            return obj;
-        }
-
-        if (GET_HIT(ch) <= 0) {
-            act("$n suddenly collapses on the ground.",
-                TRUE, ch, 0, 0, TO_ROOM);
-            send_to_char("Your body failed to the magic.\n\r", ch);
-            raw_kill(ch, NULL, 0);
-            if (wearer_watch.freed()) {
-                obj->carried_by = nullptr;
-            }
-        }
-    }
-
+    // The poison an item gives hurts as it goes on and while it is worn, not as it comes off.
     return (obj);
 }
 
@@ -2139,16 +2113,7 @@ void extract_char(struct char_data* ch, int new_room)
     abort_delay(ch);
 
     if (ch->desc) {
-        /* Forget snooping */
-        if (ch->desc->snoop.snooping)
-            ch->desc->snoop.snooping->desc->snoop.snoop_by = 0;
-
-        if (ch->desc->snoop.snoop_by) {
-            send_to_char("Your victim is no longer among us.\n\r",
-                ch->desc->snoop.snoop_by);
-            ch->desc->snoop.snoop_by->desc->snoop.snooping = 0;
-        }
-        ch->desc->snoop.snooping = ch->desc->snoop.snoop_by = 0;
+        end_snoops(*ch->desc);
     }
 
     if (ch->carrying) {
@@ -2277,6 +2242,11 @@ void extract_char(struct char_data* ch, int new_room)
             do_look(ch, "", 0, 0, 0);
         } else {
             ch->desc->connected = CON_SLCT;
+            // More lines may wait in the game than at the menu, where too many close the connection.
+            // A few may be menu choices sent along with the quit, so those are left.
+            if (ch->desc->input.line_count > MAX_LINES_TAKEN_TO_MENU) {
+                clear_queue_after(ch->desc->input, 0);
+            }
             show_character_menu(ch->desc);
         }
     } else {

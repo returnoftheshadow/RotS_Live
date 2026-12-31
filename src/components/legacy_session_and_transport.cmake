@@ -2,6 +2,7 @@ rots_component(
     NAME legacy_session_and_transport
     LAYER 4
     SOURCES
+        account_interrupted_changes.cpp
         account_management.cpp
         account_management_assets.cpp
         account_management_filesystem.cpp
@@ -49,6 +50,7 @@ rots_component(
         account_character_selection.h
         account_errors.h
         account_index.h
+        account_interrupted_changes.h
         account_management.h
         account_management_asset_writing.h
         account_management_assets.h
@@ -99,6 +101,7 @@ rots_component(
         standard_classes.h
     TEST_SOURCES
         tests/game_boot_options_tests.cpp
+        tests/account_interrupted_changes_tests.cpp
         tests/account_management_tests.cpp
         tests/account_rules_tests.cpp
         tests/account_service_parity_tests.cpp
@@ -131,6 +134,7 @@ rots_component(
         tests/exploits_json_tests.cpp
         tests/interpre_account_menu_tests.cpp
         tests/login_entry_tests.cpp
+        tests/connection_event_tests.cpp
         tests/msdp_autoexits_bit_tests.cpp
         tests/game_heartbeat_tests.cpp
         tests/command_interpreter_callback_tests.cpp

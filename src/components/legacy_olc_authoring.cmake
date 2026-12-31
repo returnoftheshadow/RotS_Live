@@ -9,10 +9,13 @@ rots_component(
         shapescript.cpp
         shapezon.cpp
         shape_copy.cpp
+    HEADERS
+        unsuitable_status.h
     TEST_SOURCES
         tests/loader_editor_bounds_tests.cpp
         tests/shape_section_tests.cpp
         tests/shape_copy_tests.cpp
+        tests/unsuitable_status_tests.cpp
     DEPENDS
         color_palette
         clocks

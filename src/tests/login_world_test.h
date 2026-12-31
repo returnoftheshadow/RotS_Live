@@ -11,6 +11,7 @@
 #include "temporary_working_directory.h"
 
 #include "account_management.h"
+#include "big_brother.h"
 #include "structs.h"
 
 #include <gtest/gtest.h>
@@ -27,6 +28,7 @@ extern char* motd;
 extern int restrict;
 extern char* wizlock_msg;
 extern struct room_data world;
+extern struct weather_data weather_info;
 
 namespace login_tests {
 
@@ -36,6 +38,9 @@ class LoginWorldTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
+        // Made at boot; a connection that closes is reported to it. Making it again keeps the one
+        // there is.
+        game_rules::big_brother::create(weather_info, &world);
         // Selecting a character can record its player ID here.
         std::error_code error;
         std::filesystem::create_directories("misc", error);
