@@ -29,7 +29,7 @@ std::string format_account_character_prompt(const std::string& root_directory,
     std::ostringstream output;
     output << "\n\rLinked characters for your account:\n\r";
     output << format_account_character_short_roster(root_directory, account, sort, filter);
-    output << "\n\rSort: (A)-Z  (L)evel  ra(C)e  (S)ide      Show only: (W)arrior (R)anger (T)mystic (M)age\n\r";
+    output << "\n\rSort: [A]-Z  [L]evel  Ra[C]e  [S]ide      Show only: [W]arrior [R]anger Mys[T]ic [M]age\n\r";
     output << "0) Back to Account Menu.\n\r";
     output << "\n\rCharacter number or name: ";
     return output.str();

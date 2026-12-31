@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -1123,7 +1124,7 @@ TEST_F(AccountManagement, FormatsCharacterPromptWithLinkedCharacterList)
         "\n\rLinked characters for your account:\n\r"
         "1) [ 50 WdE] Aragorn     2) [ 45 Hum] Legolas     \n\r"
         "\n\r2 characters displayed.\n\r"
-        "\n\rSort: (A)-Z  (L)evel  ra(C)e  (S)ide      Show only: (W)arrior (R)anger (T)mystic (M)age\n\r"
+        "\n\rSort: [A]-Z  [L]evel  Ra[C]e  [S]ide      Show only: [W]arrior [R]anger Mys[T]ic [M]age\n\r"
         "0) Back to Account Menu.\n\r"
         "\n\rCharacter number or name: ");
 }
@@ -4825,6 +4826,37 @@ TEST_F(RosterOrderTest, SelectionByNumberMatchesTheRenderedRowUnderEverySortAndF
                 << "a row past the end of the rendered roster was selectable";
         }
     }
+}
+
+TEST_F(RosterOrderTest, CharacterPromptLegendUsesStandardizedBracketedHotkeys)
+{
+    const account::AccountData account_data = make_sortable_account();
+    const std::string prompt = account::format_account_character_prompt(
+        ".", account_data, account::RosterSort::Account, account::RosterFilter::None);
+
+    const std::vector<std::string> lines = split_on_terminator(prompt);
+    const std::string expected_legend =
+        "Sort: [A]-Z  [L]evel  Ra[C]e  [S]ide      Show only: [W]arrior [R]anger Mys[T]ic [M]age";
+    const auto matching_line = std::find(lines.begin(), lines.end(), expected_legend);
+    EXPECT_NE(matching_line, lines.end())
+        << "Expected standardized bracketed sort/filter legend in prompt:\n"
+        << prompt;
+}
+
+// Legacy behaviour record: before hotkey standardization, the roster legend used parentheses
+// around keys, lowercase "ra(C)e", and "(T)mystic" instead of "Mys[T]ic".
+TEST_F(RosterOrderTest, CharacterPromptLegendDoesNotUseLegacyParenthesizedHotkeys)
+{
+    const account::AccountData account_data = make_sortable_account();
+    const std::string prompt = account::format_account_character_prompt(
+        ".", account_data, account::RosterSort::Account, account::RosterFilter::None);
+
+    const size_t alpha_sort_pos = prompt.find("(A)-Z");
+    EXPECT_EQ(alpha_sort_pos, std::string::npos) << prompt;
+    const size_t race_sort_pos = prompt.find("ra(C)e");
+    EXPECT_EQ(race_sort_pos, std::string::npos) << prompt;
+    const size_t mystic_filter_pos = prompt.find("(T)mystic");
+    EXPECT_EQ(mystic_filter_pos, std::string::npos) << prompt;
 }
 
 // With 250 linked characters under a non-Account sort, a character stored past the 200-entry cap
