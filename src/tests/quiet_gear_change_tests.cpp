@@ -7,6 +7,7 @@
 // stand in the room: every item spell, and the blow of an item's poison, as putting the gear on
 // casts them.
 #include "scripted_room_fixture.h"
+#include "saved_files.h"
 #include "scoped_empty_player_table.h"
 
 #include "../account_management.h"
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -90,6 +92,8 @@ constexpr int LOGIN_ROOM_VNUM = SECOND_ROOM;
 // The idle timer, in minutes, from which the next idle check pulls a player into the void and
 // removes them from the game at once.
 constexpr int IDLE_MINUTES_BEFORE_REMOVAL = 28;
+// The idle timer from which the next idle check only pulls the player into the void.
+constexpr int IDLE_MINUTES_BEFORE_VOID = 8;
 // The idle player's level, a mortal's: check_idling removes nobody of LEVEL_GOD or above who is
 // connected, and the idler is a mortal with no connection.
 constexpr int IDLER_LEVEL = 10;
@@ -375,6 +379,8 @@ protected:
     {
         take_player_off_the_character_list();
         release_player_aliases();
+        // The fixture never frees the player, whose address big brother may hold by now.
+        game_rules::big_brother::instance().on_character_freed(&m_player);
         world[0].name = m_saved_room_name;
         world[0].description = m_saved_room_description;
         world[0].room_flags = m_saved_room_flags;
@@ -2340,6 +2346,167 @@ TEST_F(AccountQuittingTest, AMortalKeepsItsAccountsCopyWhenTheOtherCannotBeRepla
     EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
     EXPECT_EQ(m_stone->carried_by, &m_player);
     EXPECT_EQ(count_items_in_account(), 2u);
+}
+
+namespace {
+
+// Which of a player's saves a log line is about.
+constexpr char CHARACTER_SAVE[] = "character";
+constexpr char BELONGINGS_SAVE[] = "belongings";
+
+// A player whose character and belongings are saved, standing in room 0 beside the void.
+class SaveOrderTest : public AccountQuittingTest {
+protected:
+    void SetUp() override
+    {
+        ASSERT_NO_FATAL_FAILURE(AccountQuittingTest::SetUp());
+        link_second_room();
+        m_player.specials.was_in_room = NOWHERE;
+        ASSERT_TRUE(save_char(&m_player, NOWHERE, 0));
+    }
+
+    std::string character_file()
+    {
+        return account::account_character_player_path(".", ACCOUNT_NAME, GET_NAME(&m_player));
+    }
+
+    // Gives the player a third item, which no save has yet and which marks the gear as changed.
+    void give_an_unsaved_item()
+    {
+        obj_to_char(make_object(BREAD_VNUM, 0), &m_player);
+        ASSERT_TRUE(IS_SET(PLR_FLAGS(&m_player), PLR_CRASH));
+        ASSERT_EQ(count_items_in_account(), 2u);
+    }
+
+    // Whether the character on disk was written before the last save of its gear.
+    bool was_saved_before_the_gear()
+    {
+        return rots_tests::was_saved_before_the_gear(ACCOUNT_NAME, GET_NAME(&m_player));
+    }
+
+    // Lets neither the character nor its belongings be written.
+    void block_both_saves()
+    {
+        ASSERT_NO_FATAL_FAILURE(rots_tests::block_saves_of(character_file()));
+        std::error_code error;
+        std::filesystem::remove(player_object_file(), error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_NO_FATAL_FAILURE(block(player_object_file().string()));
+    }
+
+    // The saves that failed, in the order logged tells of them. It relies on the two log lines below.
+    static std::vector<std::string> failed_saves(const std::string& logged)
+    {
+        std::vector<std::string> saves;
+        std::istringstream lines(logged);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.find("save_char: failed to write") != std::string::npos) {
+                saves.push_back(CHARACTER_SAVE);
+            } else if (line.find("SYSERR: unable to open crashsave file") != std::string::npos) {
+                saves.push_back(BELONGINGS_SAVE);
+            }
+        }
+        return saves;
+    }
+
+    // The room the player's saved character comes back to.
+    int saved_load_room()
+    {
+        char_file_u stored_character { };
+        std::string error_message;
+        EXPECT_TRUE(account::read_account_character_file(".", ACCOUNT_NAME, GET_NAME(&m_player), &stored_character, &error_message))
+            << error_message;
+        return stored_character.specials2.load_room;
+    }
+};
+
+} // namespace
+
+TEST_F(SaveOrderTest, TheVoidSavesTheCharacterThenItsBelongings)
+{
+    ASSERT_NO_FATAL_FAILURE(give_an_unsaved_item());
+    ASSERT_FALSE(was_saved_before_the_gear());
+    m_player.specials.timer = IDLE_MINUTES_BEFORE_VOID;
+
+    ASSERT_EQ(check_idling(&m_player), 0);
+
+    EXPECT_TRUE(was_saved_before_the_gear());
+    EXPECT_EQ(count_items_in_account(), 3u);
+}
+
+TEST_F(SaveOrderTest, TheVoidSavesTheRoomThePlayerIsTakenFrom)
+{
+    ASSERT_TRUE(save_char(&m_player, SECOND_ROOM_VNUM, 0));
+    ASSERT_EQ(saved_load_room(), SECOND_ROOM_VNUM);
+    m_player.specials.timer = IDLE_MINUTES_BEFORE_VOID;
+
+    ASSERT_EQ(check_idling(&m_player), 0);
+
+    EXPECT_EQ(m_player.in_room, SECOND_ROOM);
+    EXPECT_EQ(saved_load_room(), ROOM_VNUM);
+}
+
+TEST_F(SaveOrderTest, TheVoidTakesAPlayerWhoCannotBeSaved)
+{
+    ASSERT_NO_FATAL_FAILURE(give_an_unsaved_item());
+    ASSERT_NO_FATAL_FAILURE(block_both_saves());
+    m_player.specials.timer = IDLE_MINUTES_BEFORE_VOID;
+
+    EXPECT_EQ(check_idling(&m_player), 0);
+
+    EXPECT_EQ(m_player.in_room, SECOND_ROOM);
+    EXPECT_EQ(count_items_in_account(), 2u);
+}
+
+// The second save of the character is the one that puts the player back in the game.
+TEST_F(SaveOrderTest, ADeathSavesTheCharacterThenItsBelongingsThenTheCharacterAgain)
+{
+    ASSERT_NO_FATAL_FAILURE(block_both_saves());
+
+    testing::internal::CaptureStderr();
+    raw_kill(&m_player, nullptr, 0);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    const std::vector<std::string> expected { CHARACTER_SAVE, BELONGINGS_SAVE, CHARACTER_SAVE };
+    EXPECT_EQ(failed_saves(logged), expected) << logged;
+}
+
+TEST_F(SaveOrderTest, ADeathLeavesACharacterSavedAfterItsBelongings)
+{
+    ASSERT_NO_FATAL_FAILURE(give_an_unsaved_item());
+    ASSERT_TRUE(save_char(&m_player, NOWHERE, 0));
+    ASSERT_TRUE(was_saved_before_the_gear());
+
+    raw_kill(&m_player, nullptr, 0);
+
+    EXPECT_FALSE(was_saved_before_the_gear());
+    EXPECT_EQ(count_items_in_account(), 0u);
+}
+
+// The quit's first save of the character comes before the gear, so this is a later one.
+TEST_F(SaveOrderTest, AMortalsQuitLeavesACharacterSavedAfterItsBelongings)
+{
+    ASSERT_NO_FATAL_FAILURE(give_an_unsaved_item());
+    ASSERT_TRUE(save_char(&m_player, NOWHERE, 0));
+    ASSERT_TRUE(was_saved_before_the_gear());
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_FALSE(was_saved_before_the_gear());
+    EXPECT_EQ(count_items_in_account(), 0u);
+}
+
+// A death saves the start room's place in the world where the room's number would be expected.
+TEST_F(SaveOrderTest, ADeathSavesTheStartRoomsIndexInPlaceOfItsNumber)
+{
+    r_mortal_start_room[RACE_HUMAN] = SECOND_ROOM;
+
+    raw_kill(&m_player, nullptr, 0);
+
+    EXPECT_EQ(m_player.in_room, SECOND_ROOM);
+    EXPECT_EQ(saved_load_room(), SECOND_ROOM);
+    EXPECT_EQ(count_items_in_account(), 0u);
 }
 
 TEST_F(QuittingTest, AMortalLeavesItsBelongingsOnTheGroundAndNoneInItsSave)
