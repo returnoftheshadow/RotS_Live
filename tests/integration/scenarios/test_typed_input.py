@@ -7,6 +7,7 @@ import re
 import pytest
 
 from rots_harness import world
+from rots_harness.accounts import CHARACTER_MENU_PROMPT
 from rots_harness.characters import IMPLEMENTOR, custom_mage
 from rots_harness.immortal_commands import load_mob
 from rots_harness.replies import reply_to
@@ -25,9 +26,6 @@ COMMANDS_CLEARED_NOTICE = "More than 300 commands waiting: most cleared. Pause b
 # Time for the two kept commands to run, and for any command that should not run to show itself. Also
 # more than enough for the server to read a paste.
 AFTER_CLEAR_SECONDS = 2.0
-
-# The end of the character menu, shown when a character leaves the game (interpre.cpp).
-CHARACTER_MENU_PROMPT = "Make your choice:"
 
 # More commands behind a quit than may wait outside the game (MAX_LINES_WAITING_BEFORE_GAME,
 # comm.h), and enough that too many would still wait seconds after the quit.
