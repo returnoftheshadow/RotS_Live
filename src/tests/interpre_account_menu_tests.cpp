@@ -696,7 +696,7 @@ TEST(InterpreAccountMenu, AccountMenuPlayChoiceWritesWhoStyleCharacterPromptToDe
         "\n\rLinked characters for your account:\n\r"
         "1) [ 50 WdE] Aragorn     2) [ 45 Hum] Legolas     \n\r"
         "\n\r2 characters displayed.\n\r"
-        "\n\rSort: (A)-Z  (L)evel  ra(C)e  (S)ide      Show only: (W)arrior (R)anger (T)mystic (M)age\n\r"
+        "\n\rSort: [A]-Z  [L]evel  Ra[C]e  [S]ide      Show only: [W]arrior [R]anger Mys[T]ic [M]age\n\r"
         "0) Back to Account Menu.\n\r"
         "\n\rCharacter number or name: ");
 }
