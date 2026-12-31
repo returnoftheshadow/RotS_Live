@@ -74,7 +74,7 @@ int wielded_swing_speed(const WieldedWeapon& weapon)
     const std::int64_t dexterity_speed = raw_weapon_swing_speed(weapon.dexterity, weapon.weight, weapon.bulk);
     const std::int64_t bulk = weapon.bulk;
     // For all 32-bit int inputs with bulk <= 3 and non-zero resistance, |speed * bulk| <= 4.3e16
-    // and |dexterity_speed * (5 - bulk)| <= 4.8e16, well within int64_t.
+    // and |dexterity_speed * (5 - bulk)| <= 4.9e16, well within int64_t.
     const std::int64_t blended_speed = (speed * bulk / 5) + (dexterity_speed * (5 - bulk) / 5);
     const std::int64_t effective_speed = std::max(speed, blended_speed);
     return clamp_to_int(effective_speed);

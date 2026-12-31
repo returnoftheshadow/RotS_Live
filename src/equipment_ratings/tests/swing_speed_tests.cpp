@@ -132,9 +132,9 @@ TEST(SwingSpeed, WeaponSwingSpeedClampsOutsideIntRange)
 
 TEST(SwingSpeed, CombinedSpeedHandlesLargeNullSpeedWithoutOverflowOrZeroDivide)
 {
-    // 65536 * 65536 overflows 32-bit int to 0; 50000 * 50000 overflows signed 32-bit int.
+    // 65536 * 65536 wraps to 0 in 32-bit int; 65537 * 65537 wraps to 131073 (so 1000000 / 37 = 27027).
     EXPECT_EQ(combined_swing_speed(33333, 65536), 33333);
-    EXPECT_EQ(combined_swing_speed(33333, 50000), 33333);
+    EXPECT_EQ(combined_swing_speed(33333, 65537), 33333);
 }
 
 TEST(SwingSpeed, WieldedSpeedClampsExtremeAbilitiesAtLightAndMaxDexterityBulk)
