@@ -25,7 +25,7 @@
 #include "color.h"
 #include "comm.h"
 #include "connection_entry_policy.h"
-#include "crash_report.h"
+#include "rots/crash_report/crash_report.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "game_boot_options.h"
@@ -40,8 +40,9 @@
 #include "note_writing.h"
 #include "perf_monitor.h"
 #include "prompt_marker.h"
+#include "program_end.h"
 #include "protocol.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "script.h"
 #include "server_log.h"
 #include "signal_requests.h"
@@ -437,37 +438,6 @@ bool parse_startup_options(int argc, char** argv, StartupOptions* options, std::
     return true;
 }
 
-void seed_random_numbers(
-    std::optional<unsigned int> requested_seed, RandomSeedSource& draw_fresh_seed)
-{
-    if (requested_seed.has_value()) {
-        std::srand(*requested_seed);
-        const std::string message = "Random numbers seeded with "
-            + std::to_string(*requested_seed) + " from --random-seed.";
-        log(message.c_str());
-        return;
-    }
-
-    const unsigned int fresh_seed = draw_fresh_seed();
-    std::srand(fresh_seed);
-    const std::string message = "Random numbers seeded with " + std::to_string(fresh_seed)
-        + "; start with --random-seed " + std::to_string(fresh_seed) + " to repeat them.";
-    log(message.c_str());
-}
-
-unsigned int draw_clock_seed()
-{
-    // Folding the high half into the low half keeps both the fast-changing nanoseconds and the
-    // date in the 32 bits std::srand takes.
-    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-    const std::chrono::system_clock::duration since_epoch = now.time_since_epoch();
-    const std::chrono::nanoseconds nanoseconds_since_epoch
-        = std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch);
-    const std::uint64_t nanoseconds = static_cast<std::uint64_t>(nanoseconds_since_epoch.count());
-    static_assert(std::numeric_limits<unsigned int>::digits >= 32, "the folded seed must fit");
-    return static_cast<std::uint32_t>(nanoseconds ^ (nanoseconds >> 32));
-}
-
 /* extern fcnts */
 void boot_db(void);
 void string_add(struct descriptor_data* d, char* str);
@@ -519,21 +489,9 @@ char* wait_wheel[8] = { "\r|\r", "\r\\\r", "\r-\r", "\r/\r", "\r|\r", "\r\\\r", 
 
 void sigsegv_handler(int sig)
 {
-    const bool has_second_thread = background_log_thread_runs();
-    if (has_second_thread) {
-        // The restart script waits for this program to end. The limit leaves as much time for the
-        // report as finish_background_log_in_signal_handler() takes for the log.
-        limit_crash_time(std::chrono::seconds(10));
-        finish_background_log_in_signal_handler();
-    }
-
+    begin_crash(CrashWork::REPORT);
     crash_report::write(sig);
-    if (has_second_thread) {
-        // exit() frees memory, which would wait for ever if the crash was inside malloc(): with a
-        // second thread, malloc() takes a lock that this thread then still holds.
-        std::_Exit(1);
-    }
-    exit(1);
+    end_crashed_program(1);
 }
 
 /* *********************************************************************
@@ -570,7 +528,9 @@ void run_the_game(GameRunSettings settings)
     // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
-    if (boot_option(BOOT_BACKGROUND_LOG) != 0) {
+    set_log_write_timer(&perf_log_write_timer());
+    if (game_boot_options.running(rots::boot_options::OptionId::BACKGROUND_LOG) != 0
+        && prepare_for_background_threads()) {
         start_background_log();
     }
     log("Entering game loop.");
@@ -1492,7 +1452,7 @@ static void save_players_before_shutdown()
 void game_loop(SocketType s, const GameRunSettings& settings)
 {
     // The heartbeat only observes the schedule; settings keeps it alive for the loop.
-    GameHeartbeat heartbeat(settings.schedule);
+    GameHeartbeat heartbeat(settings.schedule, settings.clock);
     fd_set input_set, output_set, exception_set;
     // The earliest instant the next pass may start: each pass moves it to the end of its sleep.
     std::chrono::steady_clock::time_point pulse_start = std::chrono::steady_clock::now();
@@ -1508,29 +1468,29 @@ void game_loop(SocketType s, const GameRunSettings& settings)
         }
         perf_note_wake(pulse_start);
         perf_begin_pulse();
-        perf_enter_step(PerfStep::Connections);
+        perf_enter_step(PerfStep::CONNECTIONS);
         accept_new_connection(s, input_set);
         close_failed_connections(input_set, output_set, exception_set);
-        perf_end_step(PerfStep::Connections);
-        perf_enter_step(PerfStep::Input);
+        perf_end_step(PerfStep::CONNECTIONS);
+        perf_enter_step(PerfStep::INPUT);
         read_typed_input(input_set);
-        perf_end_step(PerfStep::Input);
+        perf_end_step(PerfStep::INPUT);
         /* Delayed actions that finish this pulse run before anything typed this pulse. */
-        perf_enter_step(PerfStep::Delayed);
+        perf_enter_step(PerfStep::DELAYED);
         process_waiting_list();
-        perf_end_step(PerfStep::Delayed);
-        perf_enter_step(PerfStep::Commands);
+        perf_end_step(PerfStep::DELAYED);
+        perf_enter_step(PerfStep::COMMANDS);
         run_typed_commands(settings.entry_policy);
-        perf_end_step(PerfStep::Commands);
-        perf_enter_step(PerfStep::Output);
+        perf_end_step(PerfStep::COMMANDS);
+        perf_enter_step(PerfStep::OUTPUT);
         send_buffered_output(output_set);
-        perf_end_step(PerfStep::Output);
-        perf_enter_step(PerfStep::Connections);
+        perf_end_step(PerfStep::OUTPUT);
+        perf_enter_step(PerfStep::CONNECTIONS);
         close_finished_connections();
-        perf_end_step(PerfStep::Connections);
-        perf_enter_step(PerfStep::Prompts);
+        perf_end_step(PerfStep::CONNECTIONS);
+        perf_enter_step(PerfStep::PROMPTS);
         send_prompts();
-        perf_end_step(PerfStep::Prompts);
+        perf_end_step(PerfStep::PROMPTS);
         heartbeat.run_pass();
         report_background_log();
         perf_end_pulse();
@@ -1729,76 +1689,31 @@ void flush_queues(struct descriptor_data* d)
  *  socket handling						    *
  ****************************************************************** */
 
-// Creates, binds, and listens on a non-blocking TCP listening socket for port;
-// exits the process on failure.
+// Exit on listener setup errors. Only bind failures request the restart marker.
 SocketType init_socket(sh_int port)
 {
-    SocketType s;
-    int opt = 1;
     char hostname[MAX_HOSTNAME + 1];
-    struct sockaddr_in sa;
-    struct sockaddr* saddr;
-
-    saddr = (struct sockaddr*)&sa;
-    memset(saddr, 0, sizeof(struct sockaddr_in));
     if (gethostname(hostname, MAX_HOSTNAME)) {
         perror("gethostname");
         exit(1);
     }
-
-    sa.sin_port = htons(port);
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = 0;
-
-    s = socket(AF_INET, SOCK_STREAM, 0);
-    if (!rots_net::is_valid_socket(s)) {
-        perror("Init-socket");
-        exit(1);
-    }
-
-    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char*)&opt, sizeof(opt)) < 0) {
-        perror("setsockopt REUSEADDR");
-        exit(1);
-    }
-
-    /* #ifdef USE_LINGER */
-    {
-        struct linger ld;
-
-        ld.l_onoff = 0; // FINGOLFIN changed from 1 on 24th April 2001
-        ld.l_linger = 0;
-        if (setsockopt(s, SOL_SOCKET, SO_LINGER, (char*)&ld, sizeof(ld)) < 0) {
-            perror("setsockopt LINGER");
-            exit(1);
+    const auto listener = rots_net::open_listener(htonl(INADDR_ANY), static_cast<std::uint16_t>(port), 3);
+    if (!rots_net::is_valid_socket(listener.handle)) {
+        errno = listener.error;
+        perror(listener.operation);
+        if (listener.bind_failed) {
+            system("touch ../.killscript");
         }
-    }
-    /* #endif */
-
-    if (bind(s, saddr, sizeof(struct sockaddr)) != 0) {
-        perror("bind");
-        rots_net::close_socket(s);
-        system("touch ../.killscript");
         exit(1);
     }
-
-    // set_nonblocking handles its own problems
-    rots_net::set_nonblocking(s);
-
-    listen(s, 3);
-
-    return (s);
+    return listener.handle;
 }
 
 // Accepts a client socket from listening socket s and sets TCP_NODELAY and SO_KEEPALIVE.
 // Returns the accepted socket, or 0 on failure.
 SocketType pnew_connection(SocketType s)
 {
-    struct sockaddr_in isa;
-    socklen_t i;
-    SocketType t;
-
-    i = sizeof(isa);
-    t = accept(s, (struct sockaddr*)(&isa), &i);
+    const SocketType t = rots_net::accept(s);
     if (!rots_net::is_valid_socket(t)) {
         write_error_to_server_log("Accept");
         return (0);

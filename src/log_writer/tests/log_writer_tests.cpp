@@ -1,5 +1,5 @@
-#include "file_log.h"
-#include "log_writer.h"
+#include "rots/log_writer/file_log.h"
+#include "rots/log_writer/log_writer.h"
 
 #include <gtest/gtest.h>
 

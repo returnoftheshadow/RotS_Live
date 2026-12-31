@@ -1,6 +1,9 @@
+#include "startup_seed.h"
+#include "rots/clocks/clock.h"
 /* server_startup.cpp */
 
 #include "server_startup.h"
+#include "rots/dice/stdlib_random_source.h"
 
 #include "comm.h"
 #include "server_log.h"
@@ -18,6 +21,22 @@ extern int no_rent_check;
 extern int restrict;
 
 //============================================================================
+void seed_and_log_random_numbers(
+    std::optional<unsigned int> requested_seed, RandomSeedSource& draw_fresh_seed)
+{
+    const auto fresh_seed = rots::dice::seed_random_numbers(requested_seed, draw_fresh_seed);
+    if (requested_seed.has_value()) {
+        const std::string message = "Random numbers seeded with "
+            + std::to_string(*requested_seed) + " from --random-seed.";
+        log(message.c_str());
+        return;
+    }
+
+    const std::string message = "Random numbers seeded with " + std::to_string(fresh_seed)
+        + "; start with --random-seed " + std::to_string(fresh_seed) + " to repeat them.";
+    log(message.c_str());
+}
+
 void prepare_server_process(const StartupOptions& startup_options)
 {
     signal(SIGSEGV, sigsegv_handler);
@@ -66,5 +85,5 @@ void prepare_server_process(const StartupOptions& startup_options)
 
     // Open command log
     open_last_commands();
-    seed_random_numbers(startup_options.random_seed, draw_clock_seed);
+    seed_and_log_random_numbers(startup_options.random_seed, rots::clocks::draw_clock_seed);
 }

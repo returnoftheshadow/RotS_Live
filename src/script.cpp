@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -2055,7 +2055,7 @@ static int run_script(struct info_script* info, struct script_data* position,
 
     running_script_guard script_context;
     running_script_frame frame(info);
-    PerfScriptScope hang_place(PerfScriptKind::Script,
+    PerfTimedScriptScope hang_place(PerfScriptKind::SCRIPT,
         script_table != nullptr && info->index >= 0 && info->index <= top_of_script_table
             ? script_table[info->index].number
             : -1);

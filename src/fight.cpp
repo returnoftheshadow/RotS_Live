@@ -24,6 +24,7 @@
 #include "limits.h"
 #include "object_text.h"
 #include "pkill.h"
+#include "rots/equipment_ratings/weapon_hit_type.h"
 #include "script.h"
 #include "spells.h"
 #include "structs.h"
@@ -2184,50 +2185,7 @@ void do_riposte(struct char_data* ch, struct char_data* victim)
 // Maps a weapon object's value[3] weapon type integer to a TYPE_* hit constant.
 int weapon_hit_type(int weapon_type)
 {
-    int w_type;
-    switch (weapon_type) {
-    case 0:
-    case 1:
-    case 2:
-        w_type = TYPE_WHIP; /* whip */
-        break;
-    case 3:
-    case 4:
-        w_type = TYPE_SLASH;
-        break;
-    case 5:
-        w_type = TYPE_FLAIL; /* flail */
-        break;
-    case 6:
-        w_type = TYPE_CRUSH;
-        break;
-    case 7:
-        w_type = TYPE_BLUDGEON;
-        break;
-    case 8:
-    case 9:
-        w_type = TYPE_CLEAVE;
-        break;
-    case 10:
-        w_type = TYPE_SPEARS;
-        break;
-    case 11:
-        w_type = TYPE_PIERCE;
-        break;
-    case 12:
-        w_type = TYPE_SMITE;
-        break;
-    case 13:
-        // Bug: missing break causes case 13 to fall through from TYPE_WHIP to TYPE_BLUDGEON.
-        w_type = TYPE_WHIP;
-    case 14:
-        w_type = TYPE_BLUDGEON;
-        break;
-    default:
-        w_type = TYPE_HIT;
-        break;
-    }
-    return w_type;
+    return rots::equipment_ratings::weapon_hit_type(weapon_type);
 }
 
 /*

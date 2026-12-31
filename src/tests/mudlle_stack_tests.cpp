@@ -271,7 +271,7 @@ TEST_F(MudlleStackTest, AHangInAProgramNamesTheProgramAndItsCommand)
     perf_set_log_path_for_tests("/dev/null");
     perf_reset_for_tests();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Mobs);
+    perf_enter_step(PerfStep::MOBS);
     intelligent(&m_host, &m_host, 0, no_argument, SPECIAL_DELAY, nullptr);
     perf_end_pulse();
     perf_reset_for_tests();
@@ -305,7 +305,7 @@ static std::string run_until_stuck(char_data& host)
     perf_set_log_path_for_tests("/dev/null");
     perf_reset_for_tests();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Mobs);
+    perf_enter_step(PerfStep::MOBS);
     intelligent(&host, &host, 0, no_argument, SPECIAL_DELAY, nullptr);
     perf_end_pulse();
     perf_reset_for_tests();

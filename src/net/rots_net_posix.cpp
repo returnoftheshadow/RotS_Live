@@ -1,7 +1,7 @@
 // The rots_net functions for POSIX platforms, Linux and Apple, which make their sockets'
 // calls through libc and report errors in errno.
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #if !defined(PREDEF_PLATFORM_POSIX)
 #error "rots_net_posix.cpp is built only for POSIX platforms; see src/CMakeLists.txt"
@@ -25,19 +25,20 @@ namespace rots_net {
 #if defined(__linux__)
 namespace {
 
-// Reads one end's IPv4 address (getsockname or getpeername); false for any other kind of socket.
-template <typename ReadAddress>
-bool read_ipv4_address(ReadAddress read_address, SocketType socket_handle, in_addr_t* out_address)
-{
-    sockaddr_in address = {};
-    socklen_t address_length = sizeof(address);
-    if (read_address(socket_handle, reinterpret_cast<sockaddr*>(&address), &address_length) != 0
-        || address.sin_family != AF_INET) {
-        return false;
+    // Reads one end's IPv4 address via getsockname or getpeername; returns false for non-IPv4 sockets.
+    template <typename ReadAddress>
+    bool read_ipv4_address(ReadAddress read_address, SocketType socket_handle, in_addr_t* out_address)
+    {
+        sockaddr_in address = { };
+        socklen_t address_length = sizeof(address);
+        const int result = read_address(socket_handle, reinterpret_cast<sockaddr*>(&address), &address_length);
+        if (result != 0 || address.sin_family != AF_INET) {
+            return false;
+        }
+
+        *out_address = address.sin_addr.s_addr;
+        return true;
     }
-    *out_address = address.sin_addr.s_addr;
-    return true;
-}
 
 } // namespace
 #endif
@@ -59,18 +60,24 @@ int close_socket(SocketType socket_handle)
 void set_nonblocking(SocketType socket_handle)
 {
     const int flags = fcntl(socket_handle, F_GETFL, 0);
-    if (flags < 0 || fcntl(socket_handle, F_SETFL, flags | O_NONBLOCK) < 0) {
-        perror("Fatal error making socket nonblocking");
-        exit(1);
+    if (flags < 0) {
+        std::perror("Fatal error making socket nonblocking");
+        std::exit(1);
+    }
+
+    const int set_result = fcntl(socket_handle, F_SETFL, flags | O_NONBLOCK);
+    if (set_result < 0) {
+        std::perror("Fatal error making socket nonblocking");
+        std::exit(1);
     }
 }
 
-ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length)
+ssize_type read_socket(SocketType socket_handle, void* out_buffer, std::size_t length)
 {
     return ::read(socket_handle, out_buffer, length);
 }
 
-ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
+ssize_type write_socket(SocketType socket_handle, const void* buffer, std::size_t length)
 {
     return ::write(socket_handle, buffer, length);
 }
@@ -84,25 +91,31 @@ bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_qu
 
 #if defined(__linux__)
     in_addr_t own_address = 0;
-    in_addr_t peer_address = 0;
-    if (!read_ipv4_address(getsockname, socket_handle, &own_address)
-        || !read_ipv4_address(getpeername, socket_handle, &peer_address)) {
+    const bool read_own = read_ipv4_address(getsockname, socket_handle, &own_address);
+    if (!read_own) {
         return false;
     }
 
-    // An older kernel fills in less of the structure and says how much.
+    in_addr_t peer_address = 0;
+    const bool read_peer = read_ipv4_address(getpeername, socket_handle, &peer_address);
+    if (!read_peer) {
+        return false;
+    }
+
+    // Older kernels may populate a shorter tcp_info prefix and report the written length.
     tcp_info info = {};
     socklen_t info_length = sizeof(info);
-    constexpr size_t NEEDED_LENGTH = offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans);
-    if (getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length) != 0
-        || info_length < NEEDED_LENGTH) {
+    constexpr std::size_t NEEDED_LENGTH = offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans);
+    const int option_result = getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length);
+    if (option_result != 0 || info_length < NEEDED_LENGTH) {
         return false;
     }
 
     out_quality->round_trip_us = info.tcpi_rtt;
     out_quality->total_resent = info.tcpi_total_retrans;
-    // 127.x.x.x is always this machine; so is a peer with this end's own address.
-    out_quality->same_machine = own_address == peer_address || (ntohl(peer_address) >> 24) == 127;
+    // 127.x.x.x and connections matching our own bound address are always local to this machine.
+    const std::uint32_t peer_host_order = ntohl(peer_address);
+    out_quality->same_machine = (own_address == peer_address) || ((peer_host_order >> 24) == 127);
     return true;
 #else
     (void)socket_handle;

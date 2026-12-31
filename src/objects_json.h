@@ -1,7 +1,7 @@
 #ifndef OBJECTS_JSON_H
 #define OBJECTS_JSON_H
 
-#include "json_utils.h"
+#include "rots/json/json_utils.h"
 #include "structs.h"
 
 #include <array>
@@ -92,7 +92,10 @@ struct ObjectSaveData {
     // Every saved item, flattened in save order (worn, carried, and container contents; wear_pos
     // encodes slot/nesting).
     std::vector<ObjectRecord> objects;
-    std::array<int, MAX_MAXBOARD> board_points {}; // last-read message indices per board
+    // Saved halves of the read positions, not one position per board: elements 2n and 2n+1 are the
+    // low and high 16 bits of char_special_data::board_point[n] for boards 0 to 10. The positions
+    // of boards 11 to 21 are not saved.
+    std::array<int, MAX_MAXBOARD> board_points {};
     std::vector<AliasData> aliases; // saved command aliases
     std::vector<FollowerData> followers; // saved followers and their items
 };
@@ -120,7 +123,7 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
 // Writes one standalone ObjectRecord as JSON (for non-character stores such as bank vaults).
 void write_object_record_json(std::ostringstream& output, const ObjectRecord& record, const char* indent);
 // Parses one standalone ObjectRecord from reader into *record; returns false on failure.
-bool parse_object_record_json(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message);
+bool parse_object_record_json(rots::json::JsonReader* reader, ObjectRecord* record, std::string* error_message);
 
 // Empty when `a` and `b` hold the same stored values; otherwise the path of the first field that
 // differs, e.g. "followers[0].objects[2].timer".

@@ -143,7 +143,7 @@ COPPER_IN_GOLD = 1000
 PURSED_DEPOSITOR = dataclasses.replace(DEPOSITOR, stored=StoredValues(gold=PURSE_COPPER))
 # The depositor stored with 1500 gold, more than a vault holds.
 RICH_DEPOSITOR = dataclasses.replace(DEPOSITOR, stored=StoredValues(gold=1500 * COPPER_IN_GOLD))
-# The vault's slots in game_boot_options.cpp's defaults; the harness lib's
+# The vault's slots in boot_options/boot_options.cpp's defaults; the harness lib's
 # lib/misc/game_boot_options.json sets only daily_reboot_hour_utc.
 VAULT_SLOTS = 10
 # The vault's coin limit in gold, from the same defaults.
@@ -271,7 +271,7 @@ ACCOUNT_FILE_NAME = "account.json"
 BOOT_OPTIONS_FILE = Path("misc") / "game_boot_options.json"
 
 # Staff replies: `vault` (vault_change, banker.cpp) and `gameoptions` (do_gameoptions and
-# boot_option_set, game_boot_options.cpp). What `vault take` answers; format with what it took.
+# BootOptionsHostAdapter::set, game_boot_options.cpp). What `vault take` answers; format with what it took.
 VAULT_TAKE_FORMAT = "You take {} from the vault."
 # What `vault put` answers; format with what it put.
 VAULT_PUT_FORMAT = "You put {} into the vault."

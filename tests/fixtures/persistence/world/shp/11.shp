@@ -1,0 +1,15 @@
+#1101~
+-1 -1 -1 -1 -1
+120 80
+1 2 3 4 5
+%s I have no such item.~
+%s You have no such item.~
+%s I do not trade that.~
+%s I cannot afford that.~
+%s You cannot afford that.~
+%s That will be %s.~
+%s Here is %s.~
+0 0 1105
+0 1101 1102
+8 12 13 18
+$~

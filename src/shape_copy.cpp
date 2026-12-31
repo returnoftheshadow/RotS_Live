@@ -21,6 +21,9 @@
 #include <string>
 #include <sys/stat.h>
 
+using rots::boot_options::OptionId;
+using rots::boot_options::TextOptionId;
+
 extern int mobile_master_idnum;
 extern int object_master_idnum;
 extern int object_master2_idnum;
@@ -209,7 +212,7 @@ namespace {
  * builder told, everywhere else. */
 bool shape_copy_turned_on(char_data* ch)
 {
-    if (boot_option(BOOT_SHAPE_COPY))
+    if (game_boot_options.running(OptionId::SHAPE_COPY))
         return true;
     send_to_char("Copy and reset are off on this port (gameoptions shape_copy).\n\r", ch);
     return false;
@@ -620,7 +623,7 @@ live_lookup read_live_object(const std::string& objects_dir, int vnum, live_obje
  * boot gives it (the number on a skin's own line is only a fallback). */
 live_lookup live_object_version(int vnum, int* version)
 {
-    const std::string& dir = boot_text_option(BOOT_TEXT_LIVE_LIB);
+    const std::string& dir = game_boot_options.running(TextOptionId::LIVE_LIB);
     if (dir.empty())
         return live_lookup::unset;
     const std::string objects = dir + "/world/obj";

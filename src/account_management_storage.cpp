@@ -1,44 +1,312 @@
+#include "account_management_storage.h"
+
+#include "account_cache.h"
+#include "account_index.h"
+#include "account_management_error_message.h"
+#include "account_management_filesystem.h"
+#include "account_management_identity.h"
+#include "account_management_record_lookup.h"
+#include "account_management_stored_paths.h"
+#include "character_json.h"
+#include "rots/json/json_utils.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
+#include "utils.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <sstream>
+#include <utility>
+
+namespace account {
+
+namespace {
+    using CharacterLinkReference = AccountData::CharacterLinkReference;
+
+    std::string json_path_or_empty(const std::string& path)
+    {
+        return path.empty() ? "" : path;
+    }
+
+    FILE* open_secure_output_file(const std::string& path, std::string* error_message)
+    {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) {
+            set_error(error_message, "Failed to open output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        FILE* file = fdopen(fd, "w");
+        if (file == nullptr) {
+            close(fd);
+            set_error(error_message, "Failed to create stream for output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        return file;
+    }
+
+    std::string legacy_account_file_path_from_account_name(const std::string& root_directory, const std::string& account_name)
+    {
+        const std::string normalized_name = normalize_account_name(account_name);
+        return root_directory + "/accounts/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".json";
+    }
+
+    rots::json::JsonStatus parse_character_link(rots::json::JsonReader& reader, CharacterLinkReference* link)
+    {
+        if (link == nullptr) {
+            return rots::json::JsonStatus::failure(rots::json::JsonError {
+                rots::json::JsonErrorCode::INVALID_ARGUMENT,
+                "Character link output parameter must not be null." });
+        }
+
+        return reader.parse_object([link](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+            if (key == "character_name") {
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, link->character_name);
+            }
+
+            if (key == "character_path" || key == "player_path") {
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, link->character_path);
+            }
+
+            if (key == "object_path") {
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, link->object_path);
+            }
+
+            if (key == "exploits_path") {
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, link->exploits_path);
+            }
+            return nested_reader.skip_value();
+        });
+    }
+
+    rots::json::JsonStatus parse_character_link_array(rots::json::JsonReader& reader, std::vector<CharacterLinkReference>* links)
+    {
+        if (links == nullptr) {
+            return rots::json::JsonStatus::failure(rots::json::JsonError {
+                rots::json::JsonErrorCode::INVALID_ARGUMENT,
+                "Character link output parameter must not be null." });
+        }
+
+        links->clear();
+        return reader.parse_array([links](rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+            CharacterLinkReference link;
+            const rots::json::JsonStatus link_status = parse_character_link(nested_reader, &link);
+            if (!link_status) {
+                return link_status;
+            }
+            links->push_back(link);
+            return rots::json::json_ok();
+        });
+    }
+
+    rots::json::JsonStatus parse_account_property(std::string_view key, rots::json::JsonReader& reader, AccountData* account)
+    {
+        if (key == "version") {
+            const rots::json::JsonResult<int> parsed = reader.parse_integer();
+            return rots::json::assign_parsed(parsed, account->version);
+        }
+
+        if (key == "account_name") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->account_name);
+        }
+
+        if (key == "normalized_email") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->normalized_email);
+        }
+
+        if (key == "password_hash") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->password_hash);
+        }
+
+        if (key == "password_salt") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->password_salt);
+        }
+
+        if (key == "characters") {
+            const rots::json::JsonResult<std::vector<std::string>> parsed = reader.parse_string_array();
+            return rots::json::assign_parsed(parsed, account->characters);
+        }
+
+        if (key == "character_links") {
+            return parse_character_link_array(reader, &account->character_links);
+        }
+
+        if (key == "email_verified") {
+            const rots::json::JsonResult<bool> parsed = reader.parse_bool();
+            return rots::json::assign_parsed(parsed, account->email_verified);
+        }
+
+        if (key == "email_verified_by") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->email_verified_by);
+        }
+
+        if (key == "email_verified_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->email_verified_at);
+        }
+
+        if (key == "verification_code_hash") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->verification_code_hash);
+        }
+
+        if (key == "verification_code_sent_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->verification_code_sent_at);
+        }
+
+        if (key == "verification_code_expires_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->verification_code_expires_at);
+        }
+
+        if (key == "verification_attempt_count") {
+            const rots::json::JsonResult<int> parsed = reader.parse_integer();
+            return rots::json::assign_parsed(parsed, account->verification_attempt_count);
+        }
+
+        if (key == "verification_last_attempt_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->verification_last_attempt_at);
+        }
+
+        if (key == "blocked") {
+            const rots::json::JsonResult<bool> parsed = reader.parse_bool();
+            return rots::json::assign_parsed(parsed, account->blocked);
+        }
+
+        if (key == "block_reason") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->block_reason);
+        }
+
+        if (key == "blocked_by") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->blocked_by);
+        }
+
+        if (key == "blocked_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->blocked_at);
+        }
+
+        if (key == "created_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->created_at);
+        }
+
+        if (key == "updated_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->updated_at);
+        }
+
+        if (key == "password_reset_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->password_reset_at);
+        }
+
+        if (key == "password_reset_by") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->password_reset_by);
+        }
+
+        if (key == "failed_login_count") {
+            const rots::json::JsonResult<int> parsed = reader.parse_integer();
+            return rots::json::assign_parsed(parsed, account->failed_login_count);
+        }
+
+        if (key == "failed_login_last_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->failed_login_last_at);
+        }
+
+        if (key == "failed_login_last_host") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->failed_login_last_host);
+        }
+
+        if (key == "password_reset_code_hash") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->password_reset_code_hash);
+        }
+
+        if (key == "password_reset_code_sent_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->password_reset_code_sent_at);
+        }
+
+        if (key == "password_reset_code_expires_at") {
+            const rots::json::JsonResult<long> parsed = reader.parse_long();
+            return rots::json::assign_parsed(parsed, account->password_reset_code_expires_at);
+        }
+
+        if (key == "password_reset_attempt_count") {
+            const rots::json::JsonResult<int> parsed = reader.parse_integer();
+            return rots::json::assign_parsed(parsed, account->password_reset_attempt_count);
+        }
+
+        if (key == "roster_sort") {
+            const rots::json::JsonResult<std::string> parsed = reader.parse_string();
+            return rots::json::assign_parsed(parsed, account->roster_sort);
+        }
+
+        if (key == "preferences") {
+            account->preferences.present = true;
+            return reader.parse_object([account](std::string_view nested_key,
+                                           rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (nested_key == "flags") {
+                    const rots::json::JsonResult<std::vector<std::string>> flag_names = nested_reader.parse_string_array();
+                    if (!flag_names) {
+                        return rots::json::JsonStatus::failure(*flag_names.error());
+                    }
+                    const std::vector<std::string>& names = *flag_names.value();
+                    long flags = 0;
+                    std::string decode_error;
+                    if (!character_json::decode_preference_flags(names, &flags, &decode_error, /*skip_unknown_names=*/true)) {
+                        return rots::json::callback_failure(decode_error);
+                    }
+                    account->preferences.preference_flags = flags & PPC_PRF_MASK;
+                    return rots::json::json_ok();
+                }
+
+                if (nested_key == "colors") {
+                    std::string color_error;
+                    if (!character_json::parse_color_slots_object(&nested_reader,
+                            account->preferences.colors, account->preferences.color_settings, &color_error,
+                            /*skip_unknown_keys=*/true)) {
+                        return rots::json::callback_failure(color_error);
+                    }
+                    return rots::json::json_ok();
+                }
+                return nested_reader.skip_value();
+            });
+        }
+
+        return reader.skip_value();
+    }
+} // namespace
+
 std::string account_bucket_for_name(const std::string& name)
 {
     const std::string normalized_name = normalize_account_name(name);
-    if (normalized_name.empty())
-        return "ZZZ";
-
-    switch (normalized_name[0]) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        return "A-E";
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        return "F-J";
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        return "K-O";
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        return "P-T";
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        return "U-Z";
-    default:
-        return "ZZZ";
-    }
+    return std::string(rots::storage_keys::player_folder(normalized_name));
 }
 
 std::string account_file_path(const std::string& root_directory, const std::string& account_name)
@@ -55,13 +323,13 @@ std::string legacy_player_file_path(const std::string& root_directory, const std
 std::string legacy_object_file_path(const std::string& root_directory, const std::string& character_name)
 {
     const std::string normalized_name = normalize_account_name(character_name);
-    return root_directory + "/plrobjs/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".obj";
+    return root_directory + "/plrobjs/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + rots::storage_keys::LEGACY_INVENTORY_SUFFIX;
 }
 
 std::string legacy_exploits_file_path(const std::string& root_directory, const std::string& character_name)
 {
     const std::string normalized_name = normalize_account_name(character_name);
-    return root_directory + "/exploits/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".exploits";
+    return root_directory + "/exploits/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + rots::storage_keys::LEGACY_EXPLOITS_SUFFIX;
 }
 
 std::string serialize_account_to_json(const AccountData& account)
@@ -69,15 +337,15 @@ std::string serialize_account_to_json(const AccountData& account)
     std::ostringstream output;
     output << "{\n";
     output << "  \"version\": " << account.version << ",\n";
-    output << "  \"account_name\": \"" << json_utils::escape_json_string(account.account_name) << "\",\n";
-    output << "  \"normalized_email\": \"" << json_utils::escape_json_string(account.normalized_email) << "\",\n";
-    output << "  \"password_hash\": \"" << json_utils::escape_json_string(account.password_hash) << "\",\n";
-    output << "  \"password_salt\": \"" << json_utils::escape_json_string(account.password_salt) << "\",\n";
+    output << "  \"account_name\": \"" << rots::json::escape_json_string(account.account_name) << "\",\n";
+    output << "  \"normalized_email\": \"" << rots::json::escape_json_string(account.normalized_email) << "\",\n";
+    output << "  \"password_hash\": \"" << rots::json::escape_json_string(account.password_hash) << "\",\n";
+    output << "  \"password_salt\": \"" << rots::json::escape_json_string(account.password_salt) << "\",\n";
     output << "  \"characters\": [";
     for (size_t index = 0; index < account.characters.size(); ++index) {
         if (index > 0)
             output << ", ";
-        output << "\"" << json_utils::escape_json_string(account.characters[index]) << "\"";
+        output << "\"" << rots::json::escape_json_string(account.characters[index]) << "\"";
     }
     output << "],\n";
     output << "  \"character_links\": [";
@@ -86,38 +354,38 @@ std::string serialize_account_to_json(const AccountData& account)
         if (index > 0)
             output << ", ";
         output << "{";
-        output << "\"character_name\": \"" << json_utils::escape_json_string(link.character_name) << "\", ";
-        output << "\"character_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.character_path)) << "\", ";
-        output << "\"object_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.object_path)) << "\", ";
-        output << "\"exploits_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.exploits_path)) << "\"";
+        output << "\"character_name\": \"" << rots::json::escape_json_string(link.character_name) << "\", ";
+        output << "\"character_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.character_path)) << "\", ";
+        output << "\"object_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.object_path)) << "\", ";
+        output << "\"exploits_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.exploits_path)) << "\"";
         output << "}";
     }
     output << "],\n";
     output << "  \"email_verified\": " << (account.email_verified ? "true" : "false") << ",\n";
-    output << "  \"email_verified_by\": \"" << json_utils::escape_json_string(account.email_verified_by) << "\",\n";
+    output << "  \"email_verified_by\": \"" << rots::json::escape_json_string(account.email_verified_by) << "\",\n";
     output << "  \"email_verified_at\": " << account.email_verified_at << ",\n";
-    output << "  \"verification_code_hash\": \"" << json_utils::escape_json_string(account.verification_code_hash) << "\",\n";
+    output << "  \"verification_code_hash\": \"" << rots::json::escape_json_string(account.verification_code_hash) << "\",\n";
     output << "  \"verification_code_sent_at\": " << account.verification_code_sent_at << ",\n";
     output << "  \"verification_code_expires_at\": " << account.verification_code_expires_at << ",\n";
     output << "  \"verification_attempt_count\": " << account.verification_attempt_count << ",\n";
     output << "  \"verification_last_attempt_at\": " << account.verification_last_attempt_at << ",\n";
     output << "  \"blocked\": " << (account.blocked ? "true" : "false") << ",\n";
-    output << "  \"block_reason\": \"" << json_utils::escape_json_string(account.block_reason) << "\",\n";
-    output << "  \"blocked_by\": \"" << json_utils::escape_json_string(account.blocked_by) << "\",\n";
+    output << "  \"block_reason\": \"" << rots::json::escape_json_string(account.block_reason) << "\",\n";
+    output << "  \"blocked_by\": \"" << rots::json::escape_json_string(account.blocked_by) << "\",\n";
     output << "  \"blocked_at\": " << account.blocked_at << ",\n";
     output << "  \"created_at\": " << account.created_at << ",\n";
     output << "  \"updated_at\": " << account.updated_at << ",\n";
     output << "  \"password_reset_at\": " << account.password_reset_at << ",\n";
-    output << "  \"password_reset_by\": \"" << json_utils::escape_json_string(account.password_reset_by) << "\",\n";
+    output << "  \"password_reset_by\": \"" << rots::json::escape_json_string(account.password_reset_by) << "\",\n";
     output << "  \"failed_login_count\": " << account.failed_login_count << ",\n";
     output << "  \"failed_login_last_at\": " << account.failed_login_last_at << ",\n";
-    output << "  \"failed_login_last_host\": \"" << json_utils::escape_json_string(account.failed_login_last_host) << "\",\n";
-    output << "  \"password_reset_code_hash\": \"" << json_utils::escape_json_string(account.password_reset_code_hash) << "\",\n";
+    output << "  \"failed_login_last_host\": \"" << rots::json::escape_json_string(account.failed_login_last_host) << "\",\n";
+    output << "  \"password_reset_code_hash\": \"" << rots::json::escape_json_string(account.password_reset_code_hash) << "\",\n";
     output << "  \"password_reset_code_sent_at\": " << account.password_reset_code_sent_at << ",\n";
     output << "  \"password_reset_code_expires_at\": " << account.password_reset_code_expires_at << ",\n";
     // Keep password_reset_attempt_count last (comma-less) so optional fields before it can be
     // omitted without leaving a trailing comma before '}'.
-    output << "  \"roster_sort\": \"" << json_utils::escape_json_string(account.roster_sort) << "\",\n";
+    output << "  \"roster_sort\": \"" << rots::json::escape_json_string(account.roster_sort) << "\",\n";
     if (account.preferences.present) {
         output << "  \"preferences\": {\"flags\": [";
         const std::vector<std::string> flag_names
@@ -125,7 +393,7 @@ std::string serialize_account_to_json(const AccountData& account)
         for (size_t index = 0; index < flag_names.size(); ++index) {
             if (index > 0)
                 output << ", ";
-            output << "\"" << json_utils::escape_json_string(flag_names[index]) << "\"";
+            output << "\"" << rots::json::escape_json_string(flag_names[index]) << "\"";
         }
         output << "], \"colors\": {"
                << character_json::encode_color_slots_object(
@@ -145,12 +413,15 @@ bool deserialize_account_from_json(const std::string& json, AccountData* account
     }
 
     AccountData parsed_account;
-    json_utils::JsonReader reader(json);
-    if (!reader.parse_root_object([&parsed_account](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-            return parse_account_property(key, nested_reader, &parsed_account, nested_error_message);
-        },
-            error_message))
+    rots::json::JsonReader reader(json);
+    const rots::json::JsonStatus root_status = reader.parse_root_object(
+        [&parsed_account](std::string_view key, rots::json::JsonReader& nested_reader) -> rots::json::JsonStatus {
+            return parse_account_property(key, nested_reader, &parsed_account);
+        });
+    if (!root_status) {
+        set_error(error_message, root_status.error()->message);
         return false;
+    }
 
     if (parsed_account.version != ACCOUNT_SCHEMA_VERSION) {
         set_error(error_message, "Unsupported account schema version.");
@@ -524,7 +795,7 @@ bool is_invalid_account_storage_directory(const std::string& directory_path)
 
 std::string account_character_snapshot_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
 {
-    return account_character_directory(root_directory, account_name, character_name) + "/" + character_asset_slug(character_name) + ".migration.json";
+    return account_character_directory(root_directory, account_name, character_name) + "/" + character_asset_slug(character_name) + rots::storage_keys::MIGRATION_SUFFIX;
 }
 
 std::string account_character_player_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
@@ -542,3 +813,74 @@ std::string account_character_exploits_path(const std::string& root_directory, c
     return account_character_directory(root_directory, account_name, character_name) + "/" + exploits_json_file_name(character_name);
 }
 
+bool read_text_file(const std::string& path, std::string* contents, std::string* error_message)
+{
+    if (contents == nullptr) {
+        set_error(error_message, "Text-file output parameter must not be null.");
+        return false;
+    }
+
+    FILE* file = std::fopen(path.c_str(), "r");
+    if (file == nullptr) {
+        set_error(error_message, "Failed to open file '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    std::string text;
+    char buffer[1024];
+    while (true) {
+        const size_t bytes_read = std::fread(buffer, sizeof(char), sizeof(buffer), file);
+        if (bytes_read > 0)
+            text.append(buffer, bytes_read);
+
+        if (bytes_read < sizeof(buffer)) {
+            if (std::ferror(file)) {
+                std::fclose(file);
+                set_error(error_message, "Failed to read file '" + path + "'.");
+                return false;
+            }
+            break;
+        }
+    }
+
+    std::fclose(file);
+    *contents = std::move(text);
+    set_error(error_message, "");
+    return true;
+}
+
+bool write_text_file_atomically(const std::string& path, const std::string& text, std::string* error_message)
+{
+    const std::string temp_path = path + ".tmp";
+    FILE* file = open_secure_output_file(temp_path, error_message);
+    if (file == nullptr)
+        return false;
+
+    // The reason is read where the call failed: the cleanup below (fclose, remove) sets errno too,
+    // and "no space left on device" is what whoever reads the error needs to see.
+    errno = 0;
+    const size_t written_length = std::fwrite(text.data(), sizeof(char), text.size(), file);
+    int write_errno = written_length != text.size() ? errno : 0;
+    errno = 0;
+    const int close_result = std::fclose(file);
+    if (close_result != 0 && write_errno == 0)
+        write_errno = errno;
+    if (written_length != text.size() || close_result != 0) {
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to write temporary file '" + temp_path + "'"
+            + (write_errno != 0 ? ": " + std::string(std::strerror(write_errno)) : std::string(".")));
+        return false;
+    }
+
+    if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
+        const int rename_errno = errno;
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to move temporary file into place: " + std::string(std::strerror(rename_errno)));
+        return false;
+    }
+
+    set_error(error_message, "");
+    return true;
+}
+
+} // namespace account

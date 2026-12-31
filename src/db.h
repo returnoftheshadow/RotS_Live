@@ -77,7 +77,6 @@ inline constexpr char XNAME_FILE[] = "misc/xnames"; /* invalid name substrings	*
 inline constexpr char MUDLLE_FILE[] = "misc/mudlle"; /* mudlle programs              */
 inline constexpr char MUDLLE_OLDFILE[] = "misc/mudlle.old"; /* backup from shaping        */
 inline constexpr char PKILL_FILE[] = "misc/pklist"; /*the list of player killings   */
-inline constexpr char CRIME_FILE[] = "misc/crimelist"; /*the list of player crimes	*/
 
 // Exploit/trophy history record types (stored in exploit_record::type).
 inline constexpr int EXPLOIT_PK = 1; // PK trophy credited to killers
@@ -120,12 +119,17 @@ int load_char(char*, struct char_file_u*);
 // success or -1 on error.
 int load_char_from_text(char*, const char*, struct char_file_u*);
 // Persists a live player character. Passing NOWHERE for load_room saves the character's current
-// room; a non-zero notify_char sends a save confirmation to the character.
-void save_char(struct char_data*, int, int);
+// room; a non-zero notify_char sends a save confirmation to the character. Returns false when the
+// character was not saved; its last save is then as it was.
+bool save_char(struct char_data*, int, int);
 // Appends a new lowercased name entry to player_table and returns its index.
 int create_entry(const char*);
 // Returns the case-insensitive player_table index for name, creating one if absent, or -1 if empty.
 int ensure_player_index_entry(const char*);
+// Gives character every saved value of stored_character, and ends its hiding, sneaking and race
+// senses. Other values that are never saved stay, such as an immortal's invisibility and arrival
+// texts, and abs_number, which looting protection goes by.
+void replace_saved_values(char_data& character, const char_file_u& stored_character);
 // Gives in_out_stored_character the name its account lists it under. Leaves it alone when
 // listed_name is empty or differs only in case.
 void use_listed_name(char_file_u& in_out_stored_character, const std::string& listed_name);
@@ -184,6 +188,9 @@ int delete_exploits_file(const char*);
 void delete_character_file(const struct char_data*);
 // Archives the character file at player_table[index] and clears its index entry.
 void move_char_deleted(int);
+// Whether nothing on disk stands in the way of deleting the character at this index, asked before its
+// connection is closed. Logs the reason when something does.
+bool may_delete_player_character(int index);
 // System deletion (boot-time idle sweep, immortal 'delete'). Unlinks account-linked characters
 // through the account layer so account.json stops listing them; returns false if it declined to
 // delete, in which case the character is left untouched.
@@ -218,17 +225,6 @@ struct obj_data* read_object(int, int);
 // Instantiates a new char_data from prototype nr (REAL index or VIRT vnum) onto character_list;
 // returns nullptr if invalid.
 struct char_data* read_mobile(int, int);
-
-// One witnessed player crime entry (stored in crime_record[] and CRIME_FILE).
-// On disk criminal/victim/witness hold player idnums; in memory they hold player_table indices.
-struct crime_record_type {
-    int crime_time; // Unix timestamp when the crime was recorded
-    sh_int criminal; // criminal idnum (on disk) or player_table index (in memory; -1 if absent)
-    sh_int victim; // victim idnum (on disk) or player_table index (in memory; -1 if absent)
-    int crime; // crime type code
-    sh_int witness; // witness idnum (on disk) or player_table index (in memory; -1 if absent)
-    sh_int witness_type; // witness classification code
-};
 
 // One zone reset instruction parsed from a .zon file; arg1..arg7 meanings depend on command.
 struct reset_com {

@@ -1,16 +1,23 @@
-/* perf_monitor.h */
-
 #ifndef PERF_MONITOR_H
 #define PERF_MONITOR_H
 
 #include "interpre.h"
-#include "perf_stats.h"
-#include "perf_text.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
+#include "rots/pulse_timing/perf_stats.h"
+#include "rots/pulse_timing/perf_text.h"
+#include "rots/pulse_timing/script_place.h"
 
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+
+class LogWriteTimer;
+
+using rots::pulse_timing::PerfNetwork;
+using rots::pulse_timing::PerfScriptKind;
+using rots::pulse_timing::PerfServerUse;
+using rots::pulse_timing::PerfStep;
+using rots::pulse_timing::PerfWindow;
 
 // The performance timer: times each game-loop pulse by step and logs the slow ones. The
 // perf_timer game option switches it on and off at once. Its log lines go to the game log and, with
@@ -50,7 +57,7 @@ void perf_note_command(int command_number);
 void perf_end_command();
 
 // Says, for as long as it lives, that a command is running: one a player typed, a delayed one, or
-// one a mob's program gives. Scopes nest as PerfScriptScope's do, and keep only the number.
+// one a mob's program gives. Scopes nest: the end of one gives the outer one's command back.
 class PerfCommandScope {
 public:
     explicit PerfCommandScope(int command_number);
@@ -59,8 +66,11 @@ public:
     PerfCommandScope& operator=(const PerfCommandScope&) = delete;
 
 private:
+    // The command running when this one started; 0 for none.
     int outer_command;
+    // When the command started; -1 when it is not timed.
     int64_t started_us;
+    // True when the command is an action of its own, which ends with it.
     bool owns_action;
 };
 
@@ -79,6 +89,7 @@ public:
 
 private:
     PerfActionScope(int zone_number, int mob_number, int program_number);
+    // False inside another action, which this one is then part of.
     bool owns_action;
 };
 
@@ -91,6 +102,7 @@ public:
     PerfLogWriteScope& operator=(const PerfLogWriteScope&) = delete;
 
 private:
+    // When the write started; -1 when it is not timed.
     int64_t started_us;
 };
 
@@ -98,25 +110,32 @@ private:
 // longest one. No pulse waited for them, so none is charged with them.
 void perf_add_background_log_writes(int64_t total_us, int64_t longest_us);
 
+// Counts the server log's writes in the two ways above. For set_log_write_timer() (server_log.h).
+LogWriteTimer& perf_log_write_timer();
+
 // Says, for as long as it lives, that a script or mob program is running, so that a hang can name
-// it. Scopes nest: the end of one gives the outer one's place back. Only numbers are kept, so the
-// mob, object or script may be freed meanwhile.
-class PerfScriptScope {
+// it, and times the outermost one, so that a slow pulse can too. Scopes nest: the end of one gives
+// the outer one's place back. Only numbers are kept, so the mob, object or script may be freed
+// meanwhile. The place itself is the library's PerfScriptScope, which times nothing.
+class PerfTimedScriptScope {
 public:
-    PerfScriptScope(PerfScriptKind kind, int number);
-    ~PerfScriptScope();
-    PerfScriptScope(const PerfScriptScope&) = delete;
-    PerfScriptScope& operator=(const PerfScriptScope&) = delete;
+    PerfTimedScriptScope(PerfScriptKind kind, int number);
+    ~PerfTimedScriptScope();
+    PerfTimedScriptScope(const PerfTimedScriptScope&) = delete;
+    PerfTimedScriptScope& operator=(const PerfTimedScriptScope&) = delete;
 
     // The script line, or the mob's program number, being run now.
     void at_line(int line);
 
 private:
-    int outer_kind;
-    int outer_number;
-    int outer_line;
-    int64_t started_us;
+    // True for the outermost script of a pulse being timed; the others belong to its time.
+    bool is_timed;
+    // True when the script is an action of its own, which ends with it.
     bool owns_action;
+    // When the script started; -1 when it is not timed.
+    int64_t started_us;
+    // Tells the hang alarm what is running. Declared last, so that the outer place is read first.
+    rots::pulse_timing::PerfScriptScope place;
 };
 
 // The SIGALRM handler. A pulse sets the alarm when it starts and cancels it when it ends, so it
@@ -138,14 +157,16 @@ long perf_memory_kb();
 
 // The server's own counters, since it was started.
 struct PerfServerCounters {
+    // False when the processor times cannot be read.
+    bool cpu_known = false;
     // Processor time in clock ticks, summed over the processors: in use by any program, taken by
     // the host, and altogether.
-    bool cpu_known = false;
     uint64_t busy_ticks = 0;
     uint64_t host_ticks = 0;
     uint64_t total_ticks = 0;
-    // The least time some program was waiting on the disk.
+    // False when disk waits cannot be read.
     bool disk_known = false;
+    // The least time some program was waiting on the disk.
     uint64_t disk_wait_us = 0;
 };
 // Reads the counters; what cannot be read is marked unknown.

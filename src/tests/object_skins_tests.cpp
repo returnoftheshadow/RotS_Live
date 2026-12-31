@@ -3,30 +3,49 @@
 #include "../obj2html.h"
 #include "../object_skins.h"
 #include "../object_text.h"
+#include "../spells.h"
 #include "../structs.h"
 #include "../utils.h"
+#include "fixtures/obj2html/catalog_html.h"
 #include "object_text_test_support.h"
+#include "rots/catalog_exporters/object_catalog.h"
+#include "scoped_global.h"
+#include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
+ACMD(do_obj2html);
 void clear_object(struct obj_data* obj);
 void name_to_drinkcon(struct obj_data* obj, int type);
 void name_from_drinkcon(struct obj_data* obj);
-int obj2html_skin(FILE* f, const struct obj_data* o, const struct obj_data* parent);
-int obj2html(FILE* f, struct obj_data* o);
-int obj2html_problem_table(FILE* f);
 
 extern struct index_data* obj_index;
 extern struct obj_data* obj_proto;
 extern int top_of_objt;
+extern char* apply_types[];
+extern char* object_materials[];
+extern int num_of_object_materials;
+extern char* dirs[];
+extern struct attack_hit_type attack_hit_text[];
+int weapon_hit_type(int);
 
 namespace {
+using SelectionResult = rots::outcome::Outcome<rots::catalog_exporters::CatalogSelection, rots::catalog_exporters::CatalogFailure>;
 const int kBase = 4512, kSkinOwn = 4513, kSkin = 4514, kKey = 4600, kKeySkin = 4601;
 }
 
@@ -636,6 +655,46 @@ TEST_F(ObjectSkins, LevelLineReaderLeavesNonNumericLine)
     }
 }
 
+namespace {
+rots::persistence_dto::WorldObjDef to_world_obj_def(const obj_data& proto, int vnum)
+{
+    rots::persistence_dto::WorldObjDef def;
+    def.number = rots::domain_ids::ObjVnum { vnum };
+    def.short_description = proto.short_description ? proto.short_description : "";
+    def.type = GET_ITEM_TYPE(&proto);
+    def.flags = proto.obj_flags.extra_flags;
+    def.wear = proto.obj_flags.wear_flags;
+    for (std::size_t slot = 0; slot < def.values.size(); ++slot) {
+        def.values[slot] = proto.obj_flags.value[slot];
+    }
+    def.weight = proto.obj_flags.weight;
+    def.cost = proto.obj_flags.cost;
+    def.level = proto.obj_flags.level;
+    def.material = proto.obj_flags.material;
+    def.skin_base = proto.obj_flags.skin_base;
+    for (std::size_t slot = 0; slot < def.affects.size() && slot < MAX_OBJ_AFFECT; ++slot) {
+        def.affects[slot].location = proto.affected[slot].location;
+        def.affects[slot].modifier = proto.affected[slot].modifier;
+    }
+    return def;
+}
+
+std::string row_for_vnum(std::string_view html, int vnum)
+{
+    const std::string needle = "<TD> " + std::to_string(vnum) + " </TD>";
+    const std::size_t hit = html.find(needle);
+    if (hit == std::string_view::npos) {
+        return { };
+    }
+    const std::size_t start = html.rfind("<TR", hit);
+    const std::size_t end = html.find("</TR>", hit);
+    if (start == std::string_view::npos || end == std::string_view::npos) {
+        return { };
+    }
+    return std::string(html.substr(start, end + 5 - start));
+}
+}
+
 /* obj2html writes a skin as a row under its parent. Only the cells a skin can set are filled:
  * vnum, name (with the parent's vnum), cost and material; the parent's stats stay blank. */
 TEST_F(ObjectSkins, Obj2htmlSkinRowFillsOnlySkinCells)
@@ -643,16 +702,20 @@ TEST_F(ObjectSkins, Obj2htmlSkinRowFillsOnlySkinCells)
     extern char* object_materials[];
     copy_skin_stats_from_base(m_proto[1], m_proto[0]);
     copy_skin_stats_from_base(m_proto[2], m_proto[0]);
+    const std::vector<rots::persistence_dto::WorldObjDef> items {
+        to_world_obj_def(m_proto[0], m_index[0].virt),
+        to_world_obj_def(m_proto[1], m_index[1].virt),
+        to_world_obj_def(m_proto[2], m_index[2].virt),
+    };
+    const SelectionResult selection = rots::catalog_exporters::select_tables("weapon");
+    ASSERT_TRUE(selection);
+    std::ostringstream html;
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogReport, rots::catalog_exporters::CatalogFailure> report = rots::catalog_exporters::render_objects(
+        items, *selection.value(), html, nullptr);
+    ASSERT_TRUE(report);
     for (int i = 1; i <= 2; i++) {
-        FILE* f = tmpfile();
-        ASSERT_NE(f, nullptr);
-        EXPECT_EQ(obj2html_skin(f, &m_proto[i], &m_proto[0]), m_index[i].virt);
-        std::rewind(f);
-        std::string row;
-        char chunk[256];
-        while (std::fgets(chunk, sizeof chunk, f))
-            row += chunk;
-        std::fclose(f);
+        const std::string row = row_for_vnum(html.str(), m_index[i].virt);
+        ASSERT_FALSE(row.empty()) << html.str();
         char want[128];
         snprintf(want, sizeof want, "<TD ALIGN=LEFT> &nbsp;&nbsp;- text %d <I>(#%d)</I> </TD>", m_index[i].virt, kBase);
         EXPECT_NE(row.find(want), std::string::npos) << row;
@@ -671,19 +734,6 @@ TEST_F(ObjectSkins, Obj2htmlSkinRowFillsOnlySkinCells)
     }
 }
 
-namespace {
-std::string read_back(FILE* f)
-{
-    std::rewind(f);
-    std::string out;
-    char chunk[256];
-    while (std::fgets(chunk, sizeof chunk, f))
-        out += chunk;
-    std::fclose(f);
-    return out;
-}
-}
-
 /* A keyring skin's row has as many cells as its parent's keyring row (one type cell, its
  * capacity), so the columns of the keyring table line up. */
 TEST_F(ObjectSkins, Obj2htmlKeyringSkinRowMatchesParentRowCells)
@@ -698,14 +748,16 @@ TEST_F(ObjectSkins, Obj2htmlKeyringSkinRowMatchesParentRowCells)
             ++n;
         return n;
     };
-    FILE* parent = tmpfile();
-    ASSERT_NE(parent, nullptr);
-    obj2html(parent, &m_proto[0]);
-    FILE* skin = tmpfile();
-    ASSERT_NE(skin, nullptr);
-    obj2html_skin(skin, &m_proto[1], &m_proto[0]);
-    std::string parent_row = read_back(parent);
-    std::string skin_row = read_back(skin);
+    const std::vector<rots::persistence_dto::WorldObjDef> items {
+        to_world_obj_def(m_proto[0], m_index[0].virt),
+        to_world_obj_def(m_proto[1], m_index[1].virt),
+    };
+    const SelectionResult selection = rots::catalog_exporters::select_tables("keyring");
+    ASSERT_TRUE(selection);
+    std::ostringstream html;
+    ASSERT_TRUE(rots::catalog_exporters::render_objects(items, *selection.value(), html, nullptr));
+    const std::string parent_row = row_for_vnum(html.str(), m_index[0].virt);
+    const std::string skin_row = row_for_vnum(html.str(), m_index[1].virt);
     EXPECT_NE(parent_row.find("<TD> 500 </TD>"), std::string::npos) << parent_row;
     EXPECT_EQ(cells(skin_row), cells(parent_row)) << parent_row << skin_row;
 }
@@ -718,14 +770,19 @@ TEST_F(ObjectSkins, Obj2htmlBadLeverDirectionAndMaterialAreShownInRed)
     obj_data& lever = m_proto[3];
     lever.obj_flags.type_flag = ITEM_LEVER;
     lever.obj_flags.value[1] = 2;
-    FILE* f = tmpfile();
-    ASSERT_NE(f, nullptr);
-    obj2html(f, &lever);
-    lever.obj_flags.value[1] = 9;
-    obj2html(f, &lever);
-    lever.obj_flags.material = 99;
-    obj2html(f, &lever);
-    std::string rows = read_back(f);
+    rots::persistence_dto::WorldObjDef ok_lever = to_world_obj_def(lever, 4600);
+    rots::persistence_dto::WorldObjDef bad_dir = to_world_obj_def(lever, 4601);
+    bad_dir.values[1] = 9;
+    rots::persistence_dto::WorldObjDef bad_mat = to_world_obj_def(lever, 4602);
+    bad_mat.values[1] = 9;
+    bad_mat.material = 99;
+    const SelectionResult selection = rots::catalog_exporters::select_tables("lever");
+    ASSERT_TRUE(selection);
+    std::ostringstream html;
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogReport, rots::catalog_exporters::CatalogFailure> report = rots::catalog_exporters::render_objects(
+        { ok_lever, bad_dir, bad_mat }, *selection.value(), html, nullptr);
+    ASSERT_TRUE(report);
+    const std::string rows = html.str();
     EXPECT_NE(rows.find("<TD> south </TD>"), std::string::npos) << rows;
     EXPECT_NE(rows.find("<FONT COLOR=RED> 9 </FONT>"), std::string::npos) << rows;
     EXPECT_NE(rows.find("<FONT COLOR=RED> 99 </FONT>"), std::string::npos) << rows;
@@ -735,51 +792,415 @@ TEST_F(ObjectSkins, Obj2htmlBadLeverDirectionAndMaterialAreShownInRed)
     for (size_t at = rows.find("<TD"); at != std::string::npos; at = rows.find("<TD", at + 1))
         ++cells;
     EXPECT_EQ(cells, 27u) << rows;
-
-    f = tmpfile();
-    ASSERT_NE(f, nullptr);
-    EXPECT_EQ(obj2html_problem_table(f), 0);
-    EXPECT_EQ(read_back(f).find("Problem Objects"), std::string::npos);
+    EXPECT_TRUE(report.value()->problems.empty());
+    EXPECT_EQ(rows.find("Problem Objects"), std::string::npos);
 }
 
 /* obj2html's type words: a type named at a level wins there, a type with a named type below it
  * comes next, and a level with neither takes everything. */
 TEST(Obj2html, TypeWordsSelectTablesAndSubtypes)
 {
-    obj2html_type* weapons = &obj2html_types[ITEM_WEAPON - 1];
-    obj2html_type* kinds = weapons->subtypes; /* [0] whips, [1] slashing, [2] piercing */
-    obj2html_type* slash_hands = kinds[1].subtypes; /* [0] two-handed, [1] one-handed */
-    obj2html_type* pierce_hands = kinds[2].subtypes;
-    auto pick = [](std::initializer_list<const char*> words) {
-        obj2html_clear(obj2html_types);
-        for (const char* w : words)
-            check_keywords(obj2html_types, w);
+    auto pick = [](std::string_view words) {
+        const SelectionResult selection = rots::catalog_exporters::select_tables(words);
+        EXPECT_TRUE(selection) << words;
+        return selection ? selection.value()->keys : std::vector<std::size_t> { };
+    };
+    auto contains = [](const std::vector<std::size_t>& keys, std::size_t value) {
+        return std::find(keys.begin(), keys.end(), value) != keys.end();
     };
 
-    pick({ "weapon" });
-    EXPECT_TRUE(obj2html_taken(obj2html_types, ITEM_WEAPON - 1));
-    EXPECT_FALSE(obj2html_taken(obj2html_types, ITEM_DRINKCON - 1));
-    EXPECT_TRUE(obj2html_taken(kinds, 1));
-    EXPECT_TRUE(obj2html_taken(kinds, 2));
-    EXPECT_TRUE(obj2html_taken(slash_hands, 0));
-    EXPECT_TRUE(obj2html_taken(slash_hands, 1));
+    // Weapon leaves are 4..15 (slashing: 6=2h, 7=1h; piercing: 8=2h, 9=1h); drinkcon is 37.
+    const std::vector<std::size_t> weapon = pick("weapon");
+    EXPECT_TRUE(contains(weapon, 6));
+    EXPECT_TRUE(contains(weapon, 7));
+    EXPECT_TRUE(contains(weapon, 8));
+    EXPECT_TRUE(contains(weapon, 9));
+    EXPECT_FALSE(contains(weapon, 37));
 
-    pick({ "slash", "2h" });
-    EXPECT_TRUE(obj2html_taken(obj2html_types, ITEM_WEAPON - 1));
-    EXPECT_TRUE(obj2html_taken(kinds, 1));
-    EXPECT_FALSE(obj2html_taken(kinds, 2)) << "two-handed slashing only, not every two-handed weapon";
-    EXPECT_TRUE(obj2html_taken(slash_hands, 0));
-    EXPECT_FALSE(obj2html_taken(slash_hands, 1));
+    const std::vector<std::size_t> slash_2h = pick("slash 2h");
+    EXPECT_EQ(slash_2h, (std::vector<std::size_t> { 6 }))
+        << "two-handed slashing only, not every two-handed weapon";
 
-    pick({ "2h" });
-    EXPECT_TRUE(obj2html_taken(obj2html_types, ITEM_WEAPON - 1));
-    EXPECT_TRUE(obj2html_taken(kinds, 1));
-    EXPECT_TRUE(obj2html_taken(kinds, 2));
-    EXPECT_TRUE(obj2html_taken(pierce_hands, 0));
-    EXPECT_FALSE(obj2html_taken(pierce_hands, 1));
+    const std::vector<std::size_t> two_handed = pick("2h");
+    EXPECT_TRUE(contains(two_handed, 6));
+    EXPECT_FALSE(contains(two_handed, 7));
+    EXPECT_TRUE(contains(two_handed, 8));
+    EXPECT_FALSE(contains(two_handed, 9));
 
-    pick({ "drinkcon" });
-    EXPECT_FALSE(obj2html_taken(obj2html_types, ITEM_WEAPON - 1));
-    EXPECT_TRUE(obj2html_taken(obj2html_types, ITEM_DRINKCON - 1));
-    obj2html_clear(obj2html_types);
+    const std::vector<std::size_t> drinkcon = pick("drinkcon");
+    EXPECT_EQ(drinkcon, (std::vector<std::size_t> { 37 }));
 }
+
+namespace {
+
+// Runs the immortal command from a temporary lib with its own sibling www directory.
+class ObjectSkinsCatalog : public ObjectSkins {
+protected:
+    void SetUp() override
+    {
+        ObjectSkins::SetUp();
+        ASSERT_FALSE(HasFailure());
+
+        // The command gives the page broad permissions. Keep the whole tree private.
+        std::error_code error;
+        std::filesystem::permissions(".", std::filesystem::perms::owner_all, error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_TRUE(std::filesystem::create_directory("lib", error)) << error.message();
+        ASSERT_TRUE(std::filesystem::create_directory("www", error)) << error.message();
+        std::filesystem::current_path("lib", error);
+        ASSERT_FALSE(error) << error.message();
+
+        // Leave out the intentionally invalid key skin from the base fixture.
+        top_of_objt = 3;
+        apply_object_skins();
+    }
+
+    void TearDown() override
+    {
+        ObjectSkins::TearDown();
+    }
+
+    // Capture just this invocation, even when a previous invocation failed.
+    std::string run_catalog(std::string arguments)
+    {
+        constexpr int OBJECT_CATALOG_COMMAND = 224;
+        descriptor_data recipient { };
+        TestDescriptorRelease release(&recipient);
+        recipient.connected = CON_PLYNG;
+        recipient.output = recipient.small_outbuf;
+        recipient.bufspace = SMALL_BUFSIZE - 1;
+        rots_tests::ScopedGlobal<descriptor_data*> attached(m_ch.desc, &recipient);
+        char* input = arguments.data();
+        do_obj2html(&m_ch, input, nullptr, OBJECT_CATALOG_COMMAND, 0);
+        return recipient.output;
+    }
+
+    std::string read_page() const
+    {
+        std::ifstream page("../www/objects.html", std::ios::binary);
+        EXPECT_TRUE(page.is_open());
+        return { std::istreambuf_iterator<char>(page), std::istreambuf_iterator<char>() };
+    }
+
+    // Compare the entire page including inter-table whitespace and the final newline.
+    void expect_page(std::initializer_list<std::string_view> sections) const
+    {
+        std::string expected(catalog_html::HEADER);
+        for (const std::string_view section : sections) {
+            expected.append(section);
+        }
+        expected.append(catalog_html::FOOTER);
+        EXPECT_EQ(read_page(), expected);
+    }
+
+private:
+    rots_tests::TemporaryWorkingDirectory scratch; // Restores the working directory on every exit.
+};
+
+constexpr std::string_view USAGE = "Usage: obj2html [ <types> ] [ <subtypes> ] | all\r\n";
+constexpr std::string_view WEAPON_REPLY = "Found 1 matching types and subtypes.\r\n"
+                                          "Constructing object table 'One-handed Whips and Flails':\n"
+                                          "  4512  4513  4514\r\n"
+                                          "\r\nTable 'One-handed Whips and Flails' created with 3 entries.\r\n"
+                                          "Total output: 1 tables and 3 entries.\r\n";
+
+TEST_F(ObjectSkinsCatalog, AppliesTheLegacyPagePermissionsOnCreationAndRewrite)
+{
+    namespace filesystem = std::filesystem;
+    const filesystem::path page = "../www/objects.html";
+    std::error_code error;
+    for (const char* phase : { "create", "rewrite" }) {
+        SCOPED_TRACE(phase);
+        ASSERT_EQ(run_catalog("weapon"), WEAPON_REPLY);
+        const std::filesystem::file_status status = filesystem::symlink_status(page, error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_TRUE(filesystem::is_regular_file(status));
+        EXPECT_EQ(status.permissions(), filesystem::perms::all);
+
+        // Force the next export to restore the mode even if the file already exists.
+        filesystem::permissions(page, filesystem::perms::owner_read | filesystem::perms::owner_write, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+}
+
+TEST_F(ObjectSkinsCatalog, RejectsMissingPartialAndUnknownKeywordsWithoutReplacingThePage)
+{
+    EXPECT_EQ(run_catalog("WeApOn"), WEAPON_REPLY);
+    expect_page({ catalog_html::WEAPONS });
+    for (const char* selection : { "", "weap", "nonsense" }) {
+        SCOPED_TRACE(selection);
+        EXPECT_EQ(run_catalog(selection), USAGE);
+        expect_page({ catalog_html::WEAPONS });
+    }
+}
+
+TEST_F(ObjectSkinsCatalog, StopsCountingAtAllAndReplacesTheWholePageBetweenSelections)
+{
+    constexpr std::string_view ALL_TABLES = "Constructing object table 'One-handed Whips and Flails':\n"
+                                            "  4512  4513  4514\r\n"
+                                            "\r\nTable 'One-handed Whips and Flails' created with 3 entries.\r\n"
+                                            "Constructing object table 'Keys':\n"
+                                            "  4600\r\n"
+                                            "\r\nTable 'Keys' created with 1 entries.\r\n"
+                                            "Total output: 2 tables and 4 entries.\r\n";
+
+    std::string first_reply = "Found 1 matching types and subtypes.\r\n";
+    first_reply.append(ALL_TABLES);
+    EXPECT_EQ(run_catalog("weapon all"), first_reply);
+    expect_page({ catalog_html::WEAPONS, catalog_html::KEYS });
+
+    EXPECT_EQ(run_catalog("key unknown KEY"), "Found 2 matching types and subtypes.\r\n"
+                                              "Constructing object table 'Keys':\n"
+                                              "  4600\r\n"
+                                              "\r\nTable 'Keys' created with 1 entries.\r\n"
+                                              "Total output: 1 tables and 1 entries.\r\n");
+    expect_page({ catalog_html::KEYS });
+
+    std::string last_reply = "Found 0 matching types and subtypes.\r\n";
+    last_reply.append(ALL_TABLES);
+    EXPECT_EQ(run_catalog("all weapon"), last_reply);
+    expect_page({ catalog_html::WEAPONS, catalog_html::KEYS });
+}
+
+TEST_F(ObjectSkinsCatalog, RecoversAfterFailedOpenWithoutKeepingAnyEarlierRows)
+{
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove("../www", error)) << error.message();
+    EXPECT_EQ(run_catalog("weapon key"), "Found 2 matching types and subtypes.\r\n"
+                                         "Failed to start the HTML dump.\r\n");
+
+    ASSERT_TRUE(std::filesystem::create_directory("../www", error)) << error.message();
+    EXPECT_EQ(run_catalog("whip"), WEAPON_REPLY);
+    expect_page({ catalog_html::WEAPONS });
+
+    EXPECT_EQ(run_catalog("weapon slash"), "Found 2 matching types and subtypes.\r\n"
+                                           "Total output: 0 tables and 0 entries.\r\n");
+    expect_page({ });
+
+    top_of_objt = -1;
+    EXPECT_EQ(run_catalog("all"), "Found 0 matching types and subtypes.\r\n"
+                                  "Total output: 0 tables and 0 entries.\r\n");
+    expect_page({ });
+}
+
+TEST_F(ObjectSkinsCatalog, CountsOnlyProblemParentsAndOmitsGizmosAndAppendixProgress)
+{
+    m_proto[0].obj_flags.value[2] = 12;
+    const std::shared_ptr<const object_text> original_text = m_proto[2].shared_text();
+    object_text::fields placeholder;
+    placeholder.short_description = "gizmo";
+    std::shared_ptr<const object_text> text = create_object_text(std::move(placeholder));
+    m_proto[2].set_text(std::move(text));
+    apply_object_skins();
+
+    EXPECT_EQ(run_catalog("all"), "Found 0 matching types and subtypes.\r\n"
+                                  "Constructing object table 'Keys':\n"
+                                  "  4600\r\n"
+                                  "\r\nTable 'Keys' created with 1 entries.\r\n"
+                                  "1 problem object listed at the end.\r\n"
+                                  "Total output: 1 tables and 1 entries.\r\n");
+    expect_page({ catalog_html::KEYS, catalog_html::PROBLEMS });
+
+    m_proto[0].obj_flags.value[2] = 0;
+    m_proto[2].set_text(original_text);
+    apply_object_skins();
+    EXPECT_EQ(run_catalog("weapon"), WEAPON_REPLY);
+    expect_page({ catalog_html::WEAPONS });
+}
+
+TEST_F(ObjectSkinsCatalog, KeepsDuplicateNumbersAndGroupsTheSkinWithTheResolvedParentBeforeWrapping)
+{
+    // The two definitions of 5004 differ in level, name and capacity. The second
+    // resolves as the parent, so its skin must precede the lower-level namesake.
+    constexpr int PROTOTYPES = 12;
+    constexpr int DUPLICATE_NUMBER = 5004;
+    constexpr int PARENT = 5;
+    constexpr int SKIN = 6;
+    std::array<index_data, PROTOTYPES> indices { };
+    std::array<obj_data, PROTOTYPES> prototypes { };
+    for (int position = 0; position < PROTOTYPES; ++position) {
+        indices[position].virt = 5000 + position;
+        obj_data& prototype = prototypes[position];
+        clear_object(&prototype);
+        prototype.item_number = position;
+        prototype.obj_flags.type_flag = ITEM_KEYRING;
+        prototype.obj_flags.value[0] = 100 + position;
+        object_text::fields fields;
+        fields.short_description = "ring " + std::to_string(position);
+        std::shared_ptr<const object_text> text = create_object_text(std::move(fields));
+        prototype.set_text(std::move(text));
+    }
+    indices[PARENT].virt = DUPLICATE_NUMBER;
+    prototypes[PARENT].obj_flags.level = 20;
+    prototypes[SKIN].obj_flags.skin_base = DUPLICATE_NUMBER;
+
+    rots_tests::ScopedGlobal<index_data*> index_table(obj_index, indices.data());
+    rots_tests::ScopedGlobal<obj_data*> object_table(obj_proto, prototypes.data());
+    rots_tests::ScopedGlobal<int> last_index(top_of_objt, PROTOTYPES - 1);
+    ASSERT_EQ(real_object(DUPLICATE_NUMBER), PARENT);
+    apply_object_skins();
+    ASSERT_EQ(prototypes[SKIN].obj_flags.value[0], 105);
+    // An unresolved skin in the live table is omitted, even when it has its own stats.
+    prototypes.back().obj_flags.skin_base = 9999;
+
+    EXPECT_EQ(run_catalog("keyring"), "Found 1 matching types and subtypes.\r\n"
+                                      "Constructing object table 'Keyrings':\n"
+                                      "  5004  5006  5000  5001  5002  5003  5004  5007  5008  5009\r\n"
+                                      "  5010\r\n"
+                                      "\r\nTable 'Keyrings' created with 11 entries.\r\n"
+                                      "Total output: 1 tables and 11 entries.\r\n");
+    const std::string page = read_page();
+    const std::size_t parent = page.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
+    const std::size_t skin = page.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
+    const std::size_t first_tied = page.find("<TD ALIGN=LEFT> ring 0 </TD>");
+    const std::size_t namesake = page.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
+    ASSERT_NE(namesake, std::string::npos);
+    EXPECT_LT(parent, skin);
+    EXPECT_LT(skin, first_tied);
+    EXPECT_LT(first_tied, namesake);
+    EXPECT_EQ(page.find("ring 11"), std::string::npos);
+}
+
+TEST_F(ObjectSkinsCatalog, ListsOutOfRangeAffectInProblemTableWithoutAborting)
+{
+    ASSERT_EQ(run_catalog("weapon"), WEAPON_REPLY);
+    m_proto[0].affected[0].location = 41;
+    m_proto[0].affected[0].modifier = 5;
+    EXPECT_EQ(run_catalog("weapon"),
+        "Found 1 matching types and subtypes.\r\n"
+        "1 problem object listed at the end.\r\n"
+        "Total output: 0 tables and 0 entries.\r\n");
+    const std::string page = read_page();
+    EXPECT_NE(page.find("Problem Objects"), std::string::npos);
+    EXPECT_NE(page.find("affect location 41 is not supported"), std::string::npos);
+}
+
+TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
+{
+    const SelectionResult all = rots::catalog_exporters::select_tables("all");
+    ASSERT_TRUE(all);
+
+    // Every weapon type 0..15 matches legacy verb and get_weapon_damage().
+    for (int wtype = 0; wtype <= 15; ++wtype) {
+        obj_data obj { };
+        clear_object(&obj);
+        obj.obj_flags.type_flag = ITEM_WEAPON;
+        obj.obj_flags.value[0] = 7;
+        obj.obj_flags.value[1] = 2;
+        obj.obj_flags.value[2] = 2;
+        obj.obj_flags.value[3] = wtype;
+        obj.obj_flags.level = 12;
+        obj.obj_flags.weight = 15;
+        char short_buf[] = "test blade";
+        obj.short_description = short_buf;
+
+        const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7000 + wtype);
+        std::ostringstream html;
+        ASSERT_TRUE(rots::catalog_exporters::render_objects({ def }, *all.value(), html, nullptr));
+
+        if (wtype <= 14) {
+            const std::string want_verb = std::string("<TD> ")
+                + attack_hit_text[weapon_hit_type(wtype) - TYPE_HIT].singular + " </TD>";
+            EXPECT_NE(html.str().find(want_verb), std::string::npos) << "wtype=" << wtype;
+            char want_dam[64];
+            std::snprintf(want_dam, sizeof(want_dam), "<TD> %.1f </TD>",
+                get_weapon_damage(&obj) / 10.0);
+            EXPECT_NE(html.str().find(want_dam), std::string::npos) << "wtype=" << wtype;
+        } else {
+            EXPECT_NE(html.str().find("weapon type 15 is not a weapon type"), std::string::npos);
+        }
+    }
+
+    // Sweep OB, parry, bulk and weight corners. At weight 108 and bulk 10, one point of energy
+    // regeneration changes the damage.
+    for (const int ob : { -10, -8, -1, 0, 7, 41 }) {
+        for (const int parry : { -10, -8, -1, 0, 6 }) {
+            for (const int bulk : { 0, 2, 6, 10 }) {
+                for (const int weight : { 0, 5, 50, 108 }) {
+                    obj_data obj { };
+                    clear_object(&obj);
+                    obj.obj_flags.type_flag = ITEM_WEAPON;
+                    obj.obj_flags.value[0] = ob;
+                    obj.obj_flags.value[1] = parry;
+                    obj.obj_flags.value[2] = bulk;
+                    obj.obj_flags.value[3] = 3;
+                    obj.obj_flags.level = 15;
+                    obj.obj_flags.weight = weight;
+                    char short_buf[] = "sweep";
+                    obj.short_description = short_buf;
+
+                    const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7100);
+                    std::ostringstream html;
+                    ASSERT_TRUE(rots::catalog_exporters::render_objects(
+                        { def }, *all.value(), html, nullptr));
+                    char want_dam[64];
+                    std::snprintf(want_dam, sizeof(want_dam), "<TD> %.1f </TD>",
+                        get_weapon_damage(&obj) / 10.0);
+                    EXPECT_NE(html.str().find(want_dam), std::string::npos)
+                        << "ob=" << ob << " parry=" << parry << " bulk=" << bulk
+                        << " weight=" << weight << " want=" << want_dam;
+                }
+            }
+        }
+    }
+
+    // Armor absorb parity across wear slots.
+    for (const int wear : { ITEM_WEAR_HEAD, ITEM_WEAR_BODY, ITEM_WEAR_ARMS, ITEM_WEAR_LEGS }) {
+        for (const int enc : { 0, 2, 6 }) {
+            obj_data obj { };
+            clear_object(&obj);
+            obj.obj_flags.type_flag = ITEM_ARMOR;
+            obj.obj_flags.wear_flags = wear;
+            obj.obj_flags.value[1] = 1;
+            obj.obj_flags.value[2] = enc;
+            obj.obj_flags.level = 20;
+            obj.obj_flags.weight = 120;
+            char short_buf[] = "plate";
+            obj.short_description = short_buf;
+            const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7200);
+            std::ostringstream html;
+            ASSERT_TRUE(rots::catalog_exporters::render_objects(
+                { def }, *all.value(), html, nullptr));
+            const std::string want = "<TD> " + std::to_string(armor_absorb(&obj)) + " </TD>";
+            EXPECT_NE(html.str().find(want), std::string::npos) << want;
+        }
+    }
+
+    // Entry-by-entry parity for apply_types[], object_materials[], and dirs[].
+    for (int loc = 0; std::strcmp(apply_types[loc], "\n") != 0; ++loc) {
+        rots::persistence_dto::WorldObjDef def;
+        def.number = rots::domain_ids::ObjVnum { 7300 + loc };
+        def.type = ITEM_KEY;
+        def.short_description = "aff";
+        def.affects[0] = { loc, 1 };
+        std::ostringstream html;
+        ASSERT_TRUE(rots::catalog_exporters::render_objects({ def }, *all.value(), html, nullptr))
+            << "loc=" << loc;
+        const std::string want = std::string(" +1 ") + apply_types[loc] + " </TD>";
+        EXPECT_NE(html.str().find(want), std::string::npos) << want;
+    }
+    for (int mat = 0; mat < num_of_object_materials; ++mat) {
+        rots::persistence_dto::WorldObjDef def;
+        def.number = rots::domain_ids::ObjVnum { 7400 + mat };
+        def.type = ITEM_KEY;
+        def.short_description = "mat";
+        def.material = mat;
+        std::ostringstream html;
+        ASSERT_TRUE(rots::catalog_exporters::render_objects({ def }, *all.value(), html, nullptr));
+        const std::string want = std::string("<TD> ") + object_materials[mat] + " </TD>";
+        EXPECT_NE(html.str().find(want), std::string::npos) << want;
+    }
+    for (int dir = 0; std::strcmp(dirs[dir], "\n") != 0; ++dir) {
+        rots::persistence_dto::WorldObjDef def;
+        def.number = rots::domain_ids::ObjVnum { 7500 + dir };
+        def.type = ITEM_LEVER;
+        def.short_description = "lev";
+        def.values[1] = dir;
+        std::ostringstream html;
+        ASSERT_TRUE(rots::catalog_exporters::render_objects({ def }, *all.value(), html, nullptr));
+        const std::string want = std::string("<TD> ") + dirs[dir] + " </TD>";
+        EXPECT_NE(html.str().find(want), std::string::npos) << want;
+    }
+}
+
+} // namespace

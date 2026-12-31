@@ -206,7 +206,7 @@ def test_the_angels_reroll_recounts_the_sessions_from_the_new_learning(server) -
     assert stat_value(LEARNING_PATTERN, rerolled_stat)[1] == rerolled_learning, rerolled_stat
 
     # update_available_practice_sessions, as the immortal's reroll applies it:
-    #   6 * PRACS_PER_LEVEL + 6 * rerolled base learning / LEA_PRAC_FACTOR + 10 - 0 spent
+    #   6 * 3 + 6 * rerolled base learning / 5 + 10 - 0 spent
     # 6 * learning / 5 is strictly increasing in learning, so any change moves the count.
     after_reroll = practice_list_sessions(pupil)
     assert after_reroll == 6 * 3 + 6 * rerolled_learning // 5 + 10, after_reroll

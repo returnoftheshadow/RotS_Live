@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 namespace socket_test_support {
 
@@ -8,8 +8,9 @@ namespace socket_test_support {
 // still closes the sockets it opened.
 class ScopedSocket {
 public:
-    // Takes ownership of `socket_handle`, which may be INVALID_SOCKET_HANDLE.
+    // Takes ownership of socket_handle, which may be INVALID_SOCKET_HANDLE.
     explicit ScopedSocket(SocketType socket_handle);
+    // Closes the owned socket handle if it is valid.
     ~ScopedSocket();
 
     ScopedSocket(const ScopedSocket&) = delete;

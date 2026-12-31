@@ -59,6 +59,9 @@ def select(body: str = "", changed: tuple[str, ...] = (), event: str = "pull_req
 
 def write_repo(repo_root: Path) -> None:
     """Write a repository: the integration folder and a file per group in GROUP_DESCRIPTIONS."""
+    inventory = repo_root / "src/components/standalone.txt"
+    inventory.parent.mkdir(parents=True)
+    inventory.write_bytes(b"example_component\r\n")
     groups_dir = repo_root / ci_groups.GROUPS_DIRECTORY
     groups_dir.mkdir(parents=True)
     (repo_root / "tests/integration/scenarios").mkdir(parents=True)
@@ -201,6 +204,13 @@ IMPORTER_SCENARIO = "tests/integration/scenarios/test_importer.py"
 IMPORT_GROUPS = ["boot", "poison", "shaping", "shaping_commands", "shaping_zone_editor", "summon", "tame"]
 # The root of this checkout, whose scenarios folder the no-chains test reads.
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize("workflow", ["integration", "asan"])
+def test_architecture_pull_requests_can_run_both_checks(workflow: str) -> None:
+    source = (REPO_ROOT / ".github/workflows" / f"{workflow}.yml").read_text(encoding="utf-8")
+    trigger = source.split("\n  pull_request:\n", 1)[1].split("\n    types:", 1)[0]
+    assert "      - release-frodo-architecture" in trigger.splitlines()
 
 
 def select_with_importers(changed: tuple[str, ...], sources: dict[str, str]) -> ci_groups.Selection:
@@ -392,7 +402,7 @@ def test_a_harness_change_runs_every_group(path: str) -> None:
         "lib/world/wld/11.wld",
         # A game header runs every group only locally (changed_groups); in CI it selects boot.
         "src/structs.h",
-        # Only src/CMakeLists.txt, lib/text/ and the tracked lib/misc names match, not their
+        # Only known CMake files, lib/text/ and the tracked lib/misc names match, not their
         # look-alikes.
         "src/tools/CMakeLists.txt",
         "lib/text",
@@ -404,11 +414,19 @@ def test_other_changes_do_not_run_every_group(path: str) -> None:
     assert select(changed=(path,)).groups == ["boot"]
 
 
-def test_a_changed_build_file_runs_every_group() -> None:
-    selection = select(changed=("src/spells.cpp", "src/CMakeLists.txt"))
+@pytest.mark.parametrize("path", [
+    "src/CMakeLists.txt",
+    "src/net/CMakeLists.txt",
+    "src/json/CMakeLists.txt",
+    "src/components/legacy_entities_and_world.cmake",
+    "src/cmake/RotsLeaf.cmake",
+    "src/json/component.mk",
+])
+def test_a_changed_build_file_runs_every_group(path: str) -> None:
+    selection = select(changed=("src/spells.cpp", path))
     assert selection.groups is None
     assert selection.reasons == [
-        "every group: src/CMakeLists.txt changed, and its compile settings reach every program"
+        f"every group: {path} changed, and its compile settings reach every program"
     ]
 
 
@@ -447,6 +465,56 @@ def test_a_push_runs_every_group_whatever_the_description() -> None:
 def test_an_unknown_group_is_reported_even_when_the_harness_changed() -> None:
     with pytest.raises(ci_groups.UnknownGroups):
         select(body="@integration-test-posion", changed=("tests/integration/conftest.py",))
+
+
+@pytest.mark.parametrize("path", [
+    "src/storage_fs/player_files.cpp",
+    "src/persistence_codec/include/rots/persistence_codec/player_codec.h",
+    "src/legacy_player_codec/legacy_player.cpp",
+    "src/account_management_storage.cpp",
+    "src/account_index.h",
+    "src/objects_json.cpp",
+])
+def test_changed_player_storage_code_adds_the_groups_that_check_saves(path: str) -> None:
+    registered = ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, registered)
+    assert selection.groups == registered
+    assert selection.reasons[1:] == [
+        f"{name}: {path} changed, which loads, saves or converts players" for name in ci_groups.PLAYER_STORAGE_GROUPS
+    ]
+
+
+@pytest.mark.parametrize("path", [
+    "src/storage_fs/tests/player_files_tests.cpp",
+    "src/tests/account_index_tests.cpp",
+    "src/storage_fs/README.md",
+    "src/staff_codecs/board_codec.cpp",
+    "src/fight.cpp",
+    "docs/account_menu.h",
+])
+def test_other_code_adds_no_player_storage_group(path: str) -> None:
+    registered = ["boot", *ci_groups.PLAYER_STORAGE_GROUPS]
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, registered)
+    assert selection.groups == ["boot"]
+
+
+def test_changed_banker_code_adds_the_bank_group() -> None:
+    path = "src/mob_progs/banker.cpp"
+    selection = ci_groups.select_groups("pull_request", "", (path,), read_scenario, ["boot", ci_groups.BANK_GROUP])
+    assert selection.groups == ["boot", ci_groups.BANK_GROUP]
+    assert selection.reasons[1:] == [f"bank: {path} changed, which loads and saves the vaults"]
+
+
+def test_the_player_storage_groups_components_and_files_exist() -> None:
+    """A renamed group, component or file would otherwise leave its rule matching nothing."""
+    repo_root = Path(__file__).resolve().parents[3]
+    registered = {group.name for group in groups.read_groups(repo_root / ci_groups.GROUPS_DIRECTORY)}
+    assert {*ci_groups.PLAYER_STORAGE_GROUPS, ci_groups.BANK_GROUP} <= registered
+    assert (repo_root / f"{ci_groups.BANK_FILE_PREFIX}.cpp").is_file()
+    components = (repo_root / "src/components/standalone.txt").read_text(encoding="utf-8").split()
+    assert set(ci_groups.PLAYER_STORAGE_COMPONENTS) <= set(components)
+    for prefix in ci_groups.PLAYER_STORAGE_FILE_PREFIXES:
+        assert list((repo_root / "src").glob(f"{prefix}*.cpp")), prefix
 
 
 def test_the_summary_names_what_runs_and_why() -> None:
@@ -543,6 +611,32 @@ def run_main_on_changed_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, l
     ])
     assert status == 0
     return output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("component,full_run", [("example_component", True), ("json", False)])
+def test_main_uses_the_selected_checkout_component_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, component: str, full_run: bool
+) -> None:
+    write_repo(tmp_path / "repo")
+    output = run_main_on_changed_files(tmp_path, monkeypatch, f"src/{component}/CMakeLists.txt\0".encode())
+    assert output == ("group=\nshards=[1, 2, 3, 4, 5, 6, 7, 8]\n" if full_run else "group=boot\nshards=[1]\n")
+
+
+@pytest.mark.parametrize("contents", [None, "", "../bad", "net\nnet\n"])
+def test_main_refuses_a_missing_or_invalid_component_inventory(
+    tmp_path: Path, contents: Optional[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_repo(tmp_path)
+    inventory = tmp_path / "src/components/standalone.txt"
+    if contents is None:
+        inventory.unlink()
+    else:
+        inventory.write_text(contents, encoding="utf-8")
+    output = tmp_path / "output"
+    status = ci_groups.main(["--event", "pull_request", "--repo-root", str(tmp_path), "--output", str(output)])
+    assert status == 2
+    assert "standalone.txt" in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_main_reads_nul_separated_paths_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

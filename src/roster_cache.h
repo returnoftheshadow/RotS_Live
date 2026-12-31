@@ -17,9 +17,9 @@ struct RosterSummary {
     // False when the character file could not be read or parsed. The roster renders those as
     // "[ ?? ???]"; caching the failure stops the most useless rows being the most expensive.
     bool readable = false;
-    // Raw square_root[] index, domain 0..170. Held as short rather than a byte because nothing
-    // validates the range on load (character_json.cpp reads it into an int unclamped), and a byte
-    // would silently truncate a corrupt value into a plausible-looking wrong sort position.
+    // Profession points, 0 to MAX_COEFFICIENT_POINTS. Held as short rather than a byte because
+    // nothing validates the range on load (character_json.cpp reads it into an int unclamped), and
+    // a byte would silently truncate a corrupt value into a plausible-looking wrong sort position.
     short prof_coof[MAX_PROFS + 1] = { 0 };
 };
 

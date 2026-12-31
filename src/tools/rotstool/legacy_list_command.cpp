@@ -1,7 +1,7 @@
 #include "legacy_list_command.h"
 
-#include "account_management.h"
-#include "legacy_character_archive.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/legacy_archive/legacy_character_archive.h"
 #include "rotstool_command.h"
 
 #include <filesystem>
@@ -32,7 +32,9 @@ namespace {
             return { argument, std::nullopt };
         }
 
-        return { argument.substr(0, equals_position), argument.substr(equals_position + 1) };
+        const std::string_view name = argument.substr(0, equals_position);
+        const std::string_view value = argument.substr(equals_position + 1);
+        return { name, value };
     }
 
     // Replaces ASCII control bytes so untrusted filenames cannot spoof TSV lines or terminals.
@@ -134,34 +136,41 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
         return EXIT_CODE_USAGE;
     }
 
-    if (!account::is_valid_character_name(options.character_name, &error_message)) {
-        const std::string safe_error = sanitize_tsv_field(error_message);
+    if (const std::optional<rots::account_domain::IdentityError> name_error
+            = rots::account_domain::check_character_name(options.character_name);
+        name_error.has_value()) {
+        const std::string_view error_text = rots::account_domain::describe(*name_error);
+        const std::string safe_error = sanitize_tsv_field(error_text);
         err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 
     std::error_code status_error;
     const bool lib_is_directory = std::filesystem::is_directory(options.lib, status_error);
-    const std::string lib_text = options.lib.string();
-    const std::string safe_lib = sanitize_tsv_field(lib_text);
+    const std::string safe_lib = sanitize_tsv_field(options.lib.string());
     if (status_error) {
         const std::string status_text = status_error.message();
-        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib << "' could not be inspected: " << status_text << "\n";
+        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib
+            << "' could not be inspected: " << status_text << "\n";
         return EXIT_CODE_FAILURE;
     }
 
     if (!lib_is_directory) {
-        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib << "' does not exist or is not a directory.\n";
+        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib
+            << "' does not exist or is not a directory.\n";
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
-        const std::string safe_error = sanitize_tsv_field(error_message);
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(options.lib, options.character_name);
+    if (!listed) {
+        const legacy_archive::ArchiveFailure& failure = *listed.error();
+        const std::string safe_error = sanitize_tsv_field(failure.message);
         err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     for (const legacy_archive::BundleSummary& bundle : bundles) {
         out << sanitize_tsv_field(bundle.bundle_id);
         for (const std::string& relative_file : bundle.relative_files) {

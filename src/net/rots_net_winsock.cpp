@@ -1,7 +1,7 @@
 // The rots_net functions for Windows, which make their sockets' calls through Winsock and report
 // errors through WSAGetLastError().
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #if !defined(PREDEF_PLATFORM_WINDOWS)
 #error "rots_net_winsock.cpp is built only for Windows; see src/CMakeLists.txt"
@@ -16,12 +16,12 @@ namespace rots_net {
 
 namespace {
 
-    // recv and send take an int length; a longer request moves INT_MAX bytes and the caller's
-    // loop sends the rest.
-    int winsock_length(size_t length)
+    // Clamps a byte count to INT_MAX because Winsock recv/send take int lengths.
+    int winsock_length(std::size_t length)
     {
-        const size_t max_length = static_cast<size_t>(std::numeric_limits<int>::max());
-        return static_cast<int>(std::min(length, max_length));
+        const std::size_t max_length = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        const std::size_t clamped_length = std::min(length, max_length);
+        return static_cast<int>(clamped_length);
     }
 
 } // namespace
@@ -48,19 +48,20 @@ void set_nonblocking(SocketType socket_handle)
 {
     u_long nonblocking_mode = 1;
     if (ioctlsocket(socket_handle, FIONBIO, &nonblocking_mode) != 0) {
-        fprintf(stderr, "Fatal error making socket %llu nonblocking: Winsock error %d\n",
-            static_cast<unsigned long long>(socket_handle), WSAGetLastError());
-        exit(1);
+        const int error = WSAGetLastError();
+        std::fprintf(stderr, "Fatal error making socket %llu nonblocking: Winsock error %d\n",
+            static_cast<unsigned long long>(socket_handle), error);
+        std::exit(1);
     }
 }
 
-ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length)
+ssize_type read_socket(SocketType socket_handle, void* out_buffer, std::size_t length)
 {
     const int request_length = winsock_length(length);
     return ::recv(socket_handle, static_cast<char*>(out_buffer), request_length, 0);
 }
 
-ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
+ssize_type write_socket(SocketType socket_handle, const void* buffer, std::size_t length)
 {
     const int request_length = winsock_length(length);
     return ::send(socket_handle, static_cast<const char*>(buffer), request_length, 0);

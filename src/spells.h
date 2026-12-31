@@ -421,9 +421,6 @@ bool spell_lacks_victim(char_data* caster, const char_data* victim, int spell_nu
  * giving it or casts its harm. */
 bool item_spell_is_worn_affect(int spell_number);
 
-// True for a spell that handles SPELL_TYPE_ANTI when its granting item is removed.
-bool item_spell_handles_removal(int spell_number);
-
 /* Mage spell prototypes */
 ASPELL(spell_blink);
 ASPELL(spell_magic_missile);

@@ -1,0 +1,1 @@
+a server stopped while linking, renaming or deleting a character still boots and the character can play, and a player who cannot be saved does not leave the game

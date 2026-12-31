@@ -2456,7 +2456,7 @@ TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
     context.character.specials2.spells_to_learn = 7;
     const StandardClass* const barbarian = find_standard_class('b');
     ASSERT_NE(barbarian, nullptr);
-    barbarian->points.apply_to(context.character);
+    set_profession_points(context.character, barbarian->points);
     enable_msdp_reports(
         context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
     descriptor_list = &context.descriptor;

@@ -17,11 +17,10 @@
 #include "db.h"
 #include "handler.h"
 #include "interpre.h"
+#include "shop_data.h"
 #include "structs.h"
 #include "utils.h"
 
-#define MAX_TRADE 5
-#define MAX_PROD 5
 #define CASH_REGEN 100 // cash regen on shopkeeres per mobile
 //  activity period, currently 4/tick.
 
@@ -31,31 +30,6 @@ ACMD(do_say);
 ACMD(do_look);
 
 extern struct index_data* mob_index;
-
-// Configuration and runtime state for one CircleMUD shop loaded from shop files.
-struct shop_data {
-    int producing[MAX_PROD]; /* Which item to produce (virtual)      */
-    int profit_buy; /* Factor to multiply cost with.        */
-    int profit_sell; /* Factor to multiply cost with.        */
-    byte type[MAX_TRADE]; /* Which item to trade.                 */
-    char* no_such_item1; /* Message if keeper hasn't got an item */
-    char* no_such_item2; /* Message if player hasn't got an item */
-    char* missing_cash1; /* Message if keeper hasn't got cash    */
-    char* missing_cash2; /* Message if player hasn't got cash    */
-    char* do_not_buy; /* If keeper dosn't buy such things. 	*/
-    char* message_buy; /* Message when player buys item        */
-    char* message_sell; /* Message when player sells item       */
-    int temper1; /* How does keeper react if no money    */
-    int temper2; /* How does keeper react when attacked  */
-    int keeper; /* The mobil who owns the shop (virtual)*/
-    int material; /* bitvector: materials the shop will buy. 0 = all */
-    int in_room; /* Where is the shop?			*/
-    int stock_room; /* where it's goods are kept        */
-    int open1, open2; /* When does the shop open?		*/
-    int close1, close2; /* When does the shop close?		*/
-    int bankAccount; /* Store all gold over 15000    */
-    char is_open;
-};
 
 extern struct room_data world;
 extern struct time_info_data time_info;

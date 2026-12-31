@@ -1,10 +1,11 @@
 #include "../account_errors.h"
 #include "../account_management.h"
 #include "../character_json.h"
+#include "../char_utils.h"
 #include "../db.h"
 #include "../exploits_json.h"
 #include "../handler.h"
-#include "../input_command_list.h"
+#include "rots/typed_commands/input_command_list.h"
 #include "../interpre.h"
 #include "../limits.h"
 #include "../obj2html.h"
@@ -34,8 +35,10 @@ ACMD(do_account);
 ACMD(do_advance);
 ACMD(do_return);
 ACMD(do_shutdown);
+ACMD(do_top);
 ACMD(do_whoacct);
 ACMD(do_obj2html);
+ACMD(do_register);
 ACMD(do_wizset);
 ACMD(do_wizstat);
 extern struct player_index_element* player_table;
@@ -43,7 +46,7 @@ extern struct descriptor_data* descriptor_list;
 extern struct char_data* character_list;
 extern int top_of_p_table;
 void clear_char(struct char_data* ch, int mode);
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 extern command_info cmd_info[];
 void assign_command_pointers(void);
@@ -1253,6 +1256,26 @@ TEST(ActWiz, WizsetNameSaysOnlyThatTheRenameSucceeded)
     free_char(implementor);
 }
 
+// The rule for a new character's name holds for a rename as well.
+TEST(ActWiz, WizsetNameNoLongerAcceptsAFillerWord)
+{
+    const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* implementor = make_account_native_implementor(&descriptor, "alpha-admin", "player@example.com", "A-E");
+
+    char command[] = "player aragorn name From";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(std::string(descriptor.output), "Invalid name, please try another.");
+    EXPECT_STREQ(implementor->player.name, "aragorn");
+
+    free_char(implementor);
+}
+
 TEST(ActWiz, WizsetNameRefusesATooLongNameWhenTheForbiddenWordsCannotBeRead)
 {
     // The list of forbidden words is read from the working directory, which is empty here.
@@ -1334,7 +1357,7 @@ public:
             ADD_FAILURE() << "no temporary folder: " << error.message();
             return;
         }
-        const auto unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep unique_number = std::chrono::steady_clock::now().time_since_epoch().count();
         m_folder = temporary_root / ("rots-act-wiz-" + std::to_string(unique_number));
         if (!std::filesystem::create_directories(m_folder, error)) {
             ADD_FAILURE() << "could not make " << m_folder << ": " << error.message();
@@ -1431,12 +1454,195 @@ TEST(ActWiz, WizsetFileRefusesAnUnknownSex)
     free_char(implementor);
 }
 
+namespace {
+
+/* Runs `wizset player aragorn specialization <number>` by aragorn, an implementor who starts with
+ * `previous_specialization`. Returns them for the test to check and free. */
+char_data* set_own_specialization(descriptor_data* descriptor, game_types::player_specs previous_specialization, int number)
+{
+    char_data* const implementor = make_account_native_implementor(descriptor, "alpha-admin", "player@example.com", "A-E");
+    utils::set_specialization(*implementor, previous_specialization);
+
+    std::string command = "player aragorn specialization " + std::to_string(number);
+    do_wizset(implementor, command.data(), nullptr, 0, 0);
+    return implementor;
+}
+
+} // namespace
+
+TEST(ActWiz, WizsetSpecializationReplacesTheOldSpecializationsData)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_Fire, game_types::PS_WildFighting);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 7.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_WildFighting);
+    const specialization_data& specialization = implementor->extra_specialization_data;
+    EXPECT_FALSE(specialization.is_mage_spec()) << "the fire data must be gone";
+    // A rush in a fight writes to this data without looking for it first.
+    EXPECT_NE(dynamic_cast<const wild_fighting_data*>(specialization.current_spec_info), nullptr)
+        << "wild fighting needs its own data";
+
+    free_char(implementor);
+}
+
+/* Link-dead, because the save that follows for anyone else works the hit points out again too. */
+TEST(ActWiz, WizsetSpecializationGivesALinkDeadDefenderTheirExtraHitPoints)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_account_native_implementor(&descriptor, "alpha-admin", "player@example.com", "A-E");
+    implementor->constabilities.hit = 100;
+    affect_total(implementor);
+    const int hit_points_before = implementor->abilities.hit;
+    implementor->desc = nullptr;
+
+    char command[] = "player aragorn specialization 14";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_Defender);
+    EXPECT_GT(implementor->abilities.hit, hit_points_before);
+
+    free_char(implementor);
+}
+
+/* An account's character with a number past the last specialization can no longer be saved. */
+TEST(ActWiz, WizsetSpecializationStopsAtTheLastSpecialization)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_None, 100);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 19.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_BattleMage);
+
+    free_char(implementor);
+}
+
+TEST(ActWiz, WizsetSpecializationTakesANegativeNumberAsNone)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_Fire, -1);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 0.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_None);
+    EXPECT_EQ(implementor->extra_specialization_data.current_spec_info, nullptr);
+
+    free_char(implementor);
+}
+
+/* The character `file` mode loads joins the list of mages and leaves it again as it is freed. */
+TEST(ActWiz, WizsetFileSpecializationIsSavedForTheNextLogin)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directories("accounts/A-E", error)) << error.message();
+    ASSERT_TRUE(std::filesystem::create_directories("players/A-E", error)) << error.message();
+    const std::string account_directory = rots_tests::plant_account_record_with_unvalidated_email(
+        ".", "alpha-admin", "player@example.com", { "aragorn" });
+    char_file_u stored_character = make_stored_character("aragorn", 12);
+    stored_character.profs.specialization = game_types::PS_Fire;
+    rots_tests::plant_account_character_file(account_directory, stored_character);
+    std::snprintf(player_table[0].ch_file, sizeof(player_table[0].ch_file), "%s",
+        account::account_character_player_path(".", "alpha-admin", "aragorn").c_str());
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_playing_immortal(descriptor, LEVEL_IMPL);
+
+    for (const int specialization : { game_types::PS_WildFighting, game_types::PS_Cold }) {
+        std::string command = "file aragorn specialization " + std::to_string(specialization);
+        do_wizset(implementor, command.data(), nullptr, 0, 0);
+
+        char name[] = "aragorn"; // load_char lowercases it in place
+        char_file_u saved_character {};
+        ASSERT_GE(load_char(name, &saved_character), 0);
+        EXPECT_EQ(saved_character.profs.specialization, specialization);
+    }
+
+    free_char(implementor);
+}
+
+namespace {
+
+using player_command = void (*)(char_data*, char*, waiting_type*, int, int);
+
+/* What an implementor reads from `command` with a race, then straight away with `last_word`, in a
+ * game with no legends to list. The race's heading is what the second call finds in its memory. */
+std::string top_headings_for_human_then(player_command command, const std::string& arguments, const std::string& last_word)
+{
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_playing_immortal(descriptor, LEVEL_IMPL);
+    std::string human_arguments = arguments + " human";
+    std::string last_arguments = arguments + " " + last_word;
+
+    command(implementor, human_arguments.data(), nullptr, 0, 0);
+    command(implementor, last_arguments.data(), nullptr, 0, 0);
+
+    std::string output = descriptor.output;
+    free_char(implementor);
+    return output;
+}
+
+// Words after `top 5` that pick no race: the two sides, each under both its names, and a word it does not know.
+constexpr const char* WORDS_WITHOUT_A_RACE[] = { "dark", "shadow", "white", "light", "gondolin" };
+
+} // namespace
+
+TEST(ActWiz, TopHeadingNamesNoRaceForASideOrAnUnknownWord)
+{
+    for (const char* const word : WORDS_WITHOUT_A_RACE) {
+        EXPECT_EQ(top_headings_for_human_then(do_top, "5", word), "Top  5 Human Characters\n\rTop  5 Characters\n\r")
+            << "top 5 " << word;
+    }
+}
+
+TEST(ActWiz, RegisterTopHeadingNamesNoRaceForASideOrAnUnknownWord)
+{
+    for (const char* const word : WORDS_WITHOUT_A_RACE) {
+        EXPECT_EQ(top_headings_for_human_then(do_register, "top 5", word), "Top  5 Human Characters\n\rTop  5 Characters\n\r")
+            << "register top 5 " << word;
+    }
+}
+
 TEST(ActWiz, ShutdownStaysOneLevelBelowGreaterGodUnlessADeployLowersIt)
 {
     assign_command_pointers();
 
     char name[] = "shutdown";
-    const int shutdown_command = old_search_block(name, 0, std::strlen(name), const_cast<const char**>(COMMAND_NAMES), 0);
+    const int shutdown_command = old_search_block(name, 0, std::strlen(name), const_cast<const char**>(rots::typed_commands::COMMAND_NAMES), 0);
 
     ASSERT_GE(shutdown_command, 0) << "the command list has no \"shutdown\" entry";
     ASSERT_EQ(cmd_info[shutdown_command].command_pointer, &do_shutdown)
@@ -1629,18 +1835,10 @@ std::string run_obj2html(SkinWorld& w, const char* words, std::string* reply)
     return page;
 }
 
-/* Whether any table in this list still holds an output list. */
-bool obj2html_holds_tables(const struct obj2html_type* list)
-{
-    for (int i = 0; list[i].title != NULL; ++i)
-        if (list[i].to_output || (list[i].subtypes && obj2html_holds_tables(list[i].subtypes)))
-            return true;
-    return false;
-}
+/* A run that can't open the page (no ../www) reports failure and leaves no stale state. */
 } // namespace
 
-/* A run that can't open the page (no ../www) frees the tables it made. */
-TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
+TEST(ActWiz, Obj2htmlReportsOpenFailureWithoutStaleState)
 {
     SkinWorld w;
     TemporaryDirectory dir;
@@ -1654,8 +1852,9 @@ TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
     do_obj2html(w.imm, arg, nullptr, 0, 0);
     ASSERT_EQ(chdir(saved), 0);
 
+    EXPECT_NE(w.imm_out().find("Found 1 matching types and subtypes."), std::string::npos)
+        << w.imm_out();
     EXPECT_NE(w.imm_out().find("Failed to start the HTML dump."), std::string::npos) << w.imm_out();
-    EXPECT_FALSE(obj2html_holds_tables(obj2html_types));
 }
 
 /* Armor whose wear flags fit no armor table is a problem row with its skins under it; a weapon
@@ -1912,7 +2111,7 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
 
 namespace {
 
-// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
+// Learning not divisible by 5 so per-level subtraction drifts from recounting.
 constexpr int LOWERED_LEARNING = 11;
 // Practice sessions already spent before demotion, to verify recounting subtracts them.
 constexpr int LOWERED_SPENT_SESSIONS = 4;

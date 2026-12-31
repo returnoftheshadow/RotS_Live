@@ -41,7 +41,7 @@ when documenting the stubbed ones.)
 
 > **Every default melee build is also a partial Ranger.** Profession levels come from each
 > class's fixed **class-point** split (`existing_profs`, `profs.cpp:37`), and a prof's level
-> scales with the **square root** of its points (`square_root[]` in `GET_PROF_COOF`, leveling in
+> scales with the **square root** of its points (`profession_coefficient`, leveling in
 > `limits.cpp:advance_mini_level`). Both the **Warrior** (`'w'` = warrior **100** / ranger **25**)
 > and **Barbarian** (`'b'` = warrior **121** / ranger **25**) classes carry ranger 25 = 5², which
 > is one-quarter of warrior's points, so ranger ends at **half the warrior level**: at character

@@ -17,7 +17,7 @@
 
 #include "platdef.h"
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "big_brother.h"
 #include "comm.h"
 #include "db.h"

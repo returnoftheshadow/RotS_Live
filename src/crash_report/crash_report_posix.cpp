@@ -1,6 +1,6 @@
 // The crash report for Linux and macOS.
 
-#include "crash_report.h"
+#include "rots/crash_report/crash_report.h"
 #include "crash_text.h"
 
 #include <array>

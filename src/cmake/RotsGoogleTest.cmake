@@ -1,6 +1,6 @@
 # Fetches and builds the one GoogleTest release every RotS test build uses, from source, so the
 # tests and GoogleTest are compiled with the same settings. Included by src/CMakeLists.txt and by
-# the standalone builds of src/net, src/log_writer and src/crash_report. To build offline, set FETCHCONTENT_SOURCE_DIR_GOOGLETEST to an
+# the standalone src/net build. To build offline, set FETCHCONTENT_SOURCE_DIR_GOOGLETEST to an
 # unpacked copy of this release.
 include(FetchContent)
 FetchContent_Declare(googletest

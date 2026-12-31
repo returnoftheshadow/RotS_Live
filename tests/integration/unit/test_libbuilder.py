@@ -46,6 +46,9 @@ class FakeToolRunner:
 
 def test_the_template_has_the_copied_data_the_world_and_the_save_directories(tmp_path: Path) -> None:
     world = make_repo(tmp_path)
+    # A local copy of the retired file must stay outside the test server.
+    retired_file = tmp_path / "lib" / "misc" / "crimelist"
+    retired_file.write_bytes(b"unrelated")
     runner = FakeToolRunner()
     lib = libbuilder.LibTemplateBuilder(tmp_path, world, runner).build(
         tmp_path / "t1", CharacterSet((IMPLEMENTOR,)), seed=7
@@ -54,7 +57,6 @@ def test_the_template_has_the_copied_data_the_world_and_the_save_directories(tmp
     # Literal names: the git-tracked lib/misc files and the server's save-file buckets.
     assert sorted(path.name for path in (lib / "misc").iterdir()) == [
         "badsites",
-        "crimelist",
         "messages",
         "mudlle",
         "mudlle.old",

@@ -7,13 +7,18 @@
 // stand in the room: every item spell, and the blow of an item's poison, as putting the gear on
 // casts them.
 #include "scripted_room_fixture.h"
+#include "scoped_empty_player_table.h"
 
+#include "../account_management.h"
 #include "../big_brother.h"
 #include "../damage_meters.h"
+#include "../db.h"
+#include "../handler.h"
 #include "../limits.h"
 #include "../objects_json.h"
 #include "../skill_timer.h"
 #include "../spells.h"
+#include "rots/storage_keys/player_paths.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +26,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -2158,10 +2164,28 @@ TEST_F(QuietGearChangeTest, DoRemoveStillDispatchesSpellTypeAntiForConfuse)
     extract_obj(ring);
 }
 
+namespace {
+
+// Puts player on the player index and makes the folders its saves go to. The caller gives the index
+// a scope of its own.
+void let_the_player_be_saved(const char_data& player)
+{
+    for (const std::string_view folder : rots::storage_keys::PLAYER_FOLDERS) {
+        std::error_code error;
+        std::filesystem::create_directories(std::filesystem::path("players") / folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    ASSERT_GE(create_entry(GET_NAME(&player)), 0);
+}
+
+} // namespace
+
 // An immortal quitting while wearing poisonous and chill-ray gear leaves quietly with no corpse
 // and no damage from the gear coming off.
 TEST_F(QuietGearChangeTest, AnImmortalQuittingInPoisonousAndSpellGearLeavesQuietly)
 {
+    const login_tests::ScopedEmptyPlayerTable player_index;
+    ASSERT_NO_FATAL_FAILURE(let_the_player_be_saved(m_player));
     m_player.player.level = LEVEL_IMMORT;
     put_player_on_the_character_list();
     obj_data* poison_ring = make_poisonous_ring();
@@ -2182,6 +2206,218 @@ TEST_F(QuietGearChangeTest, AnImmortalQuittingInPoisonousAndSpellGearLeavesQuiet
     EXPECT_TRUE(wears_nothing(&m_player));
     EXPECT_FALSE(is_in_object_list(poison_ring));
     EXPECT_FALSE(is_in_object_list(chill_ring));
+}
+
+namespace {
+
+// A player who can be saved, wearing one item and carrying another.
+class QuittingTest : public QuietGearChangeTest {
+protected:
+    void SetUp() override
+    {
+        QuietGearChangeTest::SetUp();
+        ASSERT_NO_FATAL_FAILURE(let_the_player_be_saved(m_player));
+        put_player_on_the_character_list();
+        m_ring = make_object(RING_VNUM, 0);
+        ASSERT_TRUE(equip_char(&m_player, m_ring, WEAR_FINGER_R));
+        m_stone = make_object(STONE_VNUM, 0);
+        obj_to_char(m_stone, &m_player);
+        // What an autosave leaves: both items are the player's.
+        ASSERT_TRUE(Crash_crashsave(&m_player));
+    }
+
+    void quit()
+    {
+        char no_argument[1] = "";
+        do_quit(&m_player, no_argument, nullptr, 0, SCMD_QUIT);
+    }
+
+    // Puts a folder at path, where a save then cannot write its temporary file.
+    static void block(const std::string& path)
+    {
+        std::error_code error;
+        ASSERT_TRUE(std::filesystem::create_directories(path, error)) << path << ": " << error.message();
+    }
+
+    // How many items the player's saved belongings hold.
+    std::size_t count_saved_items()
+    {
+        objects_json::ObjectSaveData saved;
+        EXPECT_TRUE(read_player_object_file(saved));
+        return saved.objects.size();
+    }
+
+    // Checks that the player is in the game with both items, on disk too, and knows why.
+    void expect_quit_was_refused()
+    {
+        EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
+        EXPECT_EQ(m_player.in_room, 0);
+        EXPECT_EQ(m_player.equipment[WEAR_FINGER_R], m_ring);
+        EXPECT_EQ(m_stone->carried_by, &m_player);
+        EXPECT_EQ(world[0].contents, nullptr);
+        EXPECT_EQ(count_saved_items(), 2u);
+        EXPECT_EQ(count_in_output("You could not be saved, so you are still in the game."), 1);
+        EXPECT_EQ(count_in_output("posessions drop"), 0);
+    }
+
+    // The player's entry goes here rather than in the game's own index.
+    login_tests::ScopedEmptyPlayerTable m_player_index;
+    // What the player wears.
+    obj_data* m_ring = nullptr;
+    // What the player carries.
+    obj_data* m_stone = nullptr;
+};
+
+} // namespace
+
+namespace {
+
+// The same with a character of an account, whose copy of the belongings is the one a login reads.
+class AccountQuittingTest : public QuittingTest {
+protected:
+    void SetUp() override
+    {
+        QuittingTest::SetUp();
+        std::string error_message;
+        ASSERT_TRUE(account::create_account(".", ACCOUNT_NAME, "player@example.com", "ValidPass1", CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(account::admin_link_character(".", ACCOUNT_NAME, GET_NAME(&m_player), CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(Crash_crashsave(&m_player));
+        ASSERT_EQ(count_items_in_account(), 2u);
+    }
+
+    // How many items the account's copy of the belongings holds.
+    std::size_t count_items_in_account()
+    {
+        std::string bytes;
+        std::string error_message;
+        objects_json::ObjectSaveData saved;
+        EXPECT_TRUE(account::read_account_object_file(".", ACCOUNT_NAME, GET_NAME(&m_player), &bytes, &error_message)) << error_message;
+        EXPECT_TRUE(objects_json::legacy_object_save_data_from_binary(bytes, &saved, nullptr, &error_message)) << error_message;
+        return saved.objects.size();
+    }
+
+    static constexpr char ACCOUNT_NAME[] = "acct";
+    // Any fixed time will do.
+    static constexpr long CREATED_AT = 1700010200;
+};
+
+} // namespace
+
+TEST_F(AccountQuittingTest, AMortalLeavesNoBelongingsInItsAccount)
+{
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_EQ(count_items_in_account(), 0u);
+    EXPECT_EQ(count_saved_items(), 0u);
+}
+
+TEST_F(AccountQuittingTest, AMortalKeepsBothCopiesWhenItsAccountsCannotBeWritten)
+{
+    ASSERT_NO_FATAL_FAILURE(block(account::account_character_object_path(".", ACCOUNT_NAME, GET_NAME(&m_player)) + ".tmp"));
+
+    testing::internal::CaptureStderr();
+    quit();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_NE(logged.find("SYSERR: failed to refresh account-native object file"), std::string::npos) << logged;
+    EXPECT_EQ(logged.find("player@example.com"), std::string::npos) << logged;
+    expect_quit_was_refused();
+    EXPECT_EQ(count_items_in_account(), 2u);
+}
+
+TEST_F(AccountQuittingTest, AMortalKeepsItsAccountsCopyWhenTheOtherCannotBeReplaced)
+{
+    std::error_code error;
+    std::filesystem::remove(player_object_file(), error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_NO_FATAL_FAILURE(block(player_object_file().string()));
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
+    EXPECT_EQ(m_stone->carried_by, &m_player);
+    EXPECT_EQ(count_items_in_account(), 2u);
+}
+
+TEST_F(QuittingTest, AMortalLeavesItsBelongingsOnTheGroundAndNoneInItsSave)
+{
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_EQ(m_ring->in_room, 0);
+    EXPECT_EQ(m_stone->in_room, 0);
+    EXPECT_EQ(count_saved_items(), 0u);
+}
+
+TEST_F(QuittingTest, AMortalWhoseCharacterCannotBeSavedKeepsItsBelongings)
+{
+    ASSERT_NO_FATAL_FAILURE(block("players/temp"));
+
+    quit();
+
+    expect_quit_was_refused();
+}
+
+TEST_F(QuittingTest, AMortalWhoseBelongingsCannotBeSavedKeepsThem)
+{
+    ASSERT_NO_FATAL_FAILURE(block(player_object_file().string() + ".tmp"));
+
+    quit();
+
+    expect_quit_was_refused();
+}
+
+TEST_F(QuittingTest, AMortalCanQuitOnceSavingWorksAgain)
+{
+    ASSERT_NO_FATAL_FAILURE(block("players/temp"));
+    quit();
+    std::error_code error;
+    std::filesystem::remove(std::filesystem::path("players/temp"), error);
+    ASSERT_FALSE(error) << error.message();
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_EQ(count_saved_items(), 0u);
+}
+
+TEST_F(QuittingTest, AnImmortalKeepsItsBelongingsInItsSave)
+{
+    m_player.player.level = LEVEL_IMMORT;
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_SLCT);
+    EXPECT_EQ(world[0].contents, nullptr);
+    EXPECT_EQ(count_saved_items(), 2u);
+}
+
+TEST_F(QuittingTest, AnImmortalWhoseBelongingsCannotBeSavedStaysInTheGame)
+{
+    m_player.player.level = LEVEL_IMMORT;
+    std::error_code error;
+    std::filesystem::remove(player_object_file(), error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_NO_FATAL_FAILURE(block(player_object_file().string()));
+
+    quit();
+
+    EXPECT_EQ(m_descriptor.connected, CON_PLYNG);
+    EXPECT_EQ(m_player.equipment[WEAR_FINGER_R], m_ring);
+    EXPECT_EQ(m_stone->carried_by, &m_player);
+}
+
+TEST_F(QuittingTest, AnImmortalWhoCannotBeSavedStaysInTheGame)
+{
+    m_player.player.level = LEVEL_IMMORT;
+    ASSERT_NO_FATAL_FAILURE(block("players/temp"));
+
+    quit();
+
+    expect_quit_was_refused();
 }
 
 // extract_char on an in-room character removes poisonous and chill-ray gear quietly onto the
@@ -2397,7 +2633,7 @@ TEST_F(QuietGearChangeTest, AFailedReceptionistRentLeavesPlayerInInnWithFameWarA
     char_data* recep = read_mobile(FOLLOWER_PROTOTYPE, REAL);
     ASSERT_NE(nullptr, recep);
     char_to_room(recep, 0);
-    const auto saved_func = mob_index[FOLLOWER_PROTOTYPE].func;
+    int (*const saved_func)(char_data*, char_data*, int, char*, int, waiting_type*) = mob_index[FOLLOWER_PROTOTYPE].func;
     mob_index[FOLLOWER_PROTOTYPE].func = receptionist;
 
     obj_data* ring = make_object(RING_VNUM, 0);
@@ -2461,7 +2697,7 @@ TEST_F(QuietGearChangeTest, AFailedRetirementRentLeavesThePlayerUnretiredInTheIn
 
     const int saved_retirement_home_room = r_retirement_home_room;
     r_retirement_home_room = SECOND_ROOM;
-    const auto saved_func = mob_index[FOLLOWER_PROTOTYPE].func;
+    int (*const saved_func)(char_data*, char_data*, int, char*, int, waiting_type*) = mob_index[FOLLOWER_PROTOTYPE].func;
     mob_index[FOLLOWER_PROTOTYPE].func = receptionist;
     char first_retire_argument[] = "retire";
     char second_retire_argument[] = "retire";

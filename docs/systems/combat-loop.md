@@ -325,7 +325,7 @@ if bulk < 4:                                                  # light / one-hand
     dex_speed = DEX · 2,500,000 / (weight · (bulk + 3))
     str_speed = max(str_speed, str_speed·bulk/5 + dex_speed·(5−bulk)/5)
 combined  = 1,000,000 / (1,000,000/str_speed + 1,000,000/null_speed²)   # harmonic blend
-ENE_regen = 10 · √(combined / 100)                           # do_squareroot(x)=200·√x, ÷20
+ENE_regen = 10 · √(combined / 100)                           # 200·√x, ÷20; 0 if it cannot be swung
 ```
 Then: Dwarf+axe `+min(regen/10,10)`, Haradrim+spear `+min(regen/20,20)`, Weapon-Master
 piercing/whipping `×1.15` (specializations.md). **Barehanded** uses a flat

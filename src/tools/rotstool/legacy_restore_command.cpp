@@ -1,37 +1,49 @@
 #include "legacy_restore_command.h"
 
-#include "account_management.h"
-#include "ascii.h"
-#include "legacy_character_archive.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/legacy_archive/legacy_character_archive.h"
+#include "rots/legacy_player_codec/legacy_player_id.h"
+#include "rots/persistence_codec/player_codec.h"
+#include "rots/persistence_dto/account_record.h"
+#include "rots/persistence_dto/character_record.h"
+#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_fs/player_roster.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "rotstool_command.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <string>
+#include <string_view>
 #include <system_error>
-#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace rotstool {
 namespace {
+    namespace keys = rots::storage_keys;
+    using rots::storage_fs::FiledAccount;
+    using rots::storage_fs::PlayerRoster;
+    using rots::storage_fs::RosterArea;
+    using rots::storage_fs::RosterProblem;
+    using rots::storage_fs::TakenPlayer;
 
     // Prefix of every error line emitted by rotstool legacy restore.
     constexpr std::string_view MESSAGE_PREFIX = "rotstool legacy restore: ";
-    // Standard bucket subdirectories under <lib>/players/. ZZZ holds both non-letter-starting
-    // characters and deleted-character archives; scanning it is intentional conservative fail-closed
-    // behavior (matching fixture_lib_writer.cpp).
-    constexpr std::array<std::string_view, 6> PLAYER_BUCKETS = { "A-E", "F-J", "K-O", "P-T", "U-Z", "ZZZ" };
     // Prefix length of "players/" inside BundleSummary::relative_files entries.
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
-    // Maximum key width parsed from legacy text player lines (matches db.cpp:2535).
-    constexpr std::size_t LEGACY_PLAYER_KEY_WIDTH = 12;
     // Added to the name of a live file set aside while --unlink restores over it.
     constexpr std::string_view REPLACED_PENDING_SUFFIX = ".replaced-pending";
+    // Added to the name of an account's character file set aside until account.json is replaced.
+    constexpr std::string_view DELETE_PENDING_SUFFIX = ".delete-pending";
 
     // Parsed CLI arguments for one rotstool legacy restore invocation.
     struct LegacyRestoreOptions {
@@ -70,46 +82,6 @@ namespace {
         err << MESSAGE_PREFIX << safe_message << "\n";
     }
 
-    // Refuses --unlink unless the owner's character JSON exists and its idnum matches one of
-    // archived_idnums, preventing deletion of a reused-name character belonging to someone else.
-    bool verify_owner_character_matches_archived_idnums(
-        const std::string& lib_string, const std::string& owner_account,
-        const std::string& character_name, const std::filesystem::path& character_path,
-        const std::vector<long>& archived_idnums, std::string& out_error_message)
-    {
-        if (archived_idnums.empty()) {
-            out_error_message = "refusing to unlink: archived bundle has no verified positive idnum to match against the active account character.";
-            return false;
-        }
-
-        std::error_code status_error;
-        const std::filesystem::file_status status = std::filesystem::symlink_status(character_path, status_error);
-        if (status_error || status.type() != std::filesystem::file_type::regular) {
-            out_error_message = "refusing to unlink: active account character file is missing or not a regular file.";
-            return false;
-        }
-
-        char_file_u stored { };
-        std::string read_error;
-        if (!account::read_account_character_file(
-                lib_string, owner_account, character_name, &stored, &read_error)) {
-            out_error_message = "refusing to unlink: failed to read active account character file.";
-            return false;
-        }
-
-        const long active_id = stored.specials2.idnum;
-        for (const long archived_id : archived_idnums) {
-            if (archived_id > 0 && active_id == archived_id) {
-                return true;
-            }
-        }
-
-        out_error_message = "refusing to unlink: active account character idnum ("
-            + std::to_string(active_id)
-            + ") does not match any idnum in the archived bundle.";
-        return false;
-    }
-
     // Splits "--opt=val" into ("--opt", "val") or returns (arg, nullopt).
     std::pair<std::string_view, std::optional<std::string_view>> split_option(std::string_view argument)
     {
@@ -118,7 +90,9 @@ namespace {
             return { argument, std::nullopt };
         }
 
-        return { argument.substr(0, equals_position), argument.substr(equals_position + 1) };
+        const std::string_view name = argument.substr(0, equals_position);
+        const std::string_view value = argument.substr(equals_position + 1);
+        return { name, value };
     }
 
     // Parses arguments into out_options; returns false with a diagnostic on bad usage.
@@ -184,15 +158,13 @@ namespace {
                 }
                 out_options.lib = std::filesystem::path(value);
                 has_lib = true;
-                continue;
+            } else {
+                if (out_options.bundle_id.has_value()) {
+                    out_error_message = "--bundle may be given only once.";
+                    return false;
+                }
+                out_options.bundle_id = std::string(value);
             }
-
-            if (out_options.bundle_id.has_value()) {
-                out_error_message = "--bundle may be given only once.";
-                return false;
-            }
-
-            out_options.bundle_id = std::string(value);
         }
 
         if (!has_lib) {
@@ -208,203 +180,78 @@ namespace {
         return true;
     }
 
-    // Returns current Unix time in whole seconds.
-    long current_time_in_seconds()
+    // Returns current wall-clock Unix time in seconds via standard chrono.
+    std::int64_t current_time_in_seconds()
     {
-        const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-        const std::chrono::system_clock::duration elapsed = now.time_since_epoch();
-        const std::chrono::seconds since_epoch
-            = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
-        return static_cast<long>(since_epoch.count());
+        const std::chrono::system_clock::duration now = std::chrono::system_clock::now().time_since_epoch();
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now);
+        return static_cast<std::int64_t>(seconds.count());
     }
 
-    // Parses a non-negative base-10 long strictly without overflow or trailing characters.
-    bool parse_non_negative_long(std::string_view text, long& out_value)
+    // Returns the ID in a versioned player file name, or 0 when a long cannot hold it.
+    long indexed_idnum(const keys::LegacyPlayerFileName& name)
     {
-        if (text.empty()) {
-            return false;
+        constexpr std::uint64_t LARGEST_IDNUM = std::numeric_limits<long>::max();
+        if (name.indexed_id > LARGEST_IDNUM) {
+            return 0;
         }
-
-        long value = 0;
-        const long max_value = std::numeric_limits<long>::max();
-        for (const char character : text) {
-            if (!ascii::is_digit(character)) {
-                return false;
-            }
-
-            const long digit = static_cast<long>(character - '0');
-            if (value > (max_value - digit) / 10) {
-                return false;
-            }
-
-            value = value * 10 + digit;
-        }
-
-        out_value = value;
-        return true;
+        return static_cast<long>(name.indexed_id);
     }
 
-    // Parses "<base>.<level>.<race>.<idnum>.<log_time>.<flags>", extracting base name and idnum.
-    bool parse_versioned_player_filename(
-        std::string_view filename, std::string& out_base_name, long& out_idnum)
+    // Returns why a file over the size limit is refused.
+    std::string size_limit_text()
     {
-        const std::size_t first_dot = filename.find('.');
-        if (first_dot == std::string_view::npos || first_dot == 0) {
-            return false;
-        }
-
-        const std::string_view suffix = filename.substr(first_dot + 1);
-        std::size_t position = 0;
-        std::string_view idnum_field;
-        for (int field_index = 0; field_index < 5; ++field_index) {
-            const std::size_t field_start = position;
-            while (position < suffix.size() && suffix[position] != '.') {
-                if (!ascii::is_digit(suffix[position])) {
-                    return false;
-                }
-                ++position;
-            }
-
-            if (position == field_start) {
-                return false;
-            }
-
-            if (field_index == 2) {
-                idnum_field = suffix.substr(field_start, position - field_start);
-            }
-
-            if (field_index < 4) {
-                if (position >= suffix.size() || suffix[position] != '.') {
-                    return false;
-                }
-                ++position;
-            }
-        }
-
-        if (position != suffix.size()) {
-            return false;
-        }
-
-        long parsed_idnum = 0;
-        if (!parse_non_negative_long(idnum_field, parsed_idnum)) {
-            return false;
-        }
-
-        const std::string_view base_name_view = filename.substr(0, first_dot);
-        out_base_name = std::string(base_name_view);
-        out_idnum = parsed_idnum;
-        return true;
+        constexpr std::size_t BYTES_PER_MIB = 1024 * 1024;
+        const std::string limit
+            = std::to_string(rots::storage_fs::MAX_PLAYER_FILE_BYTES / BYTES_PER_MIB);
+        return "a file is larger than " + limit + " MiB, the most an account or player file may be.";
     }
 
-    // Returns true when character is horizontal ASCII whitespace used in legacy player files.
-    bool is_field_space(char character)
+    // Reads one account or player file. When it cannot be read or is over the size limit,
+    // out_error_message says so after failure.
+    bool read_file(const std::filesystem::path& file_path, std::string_view failure,
+        std::string& out_bytes, std::string& out_error_message)
     {
-        return character == ' ' || character == '\t';
+        const rots::outcome::Outcome<std::string, rots::storage_fs::FileReadFailure> bytes = rots::storage_fs::read_player_file(file_path);
+        if (bytes) {
+            out_bytes = *bytes.value();
+            return true;
+        }
+
+        out_error_message = failure;
+        if (bytes.error()->too_large) {
+            out_error_message += ": " + size_limit_text();
+        } else {
+            out_error_message += ".";
+        }
+        return false;
     }
 
-    // Reads the "idnum <n>" line from a legacy text player file (skipping tilde-terminated
-    // description blocks and clamping negative integer values to 0 with out_found = true);
-    // returns false on I/O or parse failure.
-    bool parse_idnum_from_player_file(const std::filesystem::path& path,
+    // Extracts the character's idnum from a legacy text player file (first "idnum" line).
+    // Fails closed if the file cannot be opened, read, or has a malformed idnum value.
+    bool parse_idnum_from_player_file(const std::filesystem::path& file_path,
         bool& out_found, long& out_idnum, std::string& out_error_message)
     {
         out_found = false;
         out_idnum = 0;
-        const std::filesystem::path filename = path.filename();
-        const std::string filename_text = filename.string();
 
-        std::ifstream input(path, std::ios::binary);
-        if (!input.is_open()) {
-            out_error_message = "failed to read player file '" + filename_text + "' for idnum check.";
+        std::string player_text;
+        if (!read_file(file_path, "failed to read player file while checking idnum collisions",
+                player_text, out_error_message)) {
             return false;
         }
 
-        bool in_description = false;
-        std::string line;
-        while (std::getline(input, line)) {
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-
-            if (in_description) {
-                if (line.find('~') != std::string::npos) {
-                    in_description = false;
-                }
-                continue;
-            }
-
-            const std::string_view view(line);
-            const std::size_t key_limit = std::min(LEGACY_PLAYER_KEY_WIDTH, view.size());
-            std::size_t key_end = 0;
-            while (key_end < key_limit && !is_field_space(view[key_end])) {
-                ++key_end;
-            }
-
-            const std::string_view key = view.substr(0, key_end);
-            if (key == "description") {
-                in_description = true;
-                continue;
-            }
-
-            if (key == "end") {
-                break;
-            }
-
-            if (key != "idnum") {
-                continue;
-            }
-
-            std::size_t value_start = key_end;
-            while (value_start < view.size() && is_field_space(view[value_start])) {
-                ++value_start;
-            }
-
-            std::size_t value_end = value_start;
-            while (value_end < view.size() && !is_field_space(view[value_end])) {
-                ++value_end;
-            }
-
-            const std::string_view value = view.substr(value_start, value_end - value_start);
-            if (value.empty()) {
-                out_error_message = "failed to parse idnum in player file '" + filename_text + "'.";
-                return false;
-            }
-
-            if (value.front() == '-') {
-                const std::string_view magnitude_text = value.substr(1);
-                long ignored_magnitude = 0;
-                if (!parse_non_negative_long(magnitude_text, ignored_magnitude)) {
-                    out_error_message = "failed to parse idnum in player file '" + filename_text + "'.";
-                    return false;
-                }
-
-                // Negative idnums are never positive collisions.
-                out_found = true;
-                out_idnum = 0;
-                return true;
-            }
-
-            long parsed_idnum = 0;
-            if (!parse_non_negative_long(value, parsed_idnum)) {
-                out_error_message = "failed to parse idnum in player file '" + filename_text + "'.";
-                return false;
-            }
-
-            out_found = true;
-            out_idnum = parsed_idnum;
-            return true;
-        }
-
-        if (input.bad()) {
-            out_error_message = "failed while reading player file '" + filename_text + "' for idnum check.";
+        using rots::legacy_player_codec::LegacyIdStatus;
+        const rots::legacy_player_codec::LegacyPlayerId saved = rots::legacy_player_codec::find_legacy_player_id(player_text);
+        const bool fits = saved.id >= std::numeric_limits<long>::min()
+            && saved.id <= std::numeric_limits<long>::max();
+        if (saved.status == LegacyIdStatus::DAMAGED || !fits) {
+            out_error_message = "failed to parse idnum from player file while checking idnum collisions.";
             return false;
         }
 
-        if (in_description) {
-            out_error_message = "unterminated description field in player file '" + filename_text + "'.";
-            return false;
-        }
-
+        out_found = saved.status == LegacyIdStatus::FOUND;
+        out_idnum = static_cast<long>(saved.id);
         return true;
     }
 
@@ -415,34 +262,29 @@ namespace {
             return;
         }
 
-        const auto found = std::find(in_out_idnums.begin(), in_out_idnums.end(), idnum);
-        if (found == in_out_idnums.end()) {
+        if (std::find(in_out_idnums.begin(), in_out_idnums.end(), idnum) == in_out_idnums.end()) {
             in_out_idnums.push_back(idnum);
         }
     }
 
-    // Collects all distinct positive idnums across the bundle's archived players/ files (checking
-    // both versioned filenames and file contents, falling back to bundle.idnum if none found).
-    // Fails closed if any archived player file cannot be read or parsed, or is a symlink.
+    // Collects all positive idnums represented by the archived bundle's player files and bundle ID.
+    // A name with empty fields counts, because the game indexes its ID too.
     bool resolve_archived_idnums(const legacy_archive::BundleSummary& bundle,
         std::vector<long>& out_idnums, std::string& out_error_message)
     {
         out_idnums.clear();
         for (const std::string& relative_file : bundle.relative_files) {
-            const std::string_view relative_view(relative_file);
-            if (relative_view.rfind("players/", 0) != 0) {
+            if (relative_file.rfind("players/", 0) != 0) {
                 continue;
             }
 
-            const std::string_view encoded_basename = relative_view.substr(PLAYERS_PREFIX_LENGTH);
+            const std::string_view encoded_basename(relative_file.data() + PLAYERS_PREFIX_LENGTH,
+                relative_file.size() - PLAYERS_PREFIX_LENGTH);
             const std::string decoded_basename
                 = legacy_archive::decode_portable_segment(encoded_basename);
-            std::string base_name;
-            long versioned_idnum = 0;
-            const bool is_versioned
-                = parse_versioned_player_filename(decoded_basename, base_name, versioned_idnum);
-            if (is_versioned) {
-                add_unique_positive_idnum(versioned_idnum, out_idnums);
+            const std::optional<keys::LegacyPlayerFileName> file_name = keys::parse_player_file_name(decoded_basename);
+            if (file_name && keys::is_saved_version(decoded_basename, file_name->name)) {
+                add_unique_positive_idnum(indexed_idnum(*file_name), out_idnums);
             }
 
             const std::filesystem::path archived_player_path = bundle.bundle_dir / relative_file;
@@ -538,284 +380,564 @@ namespace {
         return true;
     }
 
-    // Refuses restore if another account-native character holds any idnum in target_idnums.
-    // Fails closed on unreadable accounts, symlinks, or character records without exposing emails.
-    bool check_account_idnum_collision(const std::filesystem::path& lib,
-        const std::string& lib_string, std::string_view normalized_target_name,
-        const std::vector<long>& target_idnums, std::string& out_error_message)
+    // Returns true when account lists normalized_char_name in characters or character_links.
+    bool account_owns_character(
+        const rots::persistence_dto::AccountRecord& record, std::string_view normalized_char_name)
     {
-        if (target_idnums.empty()) {
+        for (const std::string& name : record.characters) {
+            if (rots::account_domain::normalize_identity(name) == normalized_char_name) {
+                return true;
+            }
+        }
+
+        for (const rots::persistence_dto::AccountRecord::Link& link : record.character_links) {
+            if (rots::account_domain::normalize_identity(link.character_name) == normalized_char_name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Finds the unique account owning normalized_char_name, or sets out_owner_index to npos.
+    bool find_character_owner(const std::vector<FiledAccount>& accounts,
+        std::string_view normalized_char_name, std::size_t& out_owner_index,
+        std::string& out_error_message)
+    {
+        out_owner_index = std::numeric_limits<std::size_t>::max();
+        for (std::size_t index = 0; index < accounts.size(); ++index) {
+            if (!account_owns_character(accounts[index].record, normalized_char_name)) {
+                continue;
+            }
+
+            if (out_owner_index != std::numeric_limits<std::size_t>::max()) {
+                out_error_message = "character is linked to more than one account.";
+                return false;
+            }
+
+            out_owner_index = index;
+        }
+
+        return true;
+    }
+
+    // Resolves and validates the paths of the character's files under accounts_dir: its own, its
+    // objects, its exploits and the backup an early conversion could leave. A later import would
+    // take any of them for a sign that an account owns the restored character.
+    bool resolve_owned_asset_paths(const std::filesystem::path& accounts_dir,
+        const FiledAccount& owner, std::string_view normalized_char_name,
+        std::vector<std::filesystem::path>& out_paths, std::string& out_error_message)
+    {
+        out_paths.clear();
+        if (owner.folder.empty()) {
+            out_error_message = "refusing to restore: owning account has no resolvable asset directory.";
+            return false;
+        }
+
+        const std::string expected_character = std::string(normalized_char_name) + keys::CHARACTER_SUFFIX;
+        const std::string expected_objects = std::string(normalized_char_name) + keys::INVENTORY_SUFFIX;
+        const std::string expected_exploits = std::string(normalized_char_name) + keys::EXPLOITS_SUFFIX;
+
+        std::string character_rel = expected_character;
+        std::string object_rel = expected_objects;
+        std::string exploits_rel = expected_exploits;
+        for (const rots::persistence_dto::AccountRecord::Link& link : owner.record.character_links) {
+            if (rots::account_domain::normalize_identity(link.character_name) != normalized_char_name) {
+                continue;
+            }
+
+            if (!link.character_path.empty()) {
+                character_rel = link.character_path;
+            }
+
+            if (!link.object_path.empty()) {
+                object_rel = link.object_path;
+            }
+
+            if (!link.exploits_path.empty()) {
+                exploits_rel = link.exploits_path;
+            }
+            break;
+        }
+
+        if (character_rel != expected_character
+            || !rots::storage_fs::owned_asset_path(object_rel, expected_objects)
+            || exploits_rel != expected_exploits) {
+            out_error_message = "refusing to restore: account-native asset paths are not safe canonical paths.";
+            return false;
+        }
+
+        const std::array<std::filesystem::path, 4> candidates = {
+            owner.folder / character_rel,
+            owner.folder / object_rel,
+            owner.folder / exploits_rel,
+            owner.folder / (std::string(normalized_char_name) + keys::MIGRATION_SUFFIX)
+        };
+        out_paths.reserve(candidates.size());
+        for (const std::filesystem::path& candidate : candidates) {
+            if (!verify_no_symlink_components_under(accounts_dir, candidate, out_error_message)) {
+                out_paths.clear();
+                return false;
+            }
+            out_paths.push_back(candidate);
+        }
+
+        return true;
+    }
+
+    // Returns the refusal for problem, without its path, which can hold an email address.
+    std::string refusal_for(const RosterProblem& problem)
+    {
+        using Kind = RosterProblem::Kind;
+        const bool in_accounts = problem.area == RosterArea::ACCOUNTS;
+        switch (problem.kind) {
+        case Kind::LINK:
+            if (in_accounts) {
+                return "refusing to restore: symlink encountered inside accounts directory.";
+            }
+            return "refusing to restore: symlink encountered.";
+        case Kind::NOT_A_FOLDER:
+            return "refusing to restore: a path that should be a directory is not a regular directory.";
+        case Kind::NOT_A_FILE:
+            return "refusing to restore: an entry that should be a file is not a regular file.";
+        case Kind::UNREADABLE: {
+            const std::string reason = problem.error.message();
+            return "refusing to restore: could not read a file or directory while checking names and idnums: "
+                + reason + ".";
+        }
+        case Kind::TOO_LARGE:
+            return "refusing to restore: " + size_limit_text();
+        case Kind::DAMAGED_ACCOUNT:
+            return "failed to parse an account record under accounts directory.";
+        case Kind::MISPLACED_ACCOUNT:
+            return "refusing to restore: account record email does not match its directory path.";
+        case Kind::WRONG_LINK:
+            return "refusing to restore: account record contains an unsafe character path.";
+        case Kind::DAMAGED_PLAYER:
+            if (in_accounts) {
+                return "failed to parse an account-native character while checking idnum collisions.";
+            }
+            return "failed to parse idnum from player file while checking idnum collisions.";
+        case Kind::NO_ID:
+            return "refusing to restore: a player file has contents but no idnum.";
+        case Kind::MISSING_EMAIL:
+        case Kind::MISSING_CHARACTER:
+            break;
+        }
+        return "refusing to restore: unexpected problem while checking names and idnums.";
+    }
+
+    // Returns true when problem does not stop a restore of normalized_target_name. The character's
+    // own files cannot hold another character's idnum, and irregular entries are never counted.
+    bool is_ignored(const RosterProblem& problem, std::string_view normalized_target_name)
+    {
+        // The game cannot use a record without an email, so its characters are only names.
+        if (problem.kind == RosterProblem::Kind::MISSING_EMAIL) {
             return true;
         }
 
-        const std::filesystem::path accounts_dir = lib / "accounts";
-        std::filesystem::file_status accounts_status;
-        if (!inspect_path_no_follow(accounts_dir, accounts_status, "accounts directory", out_error_message)) {
+        if (problem.area == RosterArea::PLAYERS && problem.kind == RosterProblem::Kind::LINK) {
             return false;
         }
+        return problem.irregular || problem.name == normalized_target_name;
+    }
 
-        if (accounts_status.type() == std::filesystem::file_type::not_found) {
-            return true;
-        }
+    // Which of a roster's problems to check.
+    enum class ProblemScope {
+        ACCOUNT_RECORDS, // Those that may hide who owns a character.
+        PLAYER_FILES // The rest, which may hide an idnum in use.
+    };
 
-        if (accounts_status.type() != std::filesystem::file_type::directory) {
-            out_error_message = "accounts path is not a regular directory.";
-            return false;
-        }
-
-        // Pre-scan top-level account bucket entries so symlinked buckets are rejected before
-        // for_each_account_record_on_disk() follows them with stat() or skips empty ones.
-        std::error_code bucket_iter_error;
-        const std::filesystem::directory_iterator bucket_end;
-        std::filesystem::directory_iterator bucket_iterator(accounts_dir, bucket_iter_error);
-        if (bucket_iter_error) {
-            out_error_message = "failed to scan accounts directory for symlinks.";
-            return false;
-        }
-
-        while (bucket_iterator != bucket_end) {
-            const std::filesystem::path bucket_entry = bucket_iterator->path();
-            std::filesystem::file_status bucket_entry_status;
-            if (!inspect_path_no_follow(bucket_entry, bucket_entry_status, "accounts bucket", out_error_message)) {
-                return false;
+    // Refuses the restore when the lib has a problem of this scope that matters to it.
+    bool check_roster_problems(const PlayerRoster& roster, ProblemScope scope,
+        std::string_view normalized_target_name, std::string& out_error_message)
+    {
+        for (const RosterProblem& problem : roster.problems) {
+            const bool is_record = problem.area == RosterArea::ACCOUNTS && problem.character == 0;
+            if (is_record != (scope == ProblemScope::ACCOUNT_RECORDS)
+                || problem.kind == RosterProblem::Kind::MISSING_CHARACTER
+                || is_ignored(problem, normalized_target_name)) {
+                continue;
             }
 
-            if (bucket_entry_status.type() == std::filesystem::file_type::symlink) {
-                out_error_message = "refusing to restore: symlink encountered inside accounts directory.";
-                return false;
+            out_error_message = refusal_for(problem);
+            if (problem.area != RosterArea::ACCOUNTS) {
+                out_error_message += " Path: '" + problem.path.generic_string() + "'.";
             }
-
-            bucket_iterator.increment(bucket_iter_error);
-            if (bucket_iter_error) {
-                out_error_message = "failed while scanning accounts directory for symlinks.";
-                return false;
-            }
-        }
-
-        bool failed = false;
-        std::string failure_message;
-        std::string walk_error;
-        const bool walked = account::for_each_account_record_on_disk(
-            lib_string,
-            [&](const account::AccountRecordOnDisk& record) -> void {
-                if (failed) {
-                    return;
-                }
-
-                if (!record.unreadable_bucket && !record.record_path.empty()) {
-                    const std::filesystem::path record_path(record.record_path);
-                    if (!verify_no_symlink_components_under(accounts_dir, record_path, failure_message)) {
-                        failed = true;
-                        return;
-                    }
-                }
-
-                if (!record.parsed || record.unreadable_bucket) {
-                    failed = true;
-                    failure_message = "failed to scan account storage for idnum collisions (unreadable account record or bucket).";
-                    return;
-                }
-
-                const std::filesystem::path record_path(record.record_path);
-                const std::filesystem::path account_dir = record_path.parent_path();
-                std::unordered_set<std::string> checked_names;
-                const auto check_character = [&](const std::string& raw_name) -> void {
-                    if (failed) {
-                        return;
-                    }
-
-                    const std::string normalized_other = account::normalize_account_name(raw_name);
-                    if (normalized_other.empty() || normalized_other == normalized_target_name) {
-                        return;
-                    }
-
-                    const auto [inserted_iterator, inserted] = checked_names.insert(normalized_other);
-                    if (!inserted) {
-                        return;
-                    }
-
-                    const std::string normalized_email = account::normalize_email(record.account.normalized_email);
-                    if (!normalized_email.empty()) {
-                        const std::string email_account_file = account::account_file_path(lib_string, normalized_email);
-                        const std::filesystem::path email_account_path(email_account_file);
-                        const std::filesystem::path email_account_dir = email_account_path.parent_path();
-                        const std::string character_filename = normalized_other + ".character.json";
-                        const std::filesystem::path character_path = email_account_dir / character_filename;
-                        if (!verify_no_symlink_components_under(accounts_dir, character_path, failure_message)) {
-                            failed = true;
-                            return;
-                        }
-                    }
-
-                    if (record.directory_layout) {
-                        const std::string character_filename = normalized_other + ".character.json";
-                        const std::filesystem::path character_path = account_dir / character_filename;
-                        if (!verify_no_symlink_components_under(accounts_dir, character_path, failure_message)) {
-                            failed = true;
-                            return;
-                        }
-                    }
-
-                    bool exists = false;
-                    std::string char_error;
-                    if (!account::inspect_account_character_file_from_record(
-                            lib_string, record.account, normalized_other, &exists, &char_error)) {
-                        failed = true;
-                        failure_message = "failed to inspect an account-native character while checking idnum collisions.";
-                        return;
-                    }
-
-                    if (!exists) {
-                        return;
-                    }
-
-                    char_file_u stored { };
-                    if (!account::read_account_character_file_from_record(
-                            lib_string, record.account, normalized_other, &stored, &char_error)) {
-                        failed = true;
-                        failure_message = "failed to read an account-native character while checking idnum collisions.";
-                        return;
-                    }
-
-                    const auto hit = std::find(
-                        target_idnums.begin(), target_idnums.end(), stored.specials2.idnum);
-                    if (hit != target_idnums.end()) {
-                        failed = true;
-                        const std::string idnum_text = std::to_string(stored.specials2.idnum);
-                        failure_message = "refusing to restore: idnum " + idnum_text
-                            + " is already in use by account-native character '" + normalized_other + "'.";
-                    }
-                };
-
-                for (const std::string& character : record.account.characters) {
-                    check_character(character);
-                }
-
-                for (const account::AccountData::CharacterLinkReference& link : record.account.character_links) {
-                    check_character(link.character_name);
-                }
-            },
-            &walk_error);
-
-        if (!walked) {
-            out_error_message = "failed to scan accounts directory for idnum collisions.";
-            return false;
-        }
-
-        if (failed) {
-            out_error_message = std::move(failure_message);
             return false;
         }
 
         return true;
     }
 
-    // Refuses restore if another live legacy player file under <lib>/players/ holds any idnum in
-    // target_idnums. Fails closed on unreadable buckets, symlinks, or unreadable player files.
-    bool check_live_legacy_idnum_collision(const std::filesystem::path& lib,
-        std::string_view normalized_target_name, const std::vector<long>& target_idnums,
-        std::string& out_error_message)
+    // Warns of each other character that an account lists without having its file.
+    void warn_of_missing_characters(
+        const PlayerRoster& roster, std::string_view normalized_target_name, std::ostream& err)
     {
-        if (target_idnums.empty()) {
-            return true;
-        }
-
-        const std::filesystem::path players_dir = lib / "players";
-        std::filesystem::file_status players_status;
-        if (!inspect_path_no_follow(players_dir, players_status, "players directory", out_error_message)) {
-            return false;
-        }
-
-        if (players_status.type() == std::filesystem::file_type::not_found) {
-            return true;
-        }
-
-        if (players_status.type() != std::filesystem::file_type::directory) {
-            out_error_message = "players path is not a regular directory.";
-            return false;
-        }
-
-        for (const std::string_view bucket : PLAYER_BUCKETS) {
-            const std::filesystem::path bucket_dir = players_dir / bucket;
-            std::filesystem::file_status bucket_status;
-            if (!inspect_path_no_follow(bucket_dir, bucket_status, "players bucket directory", out_error_message)) {
-                return false;
+        for (const RosterProblem& problem : roster.problems) {
+            if (problem.kind == RosterProblem::Kind::MISSING_CHARACTER
+                && problem.name != normalized_target_name) {
+                emit_error(err, "warning: an account lists character '" + problem.name + "', which has no character file; the name stays reserved.");
             }
+        }
+    }
 
-            if (bucket_status.type() == std::filesystem::file_type::not_found) {
+    // Refuses the restore when another character already uses an idnum in target_idnums.
+    bool check_idnum_collision(const PlayerRoster& roster, std::string_view normalized_target_name,
+        const std::vector<long>& target_idnums, std::string& out_error_message)
+    {
+        for (const TakenPlayer& player : roster.players) {
+            if (player.irregular || player.name == normalized_target_name) {
                 continue;
             }
 
-            if (bucket_status.type() != std::filesystem::file_type::directory) {
-                out_error_message = "players bucket '" + std::string(bucket) + "' is not a regular directory.";
-                return false;
-            }
-
-            std::error_code iter_error;
-            const std::filesystem::directory_iterator end_iterator;
-            std::filesystem::directory_iterator iterator(bucket_dir, iter_error);
-            if (iter_error) {
-                out_error_message = "failed to scan players bucket '" + std::string(bucket) + "' for idnum collisions.";
-                return false;
-            }
-
-            while (iterator != end_iterator) {
-                const std::filesystem::path entry_path = iterator->path();
-                const std::filesystem::path entry_filename = entry_path.filename();
-                const std::string entry_name = entry_filename.string();
-                if (!entry_name.empty() && entry_name.front() != '.') {
-                    std::filesystem::file_status entry_status;
-                    if (!inspect_path_no_follow(entry_path, entry_status, "live player entry", out_error_message)) {
-                        return false;
-                    }
-
-                    if (entry_status.type() == std::filesystem::file_type::symlink) {
-                        out_error_message = "refusing to restore: symlink encountered in players bucket '"
-                            + std::string(bucket) + "'.";
-                        return false;
-                    }
-
-                    if (entry_status.type() == std::filesystem::file_type::regular) {
-                        std::string base_name;
-                        long entry_idnum = 0;
-                        bool has_idnum = false;
-                        if (parse_versioned_player_filename(entry_name, base_name, entry_idnum)) {
-                            has_idnum = true;
-                        } else {
-                            base_name = entry_name;
-                        }
-
-                        const std::string normalized_other = ascii::to_lower_copy(base_name);
-                        if (normalized_other != normalized_target_name) {
-                            if (!has_idnum) {
-                                if (!parse_idnum_from_player_file(entry_path, has_idnum, entry_idnum, out_error_message)) {
-                                    return false;
-                                }
-                            }
-
-                            if (has_idnum) {
-                                const auto hit = std::find(
-                                    target_idnums.begin(), target_idnums.end(), entry_idnum);
-                                if (hit != target_idnums.end()) {
-                                    const std::string idnum_text = std::to_string(entry_idnum);
-                                    out_error_message = "refusing to restore: idnum " + idnum_text
-                                        + " is already in use by live legacy character '" + normalized_other + "'.";
-                                    return false;
-                                }
-                            }
-                        }
-                    }
+            for (const long target_id : target_idnums) {
+                if (target_id <= 0 || player.id != static_cast<std::uint64_t>(target_id)) {
+                    continue;
                 }
 
-                iterator.increment(iter_error);
-                if (iter_error) {
-                    out_error_message = "failed while scanning players bucket '" + std::string(bucket) + "' for idnum collisions.";
-                    return false;
+                std::string kind = "live legacy";
+                if (player.area == RosterArea::ACCOUNTS) {
+                    kind = "account-native";
+                } else if (player.area == RosterArea::UNCLAIMED) {
+                    kind = "unclaimed";
                 }
+
+                out_error_message = "refusing to restore: idnum " + std::to_string(target_id)
+                    + " is already in use by " + kind + " character '" + player.name + "'.";
+                return false;
             }
         }
 
         return true;
+    }
+
+    // Writes bytes to temp_path (0600 on POSIX) and atomically renames onto target_path.
+    // Callers must verify that target_path stays within a trusted non-symlink subtree.
+    bool write_file_atomic(const std::filesystem::path& target_path,
+        std::string_view bytes, std::string& out_error_message)
+    {
+        std::filesystem::path temp_path = target_path;
+        temp_path += ".tmp";
+
+        std::filesystem::file_status temp_status;
+        if (!inspect_path_no_follow(temp_path, temp_status, "temporary account file", out_error_message)) {
+            return false;
+        }
+
+        if (temp_status.type() != std::filesystem::file_type::not_found
+            && temp_status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "refusing to write temporary account file over non-regular entry.";
+            return false;
+        }
+
+        std::filesystem::file_status target_status;
+        if (!inspect_path_no_follow(target_path, target_status, "account file", out_error_message)) {
+            return false;
+        }
+
+        if (target_status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "refusing to replace non-regular account file.";
+            return false;
+        }
+
+        const auto cleanup_temp = [&]() -> void {
+            std::error_code remove_error;
+            std::filesystem::remove(temp_path, remove_error);
+            if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
+                out_error_message += " (also failed to remove temporary account file)";
+            }
+        };
+
+        // Remove any existing regular temp file so stale loose permissions are never inherited.
+        if (temp_status.type() == std::filesystem::file_type::regular) {
+            std::error_code remove_existing_error;
+            std::filesystem::remove(temp_path, remove_existing_error);
+            if (remove_existing_error && remove_existing_error != std::errc::no_such_file_or_directory) {
+                out_error_message = "failed to clear previous temporary account file.";
+                return false;
+            }
+        }
+
+        // Create empty temp file, clamp to 0600 on POSIX, re-verify regular, then write secrets.
+        {
+            std::ofstream create_empty(temp_path, std::ios::binary | std::ios::trunc);
+            if (!create_empty.is_open()) {
+                out_error_message = "failed to create temporary account file.";
+                return false;
+            }
+            create_empty.close();
+            if (!create_empty.good()) {
+                out_error_message = "failed to initialize temporary account file.";
+                cleanup_temp();
+                return false;
+            }
+        }
+
+        std::error_code perm_error;
+        std::filesystem::permissions(temp_path,
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow,
+            perm_error);
+        if (perm_error) {
+            out_error_message = "failed to restrict temporary account file permissions.";
+            cleanup_temp();
+            return false;
+        }
+
+        if (!inspect_path_no_follow(temp_path, temp_status, "temporary account file", out_error_message)) {
+            cleanup_temp();
+            return false;
+        }
+
+        if (temp_status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "temporary account file is no longer a regular file.";
+            cleanup_temp();
+            return false;
+        }
+
+        std::ofstream output(temp_path, std::ios::binary | std::ios::trunc);
+        if (!output.is_open()) {
+            out_error_message = "failed to open temporary account file for writing.";
+            cleanup_temp();
+            return false;
+        }
+
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (!output.good()) {
+            out_error_message = "failed to write temporary account file.";
+            cleanup_temp();
+            return false;
+        }
+
+        if (!inspect_path_no_follow(target_path, target_status, "account file", out_error_message)) {
+            cleanup_temp();
+            return false;
+        }
+
+        if (target_status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "refusing to replace non-regular account file.";
+            cleanup_temp();
+            return false;
+        }
+
+        std::error_code rename_error;
+        std::filesystem::rename(temp_path, target_path, rename_error);
+        if (rename_error) {
+            out_error_message = "failed to replace account file.";
+            cleanup_temp();
+            return false;
+        }
+
+        return true;
+    }
+
+    // Stages removal of character JSON assets, atomically removes the character from account.json,
+    // and deletes staged assets afterwards. Sets out_account_committed to true immediately after
+    // account.json is replaced on disk so callers never roll back restored legacy files on a
+    // post-commit cleanup failure.
+    bool unlink_and_delete_account_character(const std::filesystem::path& accounts_dir,
+        FiledAccount& owner, std::string_view normalized_char_name,
+        const std::vector<std::filesystem::path>& asset_paths, std::int64_t now_seconds,
+        bool& out_account_committed, std::string& out_error_message)
+    {
+        out_account_committed = false;
+        if (!verify_no_symlink_components_under(accounts_dir, owner.file, out_error_message)) {
+            return false;
+        }
+
+        // Tracks one character JSON asset renamed aside while updating account.json.
+        struct StagedRemoval {
+            // Live path of the character asset file.
+            std::filesystem::path original_path;
+            // Temporary .delete-pending path held until account.json is replaced.
+            std::filesystem::path staged_path;
+            // True once original_path was renamed to staged_path.
+            bool moved = false;
+        };
+
+        std::vector<StagedRemoval> removals;
+        removals.reserve(asset_paths.size());
+        for (const std::filesystem::path& asset_path : asset_paths) {
+            std::filesystem::path staged_path = asset_path;
+            staged_path += DELETE_PENDING_SUFFIX;
+            removals.push_back(StagedRemoval {
+                asset_path,
+                std::move(staged_path),
+                false
+            });
+        }
+
+        const auto restore_staged = [&]() -> void {
+            std::size_t failed_count = 0;
+            for (auto iterator = removals.rbegin(); iterator != removals.rend(); ++iterator) {
+                if (!iterator->moved) {
+                    continue;
+                }
+                std::error_code restore_error;
+                std::filesystem::rename(iterator->staged_path, iterator->original_path, restore_error);
+                if (restore_error) {
+                    ++failed_count;
+                }
+            }
+
+            if (failed_count > 0) {
+                out_error_message += " (also failed to restore " + std::to_string(failed_count)
+                    + " staged .delete-pending file(s))";
+            }
+        };
+
+        for (StagedRemoval& removal : removals) {
+            std::filesystem::file_status original_status;
+            if (!inspect_path_no_follow(removal.original_path, original_status, "account character asset", out_error_message)) {
+                restore_staged();
+                return false;
+            }
+
+            if (original_status.type() == std::filesystem::file_type::not_found) {
+                continue;
+            }
+
+            if (original_status.type() != std::filesystem::file_type::regular) {
+                out_error_message = "refusing to unlink non-regular account character asset.";
+                restore_staged();
+                return false;
+            }
+
+            std::error_code remove_stale_error;
+            std::filesystem::file_status staged_status;
+            if (!inspect_path_no_follow(removal.staged_path, staged_status, "staged account removal", out_error_message)) {
+                restore_staged();
+                return false;
+            }
+
+            if (staged_status.type() == std::filesystem::file_type::symlink) {
+                out_error_message = "refusing to overwrite symlink during account unlink.";
+                restore_staged();
+                return false;
+            }
+
+            if (staged_status.type() != std::filesystem::file_type::not_found) {
+                std::filesystem::remove(removal.staged_path, remove_stale_error);
+                if (remove_stale_error) {
+                    out_error_message = "failed to clear previous staged removal file.";
+                    restore_staged();
+                    return false;
+                }
+            }
+
+            std::error_code move_error;
+            std::filesystem::rename(removal.original_path, removal.staged_path, move_error);
+            if (move_error) {
+                out_error_message = "failed to stage account character asset for deletion.";
+                restore_staged();
+                return false;
+            }
+            removal.moved = true;
+        }
+
+        rots::persistence_dto::AccountRecord updated = owner.record;
+        updated.characters.erase(
+            std::remove_if(updated.characters.begin(), updated.characters.end(),
+                [&](const std::string& name) -> bool {
+                    return rots::account_domain::normalize_identity(name) == normalized_char_name;
+                }),
+            updated.characters.end());
+        updated.character_links.erase(
+            std::remove_if(updated.character_links.begin(), updated.character_links.end(),
+                [&](const rots::persistence_dto::AccountRecord::Link& link) -> bool {
+                    return rots::account_domain::normalize_identity(link.character_name) == normalized_char_name;
+                }),
+            updated.character_links.end());
+        if (rots::account_domain::normalize_identity(updated.last_played_character) == normalized_char_name) {
+            updated.last_played_character.clear();
+        }
+        updated.updated_at = now_seconds;
+
+        const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_account(updated);
+        if (!encoded) {
+            out_error_message = "failed to encode updated account record.";
+            restore_staged();
+            return false;
+        }
+
+        const std::string& encoded_bytes = *encoded.value();
+        if (!write_file_atomic(owner.file, encoded_bytes, out_error_message)) {
+            restore_staged();
+            return false;
+        }
+
+        out_account_committed = true;
+        owner.record = std::move(updated);
+        std::size_t pending_cleanup_failures = 0;
+        for (const StagedRemoval& removal : removals) {
+            if (!removal.moved) {
+                continue;
+            }
+            std::error_code remove_error;
+            std::filesystem::remove(removal.staged_path, remove_error);
+            if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
+                ++pending_cleanup_failures;
+            }
+        }
+
+        if (pending_cleanup_failures > 0) {
+            out_error_message = "account record updated, but failed to remove "
+                + std::to_string(pending_cleanup_failures)
+                + " staged .delete-pending character asset(s); remove them manually.";
+            return false;
+        }
+
+        return true;
+    }
+
+    // Refuses --unlink unless the owner's character JSON exists and its persistent_id matches
+    // one of archived_idnums, preventing deletion of a reused-name character belonging to someone else.
+    bool verify_owner_character_matches_archived_idnums(
+        const std::filesystem::path& character_path, const std::vector<long>& archived_idnums,
+        std::string& out_error_message)
+    {
+        if (archived_idnums.empty()) {
+            out_error_message = "refusing to unlink: archived bundle has no verified positive idnum to match against the active account character.";
+            return false;
+        }
+
+        std::filesystem::file_status status;
+        if (!inspect_path_no_follow(character_path, status, "active account character file", out_error_message)) {
+            return false;
+        }
+
+        if (status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "refusing to unlink: active account character file is missing or not a regular file.";
+            return false;
+        }
+
+        std::string bytes;
+        if (!read_file(character_path,
+                "refusing to unlink: failed to read active account character file", bytes,
+                out_error_message)) {
+            return false;
+        }
+
+        const rots::persistence_codec::Result<rots::persistence_dto::CharacterRecord> decoded = rots::persistence_codec::decode_character(bytes);
+        if (!decoded) {
+            out_error_message = "refusing to unlink: failed to parse active account character file.";
+            return false;
+        }
+
+        const rots::persistence_dto::CharacterRecord& record = *decoded.value();
+        const std::uint64_t active_id = record.persistent_id.value();
+        for (const long archived_id : archived_idnums) {
+            if (archived_id > 0 && active_id == static_cast<std::uint64_t>(archived_id)) {
+                return true;
+            }
+        }
+
+        out_error_message = "refusing to unlink: active account character idnum ("
+            + std::to_string(active_id)
+            + ") does not match any idnum in the archived bundle.";
+        return false;
     }
 
     // Removes restored live legacy files in reverse order, writing any errors to out_failures.
@@ -837,17 +959,26 @@ namespace {
         }
     }
 
+    // Returns where the game keeps the character's plrobjs/ and exploits/ files.
+    std::array<std::filesystem::path, 2> runtime_file_paths(
+        const std::filesystem::path& lib, std::string_view normalized_char_name)
+    {
+        const std::string_view bucket = keys::player_folder(normalized_char_name);
+        const std::string name(normalized_char_name);
+        return {
+            lib / "plrobjs" / bucket / (name + keys::LEGACY_INVENTORY_SUFFIX),
+            lib / "exploits" / bucket / (name + keys::LEGACY_EXPLOITS_SUFFIX)
+        };
+    }
+
     // Lists the character's existing plrobjs/ and exploits/ files, which belong to the account copy
     // while it is linked: every object save writes plrobjs/<name>.obj before objects.json.
-    bool collect_linked_runtime_files(const std::filesystem::path& lib, const std::string& character_name,
-        std::vector<std::filesystem::path>& out_files, std::string& out_error_message)
+    bool collect_linked_runtime_files(const std::filesystem::path& lib,
+        std::string_view normalized_char_name, std::vector<std::filesystem::path>& out_files,
+        std::string& out_error_message)
     {
         out_files.clear();
-        const std::string lib_string = lib.string();
-        const std::array<std::filesystem::path, 2> candidates = {
-            account::legacy_object_file_path(lib_string, character_name),
-            account::legacy_exploits_file_path(lib_string, character_name)
-        };
+        const std::array<std::filesystem::path, 2> candidates = runtime_file_paths(lib, normalized_char_name);
         for (const std::filesystem::path& candidate : candidates) {
             const std::string candidate_text = candidate.string();
             std::string symlink_error;
@@ -885,6 +1016,96 @@ namespace {
         return pending;
     }
 
+    // Adds the name of each of the character's files that waits for deletion in an account's folder
+    // to in_out_names. Leaves out the folder, which is an email address. Returns false when the
+    // accounts directory could not be searched.
+    bool find_files_pending_deletion(const std::filesystem::path& accounts_dir,
+        std::string_view normalized_char_name, std::vector<std::string>& in_out_names)
+    {
+        std::error_code error;
+        const std::filesystem::file_status status = std::filesystem::symlink_status(accounts_dir, error);
+        if (!std::filesystem::is_directory(status)) {
+            return true; // scan_player_roster() decides whether this matters.
+        }
+
+        const std::string name(normalized_char_name);
+        const std::string pending(DELETE_PENDING_SUFFIX);
+        const std::array<std::string, 4> pending_names {
+            name + keys::CHARACTER_SUFFIX + pending,
+            name + keys::INVENTORY_SUFFIX + pending,
+            name + keys::EXPLOITS_SUFFIX + pending,
+            name + keys::MIGRATION_SUFFIX + pending
+        };
+        const std::filesystem::recursive_directory_iterator end;
+        std::filesystem::recursive_directory_iterator entry(accounts_dir, error);
+        for (; !error && entry != end; entry.increment(error)) {
+            const std::filesystem::path filename = entry->path().filename();
+            const std::string file = filename.string();
+            if (std::find(pending_names.begin(), pending_names.end(), file) != pending_names.end()) {
+                in_out_names.push_back(file);
+            }
+        }
+        return !error;
+    }
+
+    // Refuses the restore while files that an interrupted run set aside or left unfinished remain,
+    // because one set aside can be the only live copy. The message names each one and the newest account backup.
+    bool check_no_interrupted_run(const std::filesystem::path& lib,
+        std::string_view normalized_char_name, std::string& out_error_message)
+    {
+        const legacy_archive::ArchiveOutcome<std::vector<std::filesystem::path>> unfinished
+            = legacy_archive::find_unfinished_copies(lib, normalized_char_name);
+        if (!unfinished) {
+            out_error_message = "refusing to restore: " + unfinished.error()->message;
+            return false;
+        }
+
+        std::vector<std::string> pending_names;
+        const std::vector<std::filesystem::path>& unfinished_copies = *unfinished.value();
+        for (const std::filesystem::path& copy : unfinished_copies) {
+            const std::filesystem::path relative = copy.lexically_relative(lib);
+            pending_names.push_back(relative.generic_string());
+        }
+
+        const std::array<std::filesystem::path, 2> runtime_files = runtime_file_paths(lib, normalized_char_name);
+        for (const std::filesystem::path& file : runtime_files) {
+            const std::filesystem::path pending = pending_path_for(file);
+            std::error_code error;
+            const std::filesystem::file_status status = std::filesystem::symlink_status(pending, error);
+            if (status.type() != std::filesystem::file_type::not_found) {
+                const std::filesystem::path relative = pending.lexically_relative(lib);
+                pending_names.push_back(relative.generic_string());
+            }
+        }
+
+        if (!find_files_pending_deletion(lib / "accounts", normalized_char_name, pending_names)) {
+            out_error_message = "refusing to restore: could not read a file or directory while looking for what an interrupted restore left.";
+            return false;
+        }
+
+        if (pending_names.empty()) {
+            return true;
+        }
+
+        out_error_message = "refusing to restore: an interrupted run left these files, and nothing was changed now:";
+        for (const std::string& pending_name : pending_names) {
+            out_error_message += " '" + pending_name + "'";
+        }
+
+        const legacy_archive::ArchiveOutcome<std::filesystem::path> backup
+            = legacy_archive::find_newest_account_backup(lib, normalized_char_name);
+        if (!backup) {
+            out_error_message += "; the account backups could not be read: " + backup.error()->message;
+        } else if (backup.value()->empty()) {
+            out_error_message += "; there is no account backup";
+        } else {
+            const std::filesystem::path relative = backup.value()->lexically_relative(lib);
+            out_error_message += "; the newest account backup is '" + relative.generic_string() + "'";
+        }
+        out_error_message += ". See \"Recover an interrupted restore\" in docs/rotstool.md.";
+        return false;
+    }
+
     // Renames each file to its pending path, recording it in out_set_aside. Stops at the first
     // failure, or at a pending file an interrupted run left.
     bool set_files_aside(const std::vector<std::filesystem::path>& files,
@@ -895,7 +1116,8 @@ namespace {
             const std::filesystem::path pending = pending_path_for(file);
             const std::string pending_text = pending.string();
             std::error_code status_error;
-            const std::filesystem::file_status status = std::filesystem::symlink_status(pending, status_error);
+            const std::filesystem::file_status status
+                = std::filesystem::symlink_status(pending, status_error);
             if (status.type() != std::filesystem::file_type::not_found) {
                 out_error_message = "refusing to restore: '" + pending_text
                     + "' exists or could not be inspected; an interrupted restore may have left it.";
@@ -906,7 +1128,8 @@ namespace {
             std::filesystem::rename(file, pending, rename_error);
             if (rename_error) {
                 const std::string rename_error_text = rename_error.message();
-                out_error_message = "failed to set aside a live file as '" + pending_text + "': " + rename_error_text;
+                out_error_message = "failed to set aside a live file as '" + pending_text
+                    + "': " + rename_error_text;
                 return false;
             }
 
@@ -924,7 +1147,8 @@ namespace {
         for (const std::filesystem::path& file : set_aside) {
             const std::filesystem::path pending = pending_path_for(file);
             std::error_code status_error;
-            const std::filesystem::file_status status = std::filesystem::symlink_status(file, status_error);
+            const std::filesystem::file_status status
+                = std::filesystem::symlink_status(file, status_error);
             std::error_code rename_error;
             if (status.type() == std::filesystem::file_type::not_found) {
                 std::filesystem::rename(pending, file, rename_error);
@@ -952,9 +1176,11 @@ namespace {
             return failures + " (account backup retained as '" + backup_id + "')";
         }
 
-        std::string discard_error;
-        if (!legacy_archive::discard_account_backup(in_out_backup, discard_error)) {
-            return " (could not remove account backup '" + backup_id + "': " + discard_error + ")";
+        const legacy_archive::ArchiveStatus discarded
+            = legacy_archive::discard_account_backup(in_out_backup);
+        if (!discarded) {
+            return " (could not remove account backup '" + backup_id + "': "
+                + discarded.error()->message + ")";
         }
 
         return "";
@@ -965,9 +1191,8 @@ namespace {
         const std::optional<std::string>& requested_bundle_id,
         const legacy_archive::BundleSummary*& out_selected, std::string& out_error_message)
     {
-        out_selected = nullptr;
         if (bundles.empty()) {
-            out_error_message = "no archived legacy bundles found for that character.";
+            out_error_message = "no archived bundles found.";
             return false;
         }
 
@@ -978,12 +1203,12 @@ namespace {
                     return true;
                 }
             }
-            out_error_message = "archived bundle '" + *requested_bundle_id + "' was not found.";
+            out_error_message = "bundle '" + *requested_bundle_id + "' not found.";
             return false;
         }
 
         if (bundles.size() > 1) {
-            out_error_message = "multiple archived bundles exist; pass --bundle <id>. Available:";
+            out_error_message = "multiple archived bundles found; pass --bundle <id>. Available:";
             for (const legacy_archive::BundleSummary& bundle : bundles) {
                 out_error_message += " " + bundle.bundle_id;
             }
@@ -1006,8 +1231,11 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_USAGE;
     }
 
-    if (!account::is_valid_character_name(options.character_name, &error_message)) {
-        emit_error(err, error_message);
+    if (const std::optional<rots::account_domain::IdentityError> name_error
+            = rots::account_domain::check_character_name(options.character_name);
+        name_error.has_value()) {
+        const std::string_view error_text = rots::account_domain::describe(*name_error);
+        emit_error(err, error_text);
         return EXIT_CODE_FAILURE;
     }
 
@@ -1026,83 +1254,87 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
+    const std::string normalized_character_name
+        = rots::account_domain::normalize_identity(options.character_name);
+    if (!check_no_interrupted_run(options.lib, normalized_character_name, error_message)) {
         emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(options.lib, options.character_name);
+    if (!listed) {
+        const legacy_archive::ArchiveFailure& list_failure = *listed.error();
+        emit_error(err, list_failure.message);
+        return EXIT_CODE_FAILURE;
+    }
+
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     const legacy_archive::BundleSummary* selected_bundle = nullptr;
     if (!select_bundle(bundles, options.bundle_id, selected_bundle, error_message)) {
         emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
-    const std::string selected_bundle_id = selected_bundle->bundle_id;
 
-    const std::string lib_string = options.lib.string();
-    const std::string normalized_character_name = account::normalize_account_name(options.character_name);
-    std::string owner_account;
-    if (!account::find_linked_character_owner_account(lib_string, options.character_name, &owner_account, &error_message)) {
-        emit_error(err, "failed to check account ownership for '" + options.character_name + "'.");
+    const std::string selected_bundle_id = selected_bundle->bundle_id;
+    PlayerRoster roster = rots::storage_fs::scan_player_roster(options.lib);
+    if (!check_roster_problems(roster, ProblemScope::ACCOUNT_RECORDS, normalized_character_name,
+            error_message)) {
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
+    std::size_t owner_index = std::numeric_limits<std::size_t>::max();
+    if (!find_character_owner(roster.accounts, normalized_character_name, owner_index, error_message)) {
+        emit_error(err, error_message);
+        return EXIT_CODE_FAILURE;
+    }
+
+    const std::filesystem::path accounts_dir = options.lib / "accounts";
     std::vector<long> archived_idnums;
     if (!resolve_archived_idnums(*selected_bundle, archived_idnums, error_message)) {
         emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
-    if (!check_account_idnum_collision(options.lib, lib_string, normalized_character_name, archived_idnums, error_message)) {
+    // Without an archived idnum there is nothing that another player file could collide with.
+    if (!archived_idnums.empty()
+        && (!check_roster_problems(roster, ProblemScope::PLAYER_FILES, normalized_character_name,
+                error_message)
+            || !check_idnum_collision(
+                roster, normalized_character_name, archived_idnums, error_message))) {
         emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
-    if (!check_live_legacy_idnum_collision(options.lib, normalized_character_name, archived_idnums, error_message)) {
-        emit_error(err, error_message);
+    warn_of_missing_characters(roster, normalized_character_name, err);
+
+    const bool has_owner = (owner_index != std::numeric_limits<std::size_t>::max());
+    if (has_owner && !options.unlink) {
+        emit_error(err, "character '" + options.character_name
+                + "' is currently linked to an account; pass --unlink to back up the account-native"
+                + " JSON files and any plrobjs/ and exploits/ files its saves left under"
+                + " <dir>/legacy_archive/ and then delete the account copy.");
         return EXIT_CODE_FAILURE;
     }
 
-    if (!owner_account.empty() && !options.unlink) {
-        emit_error(err, "character is currently linked to an account; pass --unlink to back up the account-native JSON files and any plrobjs/ and exploits/ files its saves left under <dir>/legacy_archive/ and delete the account copy, or restore in a separate copy of the lib (including legacy_archive/).");
-        return EXIT_CODE_FAILURE;
-    }
-
-    if (owner_account.empty() && options.unlink) {
+    if (!has_owner && options.unlink) {
         emit_error(err, "--unlink was given, but character '" + options.character_name
                 + "' is not linked to any account; omit --unlink to restore as unlinked.");
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<std::filesystem::path> account_files_to_backup;
-    if (!owner_account.empty()) {
-        std::vector<std::string> resolved_paths;
-        std::string resolve_error;
-        if (!account::resolve_account_character_asset_paths(
-                lib_string, owner_account, options.character_name, &resolved_paths, &resolve_error)) {
-            emit_error(err, "failed to validate account-native asset paths for '" + options.character_name + "'.");
-            return EXIT_CODE_FAILURE;
-        }
-
-        const std::filesystem::path accounts_dir = options.lib / "accounts";
-        account_files_to_backup.reserve(resolved_paths.size());
-        for (const std::string& resolved_path : resolved_paths) {
-            const std::filesystem::path asset_path(resolved_path);
-            if (!verify_no_symlink_components_under(accounts_dir, asset_path, error_message)) {
-                emit_error(err, error_message);
-                return EXIT_CODE_FAILURE;
-            }
-            account_files_to_backup.push_back(asset_path);
-        }
-
-        if (account_files_to_backup.empty()) {
-            emit_error(err, "refusing to unlink: active account character asset list is empty.");
+    std::vector<std::filesystem::path> account_asset_paths;
+    if (has_owner) {
+        if (!resolve_owned_asset_paths(
+                accounts_dir, roster.accounts[owner_index], normalized_character_name,
+                account_asset_paths, error_message)) {
+            emit_error(err, error_message);
             return EXIT_CODE_FAILURE;
         }
 
         if (!verify_owner_character_matches_archived_idnums(
-                lib_string, owner_account, options.character_name,
-                account_files_to_backup[0], archived_idnums, error_message)) {
+                account_asset_paths[0], archived_idnums, error_message)) {
             emit_error(err, error_message);
             return EXIT_CODE_FAILURE;
         }
@@ -1112,29 +1344,34 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
     // files, and an object file can hold a save that never reached objects.json.
     legacy_archive::AccountBackupResult backup_result;
     std::vector<std::filesystem::path> set_aside;
-    if (!owner_account.empty()) {
+    if (has_owner) {
         std::vector<std::filesystem::path> runtime_files;
-        if (!collect_linked_runtime_files(options.lib, options.character_name, runtime_files, error_message)) {
+        if (!collect_linked_runtime_files(
+                options.lib, normalized_character_name, runtime_files, error_message)) {
             emit_error(err, error_message);
             return EXIT_CODE_FAILURE;
         }
 
-        account_files_to_backup.insert(account_files_to_backup.end(), runtime_files.begin(), runtime_files.end());
+        // Kept apart from account_asset_paths, whose files the unlink deletes.
+        std::vector<std::filesystem::path> files_to_backup = account_asset_paths;
+        files_to_backup.insert(files_to_backup.end(), runtime_files.begin(), runtime_files.end());
         const long backup_time = current_time_in_seconds();
         long backup_idnum = 0;
         if (!archived_idnums.empty()) {
             backup_idnum = archived_idnums.front();
         }
 
-        std::string backup_error;
-        if (!legacy_archive::backup_replaced_account_files(options.lib, options.character_name,
-                backup_time, backup_idnum, account_files_to_backup, backup_result, backup_error)) {
-            emit_error(err, "failed to back up the account copy of '" + options.character_name
-                    + "' under <dir>/legacy_archive/ (nothing was changed): " + backup_error);
+        const legacy_archive::ArchiveOutcome<legacy_archive::AccountBackupResult> backed_up
+            = legacy_archive::backup_replaced_account_files(options.lib, options.character_name,
+                backup_time, backup_idnum, files_to_backup);
+        if (!backed_up) {
+            const legacy_archive::ArchiveFailure& backup_failure = *backed_up.error();
+            emit_error(err, "failed to back up the account copy of '" + options.character_name + "' under <dir>/legacy_archive/ (nothing was changed): " + backup_failure.message);
             return EXIT_CODE_FAILURE;
         }
 
-        if (!backup_error.empty()) {
+        backup_result = *backed_up.value();
+        if (!backup_result.warning.empty()) {
             emit_error(err, "warning: account backup '" + backup_result.backup_id
                     + "' completed with metadata warning.");
         }
@@ -1146,44 +1383,53 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         }
     }
 
-    legacy_archive::RestoreResult restored;
-    if (!legacy_archive::restore_bundle(options.lib, options.character_name, selected_bundle_id, restored, error_message)) {
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> restore_outcome
+        = legacy_archive::restore_bundle(
+            options.lib, options.character_name, selected_bundle_id);
+    if (!restore_outcome) {
+        const legacy_archive::ArchiveFailure& restore_failure = *restore_outcome.error();
         std::string undo_note;
-        if (!owner_account.empty()) {
+        if (has_owner) {
             undo_note = undo_account_backup(backup_result, set_aside);
         }
 
-        emit_error(err, error_message + undo_note);
+        emit_error(err, restore_failure.message + undo_note);
         return EXIT_CODE_FAILURE;
     }
 
-    if (!error_message.empty()) {
-        emit_error(err, "warning: " + error_message);
+    const legacy_archive::RestoreResult& restored = *restore_outcome.value();
+    if (!restored.warning.empty()) {
+        emit_error(err, "warning: " + restored.warning);
     }
 
-    bool unlinked = false;
-    if (!owner_account.empty()) {
-        const long now_seconds = current_time_in_seconds();
-        if (!account::admin_delete_linked_character(lib_string, owner_account, options.character_name,
-                now_seconds, nullptr, &error_message)) {
-            std::string rollback_failures;
-            rollback_restored_files(restored.restored_files, rollback_failures);
+    if (has_owner) {
+        const std::int64_t now_seconds = current_time_in_seconds();
+        bool account_committed = false;
+        if (!unlink_and_delete_account_character(accounts_dir, roster.accounts[owner_index],
+                normalized_character_name, account_asset_paths, now_seconds,
+                account_committed, error_message)) {
             std::string backup_note;
             if (!backup_result.backup_id.empty()) {
                 backup_note = " (account backup retained as '" + backup_result.backup_id + "')";
             }
 
-            backup_note += put_files_back(set_aside);
-            if (rollback_failures.empty()) {
-                emit_error(err, "failed to unlink account copy for '" + options.character_name
-                        + "' (restored files removed)" + backup_note + ".");
+            if (account_committed) {
+                emit_error(err, "warning: " + error_message + backup_note);
             } else {
-                emit_error(err, "failed to unlink account copy" + backup_note
-                        + "; could not remove restored file(s): " + rollback_failures);
+                std::string rollback_failures;
+                rollback_restored_files(restored.restored_files, rollback_failures);
+                backup_note += put_files_back(set_aside);
+                if (rollback_failures.empty()) {
+                    emit_error(err, "failed to unlink account copy for '" + options.character_name
+                            + "' (restored files removed)" + backup_note + ": " + error_message);
+                } else {
+                    emit_error(err, "failed to unlink account copy" + backup_note
+                            + ": " + error_message + "; could not remove restored file(s): "
+                            + rollback_failures);
+                }
+                return EXIT_CODE_FAILURE;
             }
-            return EXIT_CODE_FAILURE;
         }
-        unlinked = true;
 
         for (const std::filesystem::path& file : set_aside) {
             const std::filesystem::path pending = pending_path_for(file);
@@ -1191,13 +1437,14 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             std::filesystem::remove(pending, remove_error);
             if (remove_error) {
                 const std::string pending_text = pending.string();
-                emit_error(err, "warning: could not remove '" + pending_text + "', which is already backed up.");
+                emit_error(err, "warning: could not remove '" + pending_text
+                        + "', which is already backed up.");
             }
         }
     }
 
-    std::string_view link_status = "kept";
-    if (unlinked) {
+    std::string_view link_status = "none";
+    if (has_owner) {
         link_status = "unlinked";
     }
 

@@ -125,7 +125,7 @@ TEST(RotstoolFixtureSpec, ParsesAValidSpecIntoGameNumbers)
     EXPECT_EQ(spec.characters[0].race, RACE_HUMAN);
     EXPECT_EQ(spec.characters[0].sex, SEX_FEMALE);
     EXPECT_EQ(spec.characters[0].level, 30);
-    EXPECT_EQ(spec.characters[0].load_room, 1101);
+    EXPECT_EQ(spec.characters[0].load_room.value(), 1101);
     ASSERT_TRUE(spec.characters[0].profession_points.has_value());
     EXPECT_EQ(spec.characters[0].profession_points->points(PROF_MAGE), 121);
     ASSERT_EQ(spec.characters[0].skill_practices.size(), 1u);
@@ -220,6 +220,20 @@ TEST(RotstoolFixtureSpec, RefusesARepeatedKey)
 
     const std::string in_set = parse_error_of(spec_with_character("", R"("set": { "hit": 10, "hit": 20 })"));
     EXPECT_TRUE(contains(in_set, "'set': Repeated key 'hit'")) << in_set;
+}
+
+TEST(RotstoolFixtureSpec, KeepsSignedRoomNumbersBeyondTheShortRangeAndRejectsOverflow)
+{
+    for (int number : { -1, 32768, 2147483647 }) {
+        FixtureSpec spec;
+        std::string error;
+        const std::string input = spec_with_character("load_room", "\"load_room\": " + std::to_string(number));
+        ASSERT_TRUE(parse_fixture_spec(input, spec, error)) << error;
+        ASSERT_EQ(1u, spec.characters.size());
+        EXPECT_EQ(number, spec.characters.front().load_room.value());
+    }
+    const std::string overflow = spec_with_character("load_room", R"("load_room": 2147483648)");
+    EXPECT_FALSE(parse_error_of(overflow).empty());
 }
 
 TEST(RotstoolFixtureSpec, RefusesAMissingRequiredField)
@@ -570,4 +584,23 @@ TEST(RotstoolFixtureSpec, ReadRefusesAMissingFile)
     std::string error_message;
     EXPECT_FALSE(read_fixture_spec_file(path, contents, error_message));
     EXPECT_FALSE(error_message.empty());
+}
+
+TEST(RotstoolFixtureSpec, ResolvesTheSharedTrashKeyToTheFirstSlotAndRequiresExactCase)
+{
+    // Slots 125 and 126 share the saved key "trash".
+    constexpr int FIRST_TRASH_SLOT = 125;
+    const std::string text = spec_with_character("", R"("skills": { "trash": 7 })");
+    FixtureSpec spec;
+    std::string error_message;
+    ASSERT_TRUE(parse_fixture_spec(text, spec, error_message)) << error_message;
+    ASSERT_EQ(spec.characters.size(), 1u);
+    const std::vector<std::pair<int, int>>& practices = spec.characters.front().skill_practices;
+    ASSERT_EQ(practices.size(), 1u);
+    EXPECT_EQ(practices.front().first, FIRST_TRASH_SLOT);
+    EXPECT_EQ(practices.front().second, 7);
+
+    const std::string wrong_case = spec_with_character("", R"("skills": { "Trash": 7 })");
+    const std::string refusal = parse_error_of(wrong_case);
+    EXPECT_NE(refusal.find("Unknown skill key 'Trash'"), std::string::npos) << refusal;
 }

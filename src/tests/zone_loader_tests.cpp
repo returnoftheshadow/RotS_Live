@@ -13,11 +13,14 @@
 #include "../db.h"
 #include "../structs.h"
 #include "../zone.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -85,6 +88,53 @@ private:
 };
 
 const std::string kNextLine = "O 0 200 9001 0 100 1 next line\r\n";
+
+TEST(LoadZones, KeepsOwnerOrderAndVariableWidthCommandsUntilTheFirstStop)
+{
+    std::string contents = zone_file("P 1 101 102 3 4 5 6 comment\r\n"
+                                     "M 0 201 202 3 4 5 7 8 comment\r\n");
+    const std::size_t owners = contents.find("\r\n0\r\n");
+    ASSERT_NE(std::string::npos, owners);
+    contents.insert(owners + 2, "41 27 ");
+    LoadedZone loaded(contents + kNextLine);
+    const zone_data& zone = loaded.zone();
+    ASSERT_NE(nullptr, zone.owners);
+    EXPECT_EQ(41, zone.owners->owner);
+    ASSERT_NE(nullptr, zone.owners->next);
+    EXPECT_EQ(27, zone.owners->next->owner);
+    ASSERT_NE(nullptr, zone.owners->next->next);
+    EXPECT_EQ(0, zone.owners->next->next->owner);
+    ASSERT_EQ(2, zone.cmdno);
+    EXPECT_EQ('P', zone.cmd[0].command);
+    EXPECT_EQ(1, zone.cmd[0].if_flag);
+    EXPECT_EQ(6, zone.cmd[0].arg6);
+    EXPECT_EQ('M', zone.cmd[1].command);
+    EXPECT_EQ(201, zone.cmd[1].arg1);
+    EXPECT_EQ(7, zone.cmd[1].arg6);
+    EXPECT_EQ(8, zone.cmd[1].arg7);
+}
+
+void check_zone_fixture()
+{
+    const std::filesystem::path path = rots_tests::world_fixture("zon/11.zon");
+    std::ifstream stream(path, std::ios::binary);
+    ASSERT_TRUE(stream) << path;
+    const std::string contents(std::istreambuf_iterator<char>(stream), {});
+    ASSERT_NE(std::string::npos, contents.find("\nS\n"));
+    LoadedZone loaded(contents);
+    const zone_data& zone = loaded.zone();
+    ASSERT_EQ(3, zone.cmdno);
+    EXPECT_EQ('=', zone.cmd[0].command);
+    EXPECT_EQ('*', zone.cmd[1].command);
+    EXPECT_EQ('M', zone.cmd[2].command);
+    EXPECT_EQ(1105, zone.cmd[2].arg1);
+    EXPECT_EQ(1101, zone.cmd[2].arg2);
+}
+
+TEST(LoadZones, PreservesSectionAndDisabledRowsBeforeTheFixtureKeeper)
+{
+    rots_tests::expect_world_fixture(check_zone_fixture);
+}
 
 TEST(LoadZones, ReadsEveryCommandWhenCommentsAreShort)
 {

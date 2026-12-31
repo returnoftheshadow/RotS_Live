@@ -113,6 +113,50 @@ TEST(WeaponSpeed, LightWeaponUsesDexterityWhenItBeatsStrength)
     EXPECT_EQ(wielder.recalculated_energy_regen(), 166);
 }
 
+// Bulk 3 is the last at which dexterity counts.
+TEST(WeaponSpeed, DexterityStopsCountingAtBulkFour)
+{
+    Wielder light(make_weapon(300, 3));
+    light.character().tmpabilities.str = 10;
+    light.character().tmpabilities.dex = 25;
+    EXPECT_EQ(light.recalculated_energy_regen(), 128);
+
+    Wielder heavy(make_weapon(300, 4));
+    heavy.character().tmpabilities.str = 10;
+    heavy.character().tmpabilities.dex = 25;
+    EXPECT_EQ(heavy.recalculated_energy_regen(), 100);
+}
+
+// Both hands double the strength before dexterity is weighed against it.
+TEST(WeaponSpeed, BothHandsDoubleTheStrengthOfALightWeapon)
+{
+    Wielder wielder(make_weapon(300, 1));
+    wielder.character().specials.affected_by = AFF_TWOHANDED;
+    wielder.character().tmpabilities.str = 14;
+    wielder.character().tmpabilities.dex = 24;
+
+    EXPECT_EQ(wielder.recalculated_energy_regen(), 176);
+}
+
+// Stealth raises the speed half as much as attack does.
+TEST(WeaponSpeed, AttackAndStealthRaiseTheSpeed)
+{
+    byte knowledge[MAX_SKILLS] = {};
+    Wielder wielder(make_weapon(500, 3));
+    wielder.character().knowledge = knowledge;
+
+    knowledge[SKILL_ATTACK] = 90;
+    EXPECT_EQ(wielder.recalculated_energy_regen(), 111);
+
+    knowledge[SKILL_STEALTH] = 60;
+    EXPECT_EQ(wielder.recalculated_energy_regen(), 113);
+
+    knowledge[SKILL_ATTACK] = 0;
+    EXPECT_EQ(wielder.recalculated_energy_regen(), 105);
+
+    wielder.character().knowledge = nullptr;
+}
+
 // Guards against dividing by zero on unswingable weapons.
 TEST(WeaponDamage, GivesNoDamageForWeaponsThatCannotBeSwung)
 {
@@ -188,12 +232,6 @@ TEST(WeaponSpeed, NeverSwingsWhenTheWielderHasNoSpeed)
     EXPECT_EQ(wielder.recalculated_energy_regen(), 0);
 
     wielder.character().knowledge = nullptr;
-}
-
-TEST(WeaponSpeed, CombinedSpeedIsZeroWhenTheTermsCancel)
-{
-    // Terms cancel at 19: 1000000 / -52000 = -19 and 1000000 / (225 * 225) = 19.
-    EXPECT_EQ(combined_swing_speed(-52000, 225), 0);
 }
 
 } // namespace

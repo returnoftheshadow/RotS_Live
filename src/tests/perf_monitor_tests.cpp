@@ -7,8 +7,10 @@
 #include "../game_tick_schedule.h"
 #include "../handler.h"
 #include "../interpre.h"
-#include "../perf_stats.h"
 #include "../server_log.h"
+#include "rots/log_writer/log_destination.h"
+#include "rots/clocks/system_clock.h"
+#include "rots/pulse_timing/perf_stats.h"
 #include "../structs.h"
 
 #include <algorithm>
@@ -31,6 +33,9 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+
+using namespace rots::pulse_timing;
+using rots::boot_options::OptionId;
 
 extern struct descriptor_data* descriptor_list;
 extern struct char_data* combat_list;
@@ -74,8 +79,8 @@ protected:
         descriptor_list = nullptr;
         previous_combat_list = combat_list;
         combat_list = nullptr;
-        previous_option = boot_option(BOOT_PERF_TIMER);
-        boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+        previous_option = game_boot_options.running(OptionId::PERF_TIMER);
+        game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
         previous_has_proxy = has_proxy;
         has_proxy = 0;
         char folder[] = "/tmp/perf_monitor_XXXXXX";
@@ -94,10 +99,12 @@ protected:
         fake_wall = FIVE_IN_THE_MORNING;
         perf_set_clock_for_tests(&FAKE_CLOCK);
         perf_reset_for_tests();
+        set_log_write_timer(&perf_log_write_timer()); // As the running game does.
     }
 
     void TearDown() override
     {
+        set_log_write_timer(nullptr);
         perf_reset_for_tests();
         perf_set_clock_for_tests(nullptr);
         perf_set_history_path_for_tests(nullptr);
@@ -112,7 +119,7 @@ protected:
         remove(log_path.c_str());
         rmdir(history_folder.c_str());
         has_proxy = previous_has_proxy;
-        boot_options_set_running_for_tests(BOOT_PERF_TIMER, previous_option);
+        game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, previous_option);
         descriptor_list = previous_descriptor_list;
         combat_list = previous_combat_list;
     }
@@ -156,7 +163,7 @@ protected:
         }
         fake_steady_us += duration_us;
         perf_end_command();
-        perf_end_step(PerfStep::Commands);
+        perf_end_step(PerfStep::COMMANDS);
         perf_end_pulse();
         return testing::internal::GetCapturedStderr();
     }
@@ -241,19 +248,19 @@ public:
 
 TEST_F(PerfMonitor, APulseIsCountedWithItsStep)
 {
-    run_pulse(PerfStep::Autosave, 40 * MS);
+    run_pulse(PerfStep::AUTOSAVE, 40 * MS);
 
     const PerfWindow& window = perf_since_boot();
     EXPECT_EQ(window.pulses(), 1u);
     EXPECT_EQ(window.worst_us(), 40 * MS);
     EXPECT_EQ(window.worst_when(), FIVE_IN_THE_MORNING);
-    EXPECT_EQ(window.step_worst_us(PerfStep::Autosave), 40 * MS);
-    EXPECT_FALSE(window.step_ever_ran(PerfStep::Mobs));
+    EXPECT_EQ(window.step_worst_us(PerfStep::AUTOSAVE), 40 * MS);
+    EXPECT_FALSE(window.step_ever_ran(PerfStep::MOBS));
 }
 
 TEST_F(PerfMonitor, CallsWithNoOpenPulseDoNothing)
 {
-    perf_end_step(PerfStep::Mobs);
+    perf_end_step(PerfStep::MOBS);
     perf_begin_command();
     perf_note_command(1);
     perf_end_command();
@@ -266,15 +273,15 @@ TEST_F(PerfMonitor, AStepEndedTwiceAddsUpWithinThePulse)
 {
     perf_begin_pulse();
     fake_steady_us += 2 * MS;
-    perf_end_step(PerfStep::Connections);
+    perf_end_step(PerfStep::CONNECTIONS);
     fake_steady_us += 5 * MS;
-    perf_end_step(PerfStep::Input);
+    perf_end_step(PerfStep::INPUT);
     fake_steady_us += 3 * MS;
-    perf_end_step(PerfStep::Connections);
+    perf_end_step(PerfStep::CONNECTIONS);
     perf_end_pulse();
 
-    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Connections), 5 * MS);
-    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Input), 5 * MS);
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::CONNECTIONS), 5 * MS);
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::INPUT), 5 * MS);
     EXPECT_EQ(perf_since_boot().worst_us(), 10 * MS);
 }
 
@@ -282,7 +289,7 @@ TEST_F(PerfMonitor, ABadStepIsIgnored)
 {
     perf_begin_pulse();
     fake_steady_us += 2 * MS;
-    perf_end_step(PerfStep::Count);
+    perf_end_step(PerfStep::COUNT);
     perf_end_step(static_cast<PerfStep>(-1));
     perf_end_pulse();
 
@@ -291,9 +298,9 @@ TEST_F(PerfMonitor, ABadStepIsIgnored)
 
 TEST_F(PerfMonitor, SlowPulseLogsOneLine)
 {
-    EXPECT_EQ(run_pulse(PerfStep::Mobs, 99 * MS), "");
+    EXPECT_EQ(run_pulse(PerfStep::MOBS, 99 * MS), "");
 
-    const std::string logged = run_pulse(PerfStep::Autosave, 182 * MS);
+    const std::string logged = run_pulse(PerfStep::AUTOSAVE, 182 * MS);
     EXPECT_EQ(count_lines_with(logged, "PERF:"), 1) << logged;
     EXPECT_NE(logged.find("PERF: slow pulse 182ms (cpu 0ms): autosave 182ms; log writes 0ms; server unknown; 0 playing"),
         std::string::npos)
@@ -302,11 +309,11 @@ TEST_F(PerfMonitor, SlowPulseLogsOneLine)
 
 TEST_F(PerfMonitor, SlowLinesAreLimitedButStillCounted)
 {
-    run_pulse(PerfStep::Autosave, 182 * MS);
-    EXPECT_EQ(run_pulse(PerfStep::Autosave, 182 * MS), "");
+    run_pulse(PerfStep::AUTOSAVE, 182 * MS);
+    EXPECT_EQ(run_pulse(PerfStep::AUTOSAVE, 182 * MS), "");
     fake_steady_us += 10 * SECOND;
 
-    const std::string logged = run_pulse(PerfStep::Autosave, 182 * MS);
+    const std::string logged = run_pulse(PerfStep::AUTOSAVE, 182 * MS);
     EXPECT_NE(logged.find("; 1 more slow pulses not logged"), std::string::npos) << logged;
     EXPECT_EQ(perf_since_boot().slow(), 3u);
 }
@@ -342,7 +349,7 @@ TEST_F(PerfMonitor, TheSlowestCommandOfThePulseIsNamed)
         fake_steady_us += durations[i];
         perf_end_command();
     }
-    perf_end_step(PerfStep::Commands);
+    perf_end_step(PerfStep::COMMANDS);
     perf_end_pulse();
 
     const std::string logged = testing::internal::GetCapturedStderr();
@@ -355,11 +362,11 @@ TEST_F(PerfMonitor, ACommandNotedOutsideATypedLineIsNotNamed)
     testing::internal::CaptureStderr();
     perf_begin_pulse();
     perf_note_command(number_of_command("look"));
-    perf_end_step(PerfStep::Delayed);
+    perf_end_step(PerfStep::DELAYED);
     perf_begin_command();
     fake_steady_us += 150 * MS;
     perf_end_command();
-    perf_end_step(PerfStep::Commands);
+    perf_end_step(PerfStep::COMMANDS);
     perf_end_pulse();
 
     const std::string logged = testing::internal::GetCapturedStderr();
@@ -376,9 +383,9 @@ TEST_F(PerfMonitor, CommandNumbersOutsideTheTableHaveNoName)
 
 TEST_F(PerfMonitor, SwitchedOffNothingIsTimed)
 {
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
 
-    EXPECT_EQ(run_pulse(PerfStep::Autosave, 182 * MS), "");
+    EXPECT_EQ(run_pulse(PerfStep::AUTOSAVE, 182 * MS), "");
     EXPECT_EQ(perf_since_boot().pulses(), 0u);
 }
 
@@ -386,21 +393,21 @@ TEST_F(PerfMonitor, SwitchedOffMidPulseThatPulseFinishes)
 {
     perf_begin_pulse();
     fake_steady_us += 5 * MS;
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
-    perf_end_step(PerfStep::Mobs);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
+    perf_end_step(PerfStep::MOBS);
     perf_end_pulse();
-    run_pulse(PerfStep::Mobs, 5 * MS);
+    run_pulse(PerfStep::MOBS, 5 * MS);
 
     EXPECT_EQ(perf_since_boot().pulses(), 1u);
 }
 
 TEST_F(PerfMonitor, AHangIsLoggedAndLeftOutOfTheNumbers)
 {
-    run_pulse(PerfStep::Mobs, 3 * MS);
+    run_pulse(PerfStep::MOBS, 3 * MS);
     // The slow line limit does not hide a hang.
-    run_pulse(PerfStep::Autosave, 182 * MS);
+    run_pulse(PerfStep::AUTOSAVE, 182 * MS);
 
-    const std::string logged = run_pulse(PerfStep::Mobs, 7200 * MS);
+    const std::string logged = run_pulse(PerfStep::MOBS, 7200 * MS);
 
     EXPECT_NE(logged.find("PERF: game was stuck for 7200ms, then carried on"), std::string::npos)
         << logged;
@@ -413,12 +420,12 @@ TEST_F(PerfMonitor, AStuckPulseIsReportedWhileItIsStuck)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_end_step(PerfStep::Delayed);
-    perf_enter_step(PerfStep::Commands);
+    perf_end_step(PerfStep::DELAYED);
+    perf_enter_step(PerfStep::COMMANDS);
     perf_begin_command();
     {
         PerfCommandScope typed(number_of_command("force"));
-        PerfScriptScope script(PerfScriptKind::Script, 2709);
+        PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 2709);
         script.at_line(12);
         perf_stuck_alarm(SIGALRM);
         perf_stuck_alarm(SIGALRM);
@@ -435,10 +442,10 @@ TEST_F(PerfMonitor, AStuckPulseIsReportedWhileItIsStuck)
 
 TEST_F(PerfMonitor, AStuckLineNamesTheStepTheGameIsInNotTheOneBefore)
 {
-    for (const PerfStep step : { PerfStep::Zones, PerfStep::Combat, PerfStep::Autosave }) {
+    for (const PerfStep step : { PerfStep::ZONES, PerfStep::COMBAT, PerfStep::AUTOSAVE }) {
         testing::internal::CaptureStderr();
         perf_begin_pulse();
-        perf_end_step(PerfStep::Other);
+        perf_end_step(PerfStep::OTHER);
         perf_enter_step(step);
         perf_stuck_alarm(SIGALRM);
         perf_end_step(step);
@@ -454,8 +461,8 @@ TEST_F(PerfMonitor, AStuckLineAfterAStepHasEndedIsInOther)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Combat);
-    perf_end_step(PerfStep::Combat);
+    perf_enter_step(PerfStep::COMBAT);
+    perf_end_step(PerfStep::COMBAT);
     perf_stuck_alarm(SIGALRM);
     perf_end_pulse();
 
@@ -467,7 +474,7 @@ TEST_F(PerfMonitor, ADelayedCommandIsNamedWhileItRunsAndNotAfter)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Delayed);
+    perf_enter_step(PerfStep::DELAYED);
     {
         PerfCommandScope delayed(number_of_command("cast"));
         {
@@ -481,7 +488,7 @@ TEST_F(PerfMonitor, ADelayedCommandIsNamedWhileItRunsAndNotAfter)
 
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Mobs);
+    perf_enter_step(PerfStep::MOBS);
     perf_stuck_alarm(SIGALRM);
     perf_end_pulse();
     logged = testing::internal::GetCapturedStderr();
@@ -507,10 +514,10 @@ TEST_F(PerfMonitor, ANestedScriptGivesTheOuterOnesPlaceBack)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    PerfScriptScope outer(PerfScriptKind::Script, 100);
+    PerfTimedScriptScope outer(PerfScriptKind::SCRIPT, 100);
     outer.at_line(3);
     {
-        PerfScriptScope inner(PerfScriptKind::MobProgram, 1540);
+        PerfTimedScriptScope inner(PerfScriptKind::MOB_PROGRAM, 1540);
         inner.at_line(15);
     }
     perf_stuck_alarm(SIGALRM);
@@ -526,7 +533,7 @@ TEST_F(PerfMonitor, NoPulseMeansNothingIsStuck)
     perf_stuck_alarm(SIGALRM);
     EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
 
-    run_pulse(PerfStep::Mobs, 1 * MS);
+    run_pulse(PerfStep::MOBS, 1 * MS);
     testing::internal::CaptureStderr();
     perf_stuck_alarm(SIGALRM);
     EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
@@ -540,32 +547,33 @@ TEST_F(PerfMonitor, TheAlarmIsSetOnlyWhileAPulseRuns)
     perf_end_pulse();
     EXPECT_EQ(alarm(0), 0u);
 
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     perf_begin_pulse();
     EXPECT_EQ(alarm(0), 0u);
 }
 
 TEST_F(PerfMonitor, TheSwitchIsOnUnlessChangedAndNeedsNoReboot)
 {
-    EXPECT_STREQ(BOOT_OPTION_DEFS[BOOT_PERF_TIMER].name, "perf_timer");
-    EXPECT_EQ(boot_options_defaults().v[BOOT_PERF_TIMER], 1);
-    EXPECT_FALSE(BOOT_OPTION_DEFS[BOOT_PERF_TIMER].reboot);
+    EXPECT_STREQ(spec_for(OptionId::PERF_TIMER).name, "perf_timer");
+    EXPECT_EQ(rots::boot_options::defaults()[OptionId::PERF_TIMER], 1);
+    EXPECT_FALSE(spec_for(OptionId::PERF_TIMER).waits_for_reboot);
 }
 
 TEST_F(PerfMonitor, TheHeartbeatChargesOnlyTheUpdatesThatRan)
 {
     const std::shared_ptr<GameTickSchedule> schedule = std::make_shared<CombatOnlySchedule>();
-    GameHeartbeat heartbeat(schedule);
+    const rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
 
     perf_begin_pulse();
     heartbeat.run_pass();
     perf_end_pulse();
 
     const PerfWindow& window = perf_since_boot();
-    EXPECT_TRUE(window.step_ever_ran(PerfStep::Combat));
-    EXPECT_TRUE(window.step_ever_ran(PerfStep::Msdp));
-    EXPECT_TRUE(window.step_ever_ran(PerfStep::Other));
-    for (const PerfStep step : { PerfStep::Zones, PerfStep::Mobs, PerfStep::Hourly, PerfStep::Fast, PerfStep::Autosave }) {
+    EXPECT_TRUE(window.step_ever_ran(PerfStep::COMBAT));
+    EXPECT_TRUE(window.step_ever_ran(PerfStep::MSDP));
+    EXPECT_TRUE(window.step_ever_ran(PerfStep::OTHER));
+    for (const PerfStep step : { PerfStep::ZONES, PerfStep::MOBS, PerfStep::HOURLY, PerfStep::FAST, PerfStep::AUTOSAVE }) {
         EXPECT_FALSE(window.step_ever_ran(step)) << static_cast<int>(step);
     }
 }
@@ -575,7 +583,7 @@ TEST_F(PerfMonitor, TheRealClockNeverGoesBack)
     perf_set_clock_for_tests(nullptr);
     for (int i = 0; i < 1000; ++i) {
         perf_begin_pulse();
-        perf_end_step(PerfStep::Other);
+        perf_end_step(PerfStep::OTHER);
         perf_end_pulse();
     }
 
@@ -586,12 +594,12 @@ TEST_F(PerfMonitor, TheRealClockNeverGoesBack)
 TEST_F(PerfMonitor, ARowIsWrittenWhenTheHourChanges)
 {
     for (int i = 0; i < 480; ++i) {
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
     }
     EXPECT_TRUE(history_lines().empty());
 
     fake_wall += 3600;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     ASSERT_EQ(history_lines().size(), 2u);
     EXPECT_EQ(column("pulses", 1), "480");
@@ -601,7 +609,7 @@ TEST_F(PerfMonitor, ARowIsWrittenWhenTheHourChanges)
     EXPECT_EQ(perf_since_boot().pulses(), 481u);
 
     fake_wall += 3600;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     ASSERT_EQ(history_lines().size(), 3u) << "Expected one header only.";
     EXPECT_EQ(column("pulses", 2), "1");
@@ -611,11 +619,11 @@ TEST_F(PerfMonitor, AClockThatJumpsWritesOneRow)
 {
     for (const time_t jump : { time_t(-7200), time_t(5 * 3600) }) {
         const size_t lines_before = history_lines().size();
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_wall += jump;
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         const size_t lines_after = history_lines().size();
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
 
         EXPECT_EQ(history_lines().size(), lines_after);
         EXPECT_EQ(lines_after, lines_before == 0 ? 2u : lines_before + 1);
@@ -625,7 +633,7 @@ TEST_F(PerfMonitor, AClockThatJumpsWritesOneRow)
 TEST_F(PerfMonitor, FinishWritesThePartHourOnce)
 {
     for (int i = 0; i < 240; ++i) {
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
     }
 
     perf_finish();
@@ -643,8 +651,8 @@ TEST_F(PerfMonitor, FinishWithNothingTimedWritesNothing)
 
 TEST_F(PerfMonitor, AHangIsInTheHoursHangColumnsOnly)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
-    run_pulse(PerfStep::Combat, 7200 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 7200 * MS);
     perf_finish();
 
     EXPECT_EQ(column("hangs", 1), "1");
@@ -660,7 +668,7 @@ TEST_F(PerfMonitor, AHistoryFileThatCannotBeWrittenIsLoggedOnce)
         perf_set_history_path_for_tests(path.c_str());
         std::string logged;
         for (int hour = 0; hour < 3; ++hour) {
-            logged += run_pulse(PerfStep::Combat, 2 * MS);
+            logged += run_pulse(PerfStep::COMBAT, 2 * MS);
             fake_wall += 3600;
         }
         EXPECT_EQ(count_lines_with(logged, "SYSERR"), 1) << path << ": " << logged;
@@ -670,10 +678,10 @@ TEST_F(PerfMonitor, AHistoryFileThatCannotBeWrittenIsLoggedOnce)
 
 TEST_F(PerfMonitor, SlowAndHungPulsesAreAlsoKeptInTheTimersOwnLog)
 {
-    run_pulse(PerfStep::Mobs, 3 * MS);
-    run_pulse(PerfStep::Autosave, 182 * MS);
+    run_pulse(PerfStep::MOBS, 3 * MS);
+    run_pulse(PerfStep::AUTOSAVE, 182 * MS);
     fake_wall += 24 * 3600;
-    run_pulse(PerfStep::Mobs, 7200 * MS);
+    run_pulse(PerfStep::MOBS, 7200 * MS);
 
     const std::vector<std::string> kept = lines_of(log_path);
     ASSERT_EQ(kept.size(), 2u);
@@ -705,7 +713,7 @@ TEST_F(PerfMonitor, ALogFileThatCannotBeWrittenIsLoggedOnceAndTheGameLogStillHas
         perf_set_log_path_for_tests(path.c_str());
         std::string logged;
         for (int i = 0; i < 3; ++i) {
-            logged += run_pulse(PerfStep::Combat, 6000 * MS);
+            logged += run_pulse(PerfStep::COMBAT, 6000 * MS);
         }
         EXPECT_EQ(count_lines_with(logged, "SYSERR"), 1) << path << ": " << logged;
         EXPECT_EQ(count_lines_with(logged, "PERF: game was stuck"), 3) << path << ": " << logged;
@@ -731,7 +739,7 @@ TEST_F(PerfMonitor, ALateStartIsCountedAndLogged)
 
 TEST_F(PerfMonitor, ALateStartIsNotCountedWhenSwitchedOff)
 {
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     perf_note_wake(fake_time(fake_steady_us - 850 * MS));
     EXPECT_EQ(perf_since_boot().late(), 0u);
 }
@@ -739,26 +747,26 @@ TEST_F(PerfMonitor, ALateStartIsNotCountedWhenSwitchedOff)
 TEST_F(PerfMonitor, ASlowLineShowsWhatTheServerDidSinceTheLastMinute)
 {
     write_server(1000, 9000, 50, 700000);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 20 * SECOND;
     write_server(1100, 10000, 134, 2700000);
 
-    const std::string logged = run_pulse(PerfStep::Zones, 850 * MS);
+    const std::string logged = run_pulse(PerfStep::ZONES, 850 * MS);
     EXPECT_NE(logged.find("server: host took 840ms, disk wait 2000ms or more in 20s;"), std::string::npos) << logged;
 }
 
 TEST_F(PerfMonitor, TheHoursRowSumsTheServersMinutes)
 {
     write_server(1000, 9000, 50, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
     fake_cpu_us += 3 * SECOND;
     write_server(2000, 12000, 50, 1000000); // 1000 of 4000 ticks: 25%
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
     fake_cpu_us += 6 * SECOND;
     write_server(5000, 12900, 150, 1500000); // 3000 of 4000 ticks: 75%
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(column("server_cpu_avg", 1), "50.0");
@@ -773,9 +781,9 @@ TEST_F(PerfMonitor, TheHoursRowSumsTheServersMinutes)
 
 TEST_F(PerfMonitor, AServerThatCannotBeReadShowsDashes)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(column("server_cpu_avg", 1), "-");
@@ -837,7 +845,7 @@ std::string slow_pulse_with(PerfStep step, Work work)
 
 TEST_F(PerfMonitor, TheSlowestActionIsNamedWithTheScriptItRan)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Mobs, [] {
+    const std::string logged = slow_pulse_with(PerfStep::MOBS, [] {
         {
             const PerfActionScope quick = PerfActionScope::for_mob(1);
             fake_steady_us += 5 * MS;
@@ -845,13 +853,13 @@ TEST_F(PerfMonitor, TheSlowestActionIsNamedWithTheScriptItRan)
         {
             const PerfActionScope slow = PerfActionScope::for_mob(1234, 32);
             {
-                const PerfScriptScope script(PerfScriptKind::Script, 566);
+                const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 566);
                 fake_steady_us += 10 * MS;
             }
             {
-                const PerfScriptScope script(PerfScriptKind::Script, 567);
+                const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
                 fake_steady_us += 100 * MS;
-                const PerfScriptScope inner(PerfScriptKind::Script, 568);
+                const PerfTimedScriptScope inner(PerfScriptKind::SCRIPT, 568);
                 fake_steady_us += 100 * MS;
             }
         }
@@ -864,7 +872,7 @@ TEST_F(PerfMonitor, TheSlowestActionIsNamedWithTheScriptItRan)
 
 TEST_F(PerfMonitor, AProcedureWithoutANumberIsNotShown)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Mobs, [] {
+    const std::string logged = slow_pulse_with(PerfStep::MOBS, [] {
         const PerfActionScope turn = PerfActionScope::for_mob(1234, 0);
         fake_steady_us += 150 * MS;
     });
@@ -873,8 +881,8 @@ TEST_F(PerfMonitor, AProcedureWithoutANumberIsNotShown)
 
 TEST_F(PerfMonitor, AScriptOutsideAnActionIsOneItself)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Combat, [] {
-        const PerfScriptScope script(PerfScriptKind::Script, 567);
+    const std::string logged = slow_pulse_with(PerfStep::COMBAT, [] {
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
         fake_steady_us += 150 * MS;
     });
     EXPECT_NE(logged.find("combat 150ms (script #567 took 150ms);"), std::string::npos) << logged;
@@ -884,10 +892,10 @@ TEST_F(PerfMonitor, AnInnerMobsProgramDoesNotReplaceTheMobWhoseTurnItIs)
 {
     for (const int64_t inner_us : { int64_t(500), 20 * MS }) {
         perf_reset_for_tests();
-        const std::string logged = slow_pulse_with(PerfStep::Mobs, [inner_us] {
+        const std::string logged = slow_pulse_with(PerfStep::MOBS, [inner_us] {
             const PerfActionScope turn = PerfActionScope::for_mob(1234);
             fake_steady_us += 300 * MS;
-            PerfScriptScope program(PerfScriptKind::MobProgram, 5407);
+            PerfTimedScriptScope program(PerfScriptKind::MOB_PROGRAM, 5407);
             program.at_line(1102);
             fake_steady_us += inner_us;
         });
@@ -900,14 +908,14 @@ TEST_F(PerfMonitor, AnInnerMobsProgramDoesNotReplaceTheMobWhoseTurnItIs)
 
 TEST_F(PerfMonitor, ATypedLineIsShownOnlyWithAScriptItRanItself)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Commands, [] {
+    const std::string logged = slow_pulse_with(PerfStep::COMMANDS, [] {
         perf_begin_command(); // A shaping line, which runs no command.
         fake_steady_us += 100 * MS;
         perf_end_command();
         perf_begin_command();
         {
             const PerfCommandScope command(number_of_command("open"));
-            const PerfScriptScope script(PerfScriptKind::Script, 567);
+            const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
             fake_steady_us += 40 * MS;
         }
         perf_end_command();
@@ -915,12 +923,12 @@ TEST_F(PerfMonitor, ATypedLineIsShownOnlyWithAScriptItRanItself)
     EXPECT_NE(logged.find("commands 140ms (shaping, text or menu took 100ms);"), std::string::npos) << logged;
 
     perf_reset_for_tests();
-    const std::string with_script = slow_pulse_with(PerfStep::Commands, [] {
+    const std::string with_script = slow_pulse_with(PerfStep::COMMANDS, [] {
         perf_begin_command();
         {
             const PerfCommandScope command(number_of_command("open"));
             fake_steady_us += 10 * MS;
-            const PerfScriptScope script(PerfScriptKind::Script, 567);
+            const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
             fake_steady_us += 90 * MS;
         }
         perf_end_command();
@@ -934,7 +942,7 @@ TEST_F(PerfMonitor, AStallWhileTheTimerWritesItsOwnLineIsCountedAndLoggedOnce)
     testing::internal::CaptureStderr();
     perf_begin_pulse();
     fake_steady_us += 150 * MS;
-    perf_end_step(PerfStep::Zones);
+    perf_end_step(PerfStep::ZONES);
     fake_steady_step_us = 60 * MS;
     perf_end_pulse();
     fake_steady_step_us = 0;
@@ -949,11 +957,11 @@ TEST_F(PerfMonitor, AStallWhileTheTimerWritesItsOwnLineIsCountedAndLoggedOnce)
 TEST_F(PerfMonitor, WhatTheServerDidBeforeTheHourChangedIsInThatHoursRow)
 {
     write_server(1000, 9000, 50, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 40 * SECOND;
     fake_wall += 3600;
     write_server(2000, 12000, 50, 4000000);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(column("disk_wait_least_ms", 1), "4000");
@@ -963,8 +971,8 @@ TEST_F(PerfMonitor, WhatTheServerDidBeforeTheHourChangedIsInThatHoursRow)
 
 TEST_F(PerfMonitor, AMobProgramNamesItsMobAndProgram)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Delayed, [] {
-        PerfScriptScope program(PerfScriptKind::MobProgram, 5407);
+    const std::string logged = slow_pulse_with(PerfStep::DELAYED, [] {
+        PerfTimedScriptScope program(PerfScriptKind::MOB_PROGRAM, 5407);
         program.at_line(1102);
         fake_steady_us += 150 * MS;
     });
@@ -974,7 +982,7 @@ TEST_F(PerfMonitor, AMobProgramNamesItsMobAndProgram)
 TEST_F(PerfMonitor, ADelayedActionNamesItsCommand)
 {
     const int who = number_of_command("who");
-    const std::string logged = slow_pulse_with(PerfStep::Delayed, [who] {
+    const std::string logged = slow_pulse_with(PerfStep::DELAYED, [who] {
         const PerfActionScope action = PerfActionScope::for_mob(-1);
         const PerfCommandScope command(who);
         fake_steady_us += 150 * MS;
@@ -984,21 +992,21 @@ TEST_F(PerfMonitor, ADelayedActionNamesItsCommand)
 
 TEST_F(PerfMonitor, AnActionIsForgottenByTheNextPulse)
 {
-    slow_pulse_with(PerfStep::Zones, [] {
+    slow_pulse_with(PerfStep::ZONES, [] {
         const PerfActionScope reset = PerfActionScope::for_zone(132);
         fake_steady_us += 90 * MS;
     });
-    const std::string logged = slow_pulse_with(PerfStep::Zones, [] { fake_steady_us += 150 * MS; });
+    const std::string logged = slow_pulse_with(PerfStep::ZONES, [] { fake_steady_us += 150 * MS; });
     EXPECT_NE(logged.find("zones 150ms; log"), std::string::npos) << logged;
 }
 
 TEST_F(PerfMonitor, ActionsOutsideAPulseOrSwitchedOffDoNothing)
 {
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     perf_begin_pulse();
     {
         const PerfActionScope reset = PerfActionScope::for_zone(132);
-        const PerfScriptScope script(PerfScriptKind::Script, 567);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
         const PerfCommandScope command(1);
         const PerfLogWriteScope write;
         fake_steady_us += 500 * MS;
@@ -1009,7 +1017,7 @@ TEST_F(PerfMonitor, ActionsOutsideAPulseOrSwitchedOffDoNothing)
 
 TEST_F(PerfMonitor, LogWritesAreTimedInThePulseAndTheHour)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Zones, [] {
+    const std::string logged = slow_pulse_with(PerfStep::ZONES, [] {
         const PerfLogWriteScope write;
         fake_steady_us += 150 * MS;
     });
@@ -1108,7 +1116,7 @@ TEST_F(PerfMonitor, ConnectionsThatCannotBeReadAreSkipped)
     descriptor_list = &connection;
 
     for (int minute = 0; minute < 3; ++minute) {
-        EXPECT_EQ(run_pulse(PerfStep::Combat, 2 * MS), "");
+        EXPECT_EQ(run_pulse(PerfStep::COMBAT, 2 * MS), "");
         fake_steady_us += 60 * SECOND;
     }
 
@@ -1142,7 +1150,7 @@ TEST_F(PerfMonitor, AReadingTakesEachPlayersRoundTripAndNewlyResentPackets)
     fake_quality[1] = { 40000, 5, false };
     fake_quality[2] = { 900000, 99, true }; // This machine's own: not a player's network.
 
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     EXPECT_EQ(perf_network_now().playing, 2);
     EXPECT_EQ(perf_network_now().worst_ms, 80);
     EXPECT_EQ(perf_network_now().resent, 0u) << "What was resent before the first reading is not counted.";
@@ -1152,10 +1160,10 @@ TEST_F(PerfMonitor, AReadingTakesEachPlayersRoundTripAndNewlyResentPackets)
     // A second later nothing is read; a minute later only what is new is counted.
     fake_quality[0] = { 160000, 12, false };
     fake_steady_us += SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     EXPECT_EQ(perf_network_now().worst_ms, 80);
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     EXPECT_EQ(perf_network_now().worst_ms, 160);
     EXPECT_EQ(perf_network_now().resent, 2u);
     EXPECT_EQ(connections[0].perf_usual_ms, 90) << "One part in eight of the way from 80 to 160.";
@@ -1175,11 +1183,11 @@ TEST_F(PerfMonitor, AUsualTimeIsRoundedToTheNearestMillisecond)
     connection.connected = CON_PLYNG;
     descriptor_list = &connection;
     fake_quality[0] = { 80000, 0, false };
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     fake_quality[0] = { 87000, 0, false };
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     EXPECT_EQ(connection.perf_usual_ms, 81) << "80 and an eighth of 7 is 80.875.";
     descriptor_list = nullptr;
@@ -1204,13 +1212,13 @@ TEST_F(PerfMonitor, TheTimersOwnWorkIsCountedAsOther)
     fake_quality[0] = { 80000, 0, false };
 
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Connections);
+    perf_enter_step(PerfStep::CONNECTIONS);
     fake_steady_us += 2 * MS;
-    perf_end_step(PerfStep::Connections);
+    perf_end_step(PerfStep::CONNECTIONS);
     perf_end_pulse();
 
-    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Connections), 2 * MS);
-    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Other), 30 * MS);
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::CONNECTIONS), 2 * MS);
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::OTHER), 30 * MS);
     EXPECT_EQ(perf_since_boot().worst_us(), 32 * MS);
     descriptor_list = nullptr;
 }
@@ -1228,7 +1236,7 @@ TEST_F(PerfMonitor, PlayersSlowingTogetherAreLoggedOncePerTenMinutes)
     descriptor_list = connections;
     std::string logged;
     for (int minute = 0; minute < 6; ++minute) {
-        logged += run_pulse(PerfStep::Combat, 2 * MS);
+        logged += run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_steady_us += 60 * SECOND;
     }
     EXPECT_EQ(logged, "");
@@ -1237,7 +1245,7 @@ TEST_F(PerfMonitor, PlayersSlowingTogetherAreLoggedOncePerTenMinutes)
         quality.round_trip_us = 900000;
     }
     for (int minute = 0; minute < 3; ++minute) {
-        logged += run_pulse(PerfStep::Combat, 2 * MS);
+        logged += run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_steady_us += 60 * SECOND;
     }
 
@@ -1249,13 +1257,13 @@ TEST_F(PerfMonitor, PlayersSlowingTogetherAreLoggedOncePerTenMinutes)
 TEST_F(PerfMonitor, BehindTheProxyTheNetworkIsNotAvailable)
 {
     has_proxy = 1;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     EXPECT_FALSE(perf_network_now().available);
 }
 
 TEST_F(PerfMonitor, WithNobodyPlayingTheNetworkIsAvailable)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     EXPECT_TRUE(perf_network_now().available);
     EXPECT_EQ(perf_network_now().playing, 0);
 }
@@ -1295,7 +1303,7 @@ TEST_F(PerfMonitor, PerfIsCommand256ForThoseWhoMayShapeScripts)
 TEST_F(PerfMonitor, PerfShowsTheNumbers)
 {
     Viewer viewer;
-    run_pulse(PerfStep::Autosave, 182 * MS);
+    run_pulse(PerfStep::AUTOSAVE, 182 * MS);
 
     type_perf(viewer.character);
 
@@ -1313,7 +1321,7 @@ TEST_F(PerfMonitor, PerfBeforeTheFirstPulse)
 TEST_F(PerfMonitor, PerfWhenSwitchedOff)
 {
     Viewer viewer;
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     type_perf(viewer.character);
     EXPECT_EQ(viewer.screen(), "The performance timer is off (gameoptions perf_timer).\n\r");
 }
@@ -1341,7 +1349,7 @@ TEST_F(PerfMonitor, PerfDaysAddsTheFileAndTheHourInProgress)
                                 << "damaged\n\n"
                                 << date_of(0) << " 01:00\tb\t100\t2\n"
                                 << date_of(-1) << " 01:00\tb\t100\t600\n";
-    run_pulse(PerfStep::Mobs, 150 * MS);
+    run_pulse(PerfStep::MOBS, 150 * MS);
 
     Viewer viewer;
     type_perf(viewer.character, " days");
@@ -1384,11 +1392,11 @@ TEST_F(PerfMonitor, PerfShowsTheLastWholeMinute)
     write_server(1000, 9000, 50, 0);
     std::ofstream(proc_path + "/meminfo") << "MemTotal:  4194304 kB\nMemFree:  100 kB\nMemAvailable:  2097152 kB\n";
     std::ofstream(proc_path + "/loadavg") << "0.19 0.10 0.05 1/200 1234\n";
-    run_pulse(PerfStep::Combat, 3 * MS);
+    run_pulse(PerfStep::COMBAT, 3 * MS);
     fake_steady_us += 60 * SECOND;
     fake_cpu_us += 3 * SECOND;
     write_server(2000, 12000, 150, 40000);
-    run_pulse(PerfStep::Combat, 9 * MS);
+    run_pulse(PerfStep::COMBAT, 9 * MS);
 
     Viewer viewer;
     type_perf(viewer.character);
@@ -1406,23 +1414,23 @@ TEST_F(PerfMonitor, EveryBusyStepNamesItsOwnSlowestAction)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Commands);
+    perf_enter_step(PerfStep::COMMANDS);
     perf_begin_command();
     {
         const PerfCommandScope command(number_of_command("open"));
         fake_steady_us += 90 * MS;
     }
     perf_end_command();
-    perf_end_step(PerfStep::Commands);
-    perf_enter_step(PerfStep::Mobs);
+    perf_end_step(PerfStep::COMMANDS);
+    perf_enter_step(PerfStep::MOBS);
     {
         const PerfActionScope turn = PerfActionScope::for_mob(1234);
         fake_steady_us += 3 * MS;
-        const PerfScriptScope script(PerfScriptKind::Script, 567);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 567);
         fake_steady_us += 85 * MS;
     }
     fake_steady_us += 7 * MS;
-    perf_end_step(PerfStep::Mobs);
+    perf_end_step(PerfStep::MOBS);
     perf_end_pulse();
 
     const std::string logged = testing::internal::GetCapturedStderr();
@@ -1436,11 +1444,11 @@ TEST_F(PerfMonitor, NewColumnsGetANewHeaderBelowTheOldRows)
     std::ofstream(history_path) << "time\tbuild\tpulses\tslow\n"
                                 << date_of(1) << " 01:00\tb\t100\t2\n";
     for (int i = 0; i < 2; ++i) {
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_steady_us += 3600 * SECOND;
         fake_wall += 3600;
     }
-    run_pulse(PerfStep::Mobs, 150 * MS);
+    run_pulse(PerfStep::MOBS, 150 * MS);
 
     const std::vector<std::string> lines = history_lines();
     char header[PERF_TEXT_SIZE];
@@ -1458,9 +1466,9 @@ TEST_F(PerfMonitor, NewColumnsGetANewHeaderBelowTheOldRows)
 TEST_F(PerfMonitor, AHistoryFileRemovedWhileTheGameRunsStartsAgainWithAHeader)
 {
     for (int i = 0; i < 2; ++i) {
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_wall += 3600;
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         ASSERT_EQ(history_lines().size(), 2u);
         remove(history_path.c_str());
     }
@@ -1488,15 +1496,15 @@ TEST_F(PerfMonitor, PerfDaysFindsAHeaderFarFromTheFilesEnds)
 
 TEST_F(PerfMonitor, ARowCutShortByAFullDiskDoesNotSpoilTheNextOne)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_wall += 3600;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     const std::vector<std::string> whole = history_lines();
     ASSERT_EQ(whole.size(), 2u);
     std::ofstream(history_path) << whole[0] << "\n"
                                 << whole[1].substr(0, 60);
     fake_wall += 3600;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     ASSERT_EQ(history_lines().size(), 3u);
     EXPECT_EQ(column("pulses", 2), "1");
@@ -1509,7 +1517,7 @@ TEST_F(PerfMonitor, ARowCutShortByAFullDiskDoesNotSpoilTheNextOne)
 TEST_F(PerfMonitor, AHeaderCutShortByAFullDiskIsWrittenAgain)
 {
     std::ofstream(history_path) << "time\tbuild\tminu";
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     char header[PERF_TEXT_SIZE];
@@ -1520,13 +1528,13 @@ TEST_F(PerfMonitor, AHeaderCutShortByAFullDiskIsWrittenAgain)
 
 TEST_F(PerfMonitor, TheLastMinuteShowsItsFreezesUntilAQuietOneFollows)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
-    run_pulse(PerfStep::Mobs, 7200 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    run_pulse(PerfStep::MOBS, 7200 * MS);
     testing::internal::CaptureStderr();
     perf_note_wake(fake_time(fake_steady_us - 2 * SECOND));
     testing::internal::GetCapturedStderr();
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
 
     Viewer viewer;
     type_perf(viewer.character);
@@ -1535,7 +1543,7 @@ TEST_F(PerfMonitor, TheLastMinuteShowsItsFreezesUntilAQuietOneFollows)
         << viewer.screen();
 
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer later;
     type_perf(later.character);
     EXPECT_EQ(later.screen().find("Freezes"), std::string::npos) << later.screen();
@@ -1548,7 +1556,7 @@ TEST_F(PerfMonitor, PerfNamesWhatTheWorstPulseRanNotALaterOne)
     for (int i = 0; i < 3; ++i) {
         run_command_pulse(durations[i], { numbers[i] });
     }
-    run_pulse(PerfStep::Mobs, 7200 * MS); // A hang is not a slow pulse, so it is not the worst one.
+    run_pulse(PerfStep::MOBS, 7200 * MS); // A hang is not a slow pulse, so it is not the worst one.
 
     Viewer viewer;
     type_perf(viewer.character);
@@ -1557,7 +1565,7 @@ TEST_F(PerfMonitor, PerfNamesWhatTheWorstPulseRanNotALaterOne)
 
 TEST_F(PerfMonitor, TheWorstPulseShowsThatAZoneOnlyWaitedForTheLog)
 {
-    slow_pulse_with(PerfStep::Zones, [] {
+    slow_pulse_with(PerfStep::ZONES, [] {
         const PerfActionScope reset = PerfActionScope::for_zone(132);
         fake_steady_us += 4 * MS;
         const PerfLogWriteScope write;
@@ -1574,16 +1582,16 @@ TEST_F(PerfMonitor, TheWorstPulseShowsThatAZoneOnlyWaitedForTheLog)
 
 TEST_F(PerfMonitor, ALastMinuteWithNothingToAverageShowsNoAverage)
 {
-    run_pulse(PerfStep::Combat, 400 * MS);
+    run_pulse(PerfStep::COMBAT, 400 * MS);
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 7200 * MS);
+    run_pulse(PerfStep::COMBAT, 7200 * MS);
     Viewer only_slow;
     type_perf(only_slow.character);
     EXPECT_NE(only_slow.screen().find("  Pulses        - average, 400ms worst\n\r"), std::string::npos)
         << only_slow.screen();
 
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer only_a_hang;
     type_perf(only_a_hang.character);
     EXPECT_NE(only_a_hang.screen().find("  Pulses        - average, - worst\n\r"), std::string::npos)
@@ -1592,7 +1600,7 @@ TEST_F(PerfMonitor, ALastMinuteWithNothingToAverageShowsNoAverage)
 
 TEST_F(PerfMonitor, TheLastMinuteShowsItsOwnLogWrites)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     {
         const PerfLogWriteScope write;
         fake_steady_us += 30 * MS + 300;
@@ -1602,14 +1610,14 @@ TEST_F(PerfMonitor, TheLastMinuteShowsItsOwnLogWrites)
         fake_steady_us += 100;
     }
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer viewer;
     type_perf(viewer.character);
     EXPECT_NE(viewer.screen().find("  Log writes    30ms in all, longest 30ms\n\r"), std::string::npos)
         << viewer.screen();
 
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer later;
     type_perf(later.character);
     EXPECT_NE(later.screen().find("  Log writes    0.0ms in all, longest 0.0ms\n\r"), std::string::npos)
@@ -1777,11 +1785,11 @@ TEST_F(PerfMonitor, HoursOfRandomPausesAreAllRecordedOnceInTheirOwnHour)
             std::string cause;
             simulated_own_stall_us = 0;
             perf_begin_pulse();
-            step_ran[static_cast<int>(PerfStep::Other)] = true;
-            step_us[static_cast<int>(PerfStep::Other)] = simulated_own_stall_us;
+            step_ran[static_cast<int>(PerfStep::OTHER)] = true;
+            step_us[static_cast<int>(PerfStep::OTHER)] = simulated_own_stall_us;
             for (int step = 0; step < PERF_STEP_COUNT - 1; ++step) {
                 const PerfStep one = static_cast<PerfStep>(step);
-                if (one > PerfStep::Prompts && step != slow_step && !chance(4)) {
+                if (one > PerfStep::PROMPTS && step != slow_step && !chance(4)) {
                     continue; // The heartbeat's updates are not due every pulse.
                 }
                 perf_enter_step(one);
@@ -1790,19 +1798,19 @@ TEST_F(PerfMonitor, HoursOfRandomPausesAreAllRecordedOnceInTheirOwnHour)
                     took_us = slow_us;
                 }
                 const int64_t before_us = fake_steady_us;
-                if (one == PerfStep::Commands) {
+                if (one == PerfStep::COMMANDS) {
                     perf_begin_command();
                     {
                         const PerfCommandScope typed(look);
                         fake_steady_us += took_us;
                     }
                     perf_end_command();
-                } else if (one == PerfStep::Zones) {
+                } else if (one == PerfStep::ZONES) {
                     const PerfActionScope reset = PerfActionScope::for_zone(77);
                     fake_steady_us += took_us;
-                } else if (one == PerfStep::Mobs) {
+                } else if (one == PerfStep::MOBS) {
                     const PerfActionScope turn = PerfActionScope::for_mob(1104);
-                    const PerfScriptScope script(PerfScriptKind::Script, 1107);
+                    const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1107);
                     fake_steady_us += took_us;
                 } else {
                     fake_steady_us += took_us;
@@ -1985,13 +1993,13 @@ TEST_F(PerfMonitor, PacketsResentInOneHourAreNotInTheNext)
     player.descriptor = 5;
     player.connected = CON_PLYNG;
     descriptor_list = &player;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     simulated_resent = 17;
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
     fake_wall += 3600;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
     descriptor_list = nullptr;
 
@@ -2006,16 +2014,16 @@ TEST_F(PerfMonitor, APulseWithNoTypedLineDoesNotShowTheLastOnesCommand)
     perf_begin_command();
     {
         const PerfCommandScope typed(number_of_command("look"));
-        const PerfScriptScope script(PerfScriptKind::Script, 1107);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1107);
         fake_steady_us += 150 * MS;
     }
     perf_end_command();
-    perf_end_step(PerfStep::Commands);
+    perf_end_step(PerfStep::COMMANDS);
     perf_end_pulse();
     fake_steady_us += 20 * SECOND;
     perf_begin_pulse();
     fake_steady_us += 160 * MS;
-    perf_end_step(PerfStep::Commands);
+    perf_end_step(PerfStep::COMMANDS);
     perf_end_pulse();
     const std::string logged = testing::internal::GetCapturedStderr();
 
@@ -2030,7 +2038,7 @@ TEST_F(PerfMonitor, ATypedLineDoesNotShowTheScriptOfTheLineBefore)
     perf_begin_command();
     {
         const PerfCommandScope typed(number_of_command("look"));
-        const PerfScriptScope script(PerfScriptKind::Script, 1107);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1107);
         fake_steady_us += 20 * MS;
     }
     perf_end_command();
@@ -2040,7 +2048,7 @@ TEST_F(PerfMonitor, ATypedLineDoesNotShowTheScriptOfTheLineBefore)
         fake_steady_us += 130 * MS;
     }
     perf_end_command();
-    perf_end_step(PerfStep::Commands);
+    perf_end_step(PerfStep::COMMANDS);
     perf_end_pulse();
     const std::string logged = testing::internal::GetCapturedStderr();
 
@@ -2051,7 +2059,7 @@ TEST_F(PerfMonitor, ADelayedCommandThatRunsAnotherKeepsItsOwnName)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Delayed);
+    perf_enter_step(PerfStep::DELAYED);
     {
         const PerfActionScope turn = PerfActionScope::for_mob(1104);
         const PerfCommandScope outer(number_of_command("order"));
@@ -2059,7 +2067,7 @@ TEST_F(PerfMonitor, ADelayedCommandThatRunsAnotherKeepsItsOwnName)
         const PerfCommandScope inner(number_of_command("look"));
         fake_steady_us += 140 * MS;
     }
-    perf_end_step(PerfStep::Delayed);
+    perf_end_step(PerfStep::DELAYED);
     perf_end_pulse();
     const std::string logged = testing::internal::GetCapturedStderr();
 
@@ -2068,7 +2076,7 @@ TEST_F(PerfMonitor, ADelayedCommandThatRunsAnotherKeepsItsOwnName)
 
 TEST_F(PerfMonitor, AnHourWithOnlyAHangStillGetsARow)
 {
-    run_pulse(PerfStep::Combat, 7200 * MS);
+    run_pulse(PerfStep::COMBAT, 7200 * MS);
     perf_finish();
 
     EXPECT_EQ(column("hangs", 1), "1");
@@ -2077,9 +2085,9 @@ TEST_F(PerfMonitor, AnHourWithOnlyAHangStillGetsARow)
 
 TEST_F(PerfMonitor, NothingIsWrittenAfterTheLastRow)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(history_lines().size(), 2u);
@@ -2099,7 +2107,7 @@ TEST_F(PerfMonitor, AStartIsLateFromExactlyTheLateMark)
 // pulse did not wait for it.
 TEST_F(PerfMonitor, BackgroundLogWritesCountInTheHourButNotInThePulse)
 {
-    const std::string logged = slow_pulse_with(PerfStep::Zones, [] {
+    const std::string logged = slow_pulse_with(PerfStep::ZONES, [] {
         perf_add_background_log_writes(3000 * MS, 2900 * MS);
         fake_steady_us += 150 * MS;
     });
@@ -2121,7 +2129,7 @@ TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
 {
     static SlowLog server_log;
     static SlowLog last_commands;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     start_background_log(server_log, last_commands);
     // The game asks once a pulse. A stopped log reports nothing more, so ask until the write is done.
     constexpr int MOST_PULSES = 1000;
@@ -2136,12 +2144,24 @@ TEST_F(PerfMonitor, TheBackgroundLogReportsItsOwnWrites)
     EXPECT_GE(std::stod(column("log_write_worst_ms", 1)), 20.0);
 }
 
+TEST_F(PerfMonitor, AWriteTheGameWaitsForIsChargedToThePulse)
+{
+    // Each reading of the clock moves it, so a timed write takes one step.
+    const std::string logged = slow_pulse_with(PerfStep::ZONES, [] {
+        fake_steady_step_us = 200 * MS;
+        write_server_log("one\n");
+        fake_steady_step_us = 0;
+    });
+
+    EXPECT_NE(logged.find("log writes 200ms;"), std::string::npos) << logged;
+}
+
 TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     perf_add_background_log_writes(30 * MS, 30 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
     perf_finish();
 
     EXPECT_EQ(column("log_write_ms", 1), "0.000");
@@ -2149,13 +2169,13 @@ TEST_F(PerfMonitor, BackgroundLogWritesAreNotCountedWhileSwitchedOff)
 
 TEST_F(PerfMonitor, LogWritesAreNotTimedWhileSwitchedOff)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     {
         const PerfLogWriteScope write;
         fake_steady_us += 30 * MS;
     }
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
     perf_finish();
 
     EXPECT_EQ(column("log_write_ms", 1), "0.000");
@@ -2164,8 +2184,9 @@ TEST_F(PerfMonitor, LogWritesAreNotTimedWhileSwitchedOff)
 // Whatever part of the heartbeat takes the time, some step must be charged with it.
 TEST_F(PerfMonitor, TheHeartbeatLeavesNoTimeOutsideItsSteps)
 {
-    const std::shared_ptr<CombatOnlySchedule> schedule = std::make_shared<CombatOnlySchedule>();
-    GameHeartbeat heartbeat(schedule);
+    const std::shared_ptr<GameTickSchedule> schedule = std::make_shared<CombatOnlySchedule>();
+    const rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
     fake_steady_step_us = 1000;
     perf_begin_pulse();
     heartbeat.run_pass();
@@ -2214,13 +2235,13 @@ TEST_F(PerfMonitor, ADiskStallInTheTimersOwnMinuteWorkIsInTheSlowLineAndTheHour)
         player.descriptor = 5;
         player.connected = CON_PLYNG;
         descriptor_list = &player;
-        run_pulse(PerfStep::Combat, 2 * MS);
+        run_pulse(PerfStep::COMBAT, 2 * MS);
         fake_steady_us += 60 * SECOND;
         if (hour_changes_too) {
             fake_wall += 3600;
         }
         next_stall_us = 2000 * MS;
-        const std::string logged = run_pulse(PerfStep::Combat, 2 * MS);
+        const std::string logged = run_pulse(PerfStep::COMBAT, 2 * MS);
         perf_finish();
         descriptor_list = nullptr;
 
@@ -2232,10 +2253,10 @@ TEST_F(PerfMonitor, ADiskStallInTheTimersOwnMinuteWorkIsInTheSlowLineAndTheHour)
 TEST_F(PerfMonitor, AFreezeOfAnyLengthIsInTheHour)
 {
     write_server(0, 1000, 0, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 20 * 60 * SECOND;
     write_server(0, 1000, 20 * 60 * 100, 7000 * MS);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(column("host_took_ms", 1), "1200000");
@@ -2245,17 +2266,17 @@ TEST_F(PerfMonitor, AFreezeOfAnyLengthIsInTheHour)
 TEST_F(PerfMonitor, WhatTheServerDidWhileSwitchedOffIsNotInTheHour)
 {
     write_server(0, 1000, 0, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
     fake_steady_us += 30 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     write_server(0, 1000, 500, 900 * MS);
     fake_steady_us += 30 * SECOND;
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
     write_server(0, 1000, 507, 950 * MS);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     perf_finish();
 
     EXPECT_EQ(column("host_took_ms", 1), "70");
@@ -2264,13 +2285,13 @@ TEST_F(PerfMonitor, WhatTheServerDidWhileSwitchedOffIsNotInTheHour)
 
 TEST_F(PerfMonitor, TheLastMinuteHoldsNothingFromBeforeTheTimerWasSwitchedOff)
 {
-    run_pulse(PerfStep::Combat, 90 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 90 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer viewer;
     type_perf(viewer.character);
 
@@ -2282,10 +2303,10 @@ TEST_F(PerfMonitor, AMobDoesNotShowTheScriptOrCommandOfTheMobBefore)
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Mobs);
+    perf_enter_step(PerfStep::MOBS);
     {
         const PerfActionScope turn = PerfActionScope::for_mob(1104);
-        const PerfScriptScope script(PerfScriptKind::Script, 1107);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1107);
         const PerfCommandScope command(number_of_command("look"));
         fake_steady_us += 20 * MS;
     }
@@ -2293,7 +2314,7 @@ TEST_F(PerfMonitor, AMobDoesNotShowTheScriptOrCommandOfTheMobBefore)
         const PerfActionScope turn = PerfActionScope::for_mob(1105);
         fake_steady_us += 130 * MS;
     }
-    perf_end_step(PerfStep::Mobs);
+    perf_end_step(PerfStep::MOBS);
     perf_end_pulse();
     const std::string logged = testing::internal::GetCapturedStderr();
 
@@ -2304,21 +2325,21 @@ TEST_F(PerfMonitor, AMobsScriptAndCommandAreShownEvenIfTheMobBeforeRanLongerOnes
 {
     testing::internal::CaptureStderr();
     perf_begin_pulse();
-    perf_enter_step(PerfStep::Mobs);
+    perf_enter_step(PerfStep::MOBS);
     {
         const PerfActionScope turn = PerfActionScope::for_mob(1104);
-        const PerfScriptScope script(PerfScriptKind::Script, 1107);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1107);
         const PerfCommandScope command(number_of_command("look"));
         fake_steady_us += 20 * MS;
     }
     {
         const PerfActionScope turn = PerfActionScope::for_mob(1105);
         fake_steady_us += 120 * MS;
-        const PerfScriptScope script(PerfScriptKind::Script, 1108);
+        const PerfTimedScriptScope script(PerfScriptKind::SCRIPT, 1108);
         const PerfCommandScope command(number_of_command("who"));
         fake_steady_us += 10 * MS;
     }
-    perf_end_step(PerfStep::Mobs);
+    perf_end_step(PerfStep::MOBS);
     perf_end_pulse();
     const std::string logged = testing::internal::GetCapturedStderr();
 
@@ -2328,23 +2349,23 @@ TEST_F(PerfMonitor, AMobsScriptAndCommandAreShownEvenIfTheMobBeforeRanLongerOnes
 
 TEST_F(PerfMonitor, SwitchedOffAndOnTheLastMinuteStartsAfresh)
 {
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     {
         const PerfLogWriteScope write;
         fake_steady_us += 30 * MS;
     }
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
-    run_pulse(PerfStep::Combat, 2 * MS);
-    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
-    run_pulse(PerfStep::Combat, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 0);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
+    game_boot_options.set_running_for_tests(OptionId::PERF_TIMER, 1);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer at_once;
     type_perf(at_once.character);
     EXPECT_NE(at_once.screen().find("The first minute is not over yet."), std::string::npos) << at_once.screen();
 
     fake_steady_us += 60 * SECOND;
-    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::COMBAT, 2 * MS);
     Viewer later;
     type_perf(later.character);
     EXPECT_NE(later.screen().find("  Log writes    0.0ms in all, longest 0.0ms\n\r"), std::string::npos)

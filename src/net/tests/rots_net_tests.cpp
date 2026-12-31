@@ -1,19 +1,23 @@
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #include "socket_test_support.h"
+#include "scoped_socket.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
+#if defined(PREDEF_PLATFORM_POSIX)
+#include <fcntl.h>
+#endif
 #if defined(__linux__)
 #include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include <netinet/tcp.h>
 #endif
 
 namespace {
@@ -53,6 +57,66 @@ std::string read_bytes(SocketType socket_handle, size_t expected_length)
         received.append(buffer, static_cast<size_t>(bytes_read));
     }
     return received;
+}
+
+TEST(RotsNet, ListenerWouldBlockUntilAClientConnectsAndTransfersOwnership)
+{
+    using socket_test_support::ScopedSocket;
+    const rots_net::ListenerResult opened = rots_net::open_listener(loopback_address(), 0, 3);
+    ScopedSocket listener(opened.handle);
+    ASSERT_TRUE(listener.is_valid()) << opened.operation << " error " << opened.error;
+    EXPECT_EQ(nullptr, opened.operation);
+    EXPECT_EQ(0, opened.error);
+    EXPECT_FALSE(opened.bind_failed);
+#if defined(PREDEF_PLATFORM_POSIX)
+    const int flags = fcntl(listener.get(), F_GETFL, 0);
+    ASSERT_GE(flags, 0);
+    ASSERT_NE(0, flags & O_NONBLOCK);
+    EXPECT_GT(read_int_option(listener.get(), SOL_SOCKET, SO_REUSEADDR), 0);
+#endif
+    linger option {};
+    socklen_t option_length = sizeof(option);
+    ASSERT_EQ(0, getsockopt(listener.get(), SOL_SOCKET, SO_LINGER, reinterpret_cast<char*>(&option), &option_length));
+    EXPECT_EQ(0, option.l_onoff);
+    const SocketType empty = rots_net::accept(listener.get());
+    const int error = rots_net::last_error();
+    EXPECT_FALSE(rots_net::is_valid_socket(empty));
+    EXPECT_TRUE(rots_net::error_is_would_block(error));
+
+    sockaddr_in endpoint {};
+    socklen_t length = sizeof(endpoint);
+    ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
+    EXPECT_EQ(loopback_address(), endpoint.sin_addr.s_addr);
+    const std::uint16_t port = ntohs(endpoint.sin_port);
+    const SocketType client_handle = socket_test_support::connect_loopback_client(port);
+    ScopedSocket client(client_handle);
+    ASSERT_TRUE(client.is_valid());
+    ASSERT_TRUE(socket_test_support::wait_for_readable(listener.get(), DELIVERY_WAIT));
+    const SocketType accepted_handle = rots_net::accept(listener.get());
+    ScopedSocket accepted(accepted_handle);
+    ASSERT_TRUE(accepted.is_valid());
+    ASSERT_EQ(4, rots_net::write_socket(client.get(), "test", 4));
+    EXPECT_EQ("test", read_bytes(accepted.get(), 4));
+}
+
+TEST(RotsNet, ListenerReportsOccupiedPortWithoutClosingTheOriginalSocket)
+{
+    const rots_net::ListenerResult original = rots_net::open_listener(loopback_address(), 0, 1);
+    socket_test_support::ScopedSocket listener(original.handle);
+    ASSERT_TRUE(listener.is_valid());
+    sockaddr_in endpoint {};
+    socklen_t length = sizeof(endpoint);
+    ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
+    const std::uint16_t port = ntohs(endpoint.sin_port);
+    const rots_net::ListenerResult duplicate = rots_net::open_listener(loopback_address(), port, 1);
+    socket_test_support::ScopedSocket rejected(duplicate.handle);
+    EXPECT_FALSE(rejected.is_valid());
+    EXPECT_TRUE(duplicate.bind_failed);
+    EXPECT_STREQ("bind", duplicate.operation);
+    EXPECT_NE(0, duplicate.error);
+    const SocketType client_handle = socket_test_support::connect_loopback_client(port);
+    socket_test_support::ScopedSocket client(client_handle);
+    EXPECT_TRUE(client.is_valid());
 }
 
 TEST(RotsNet, TheInvalidHandleIsNotAValidSocket)
@@ -246,6 +310,28 @@ TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
     EXPECT_FALSE(rots_net::resolve_host_name(address, short_buffer.data(), short_buffer.size()));
 }
 
+#if defined(__linux__)
+// Printed by the tests that need a real answer to TCP_INFO.
+constexpr char NO_TCP_INFO[] = "This emulator answers TCP_INFO with 4 bytes, so there is nothing to read.";
+
+// Returns true when TCP_INFO succeeds but gives exactly 4 bytes, as under qemu-i386, which runs the
+// 32-bit tests in Docker on an ARM Mac.
+bool is_tcp_info_cut_to_an_int(SocketType socket_handle)
+{
+    tcp_info info = { };
+    socklen_t info_length = sizeof(info);
+    const int option_result = getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length);
+    return option_result == 0 && info_length == 4;
+}
+
+// Returns true in a GitHub Actions job, where these tests must run. A container started by a job
+// does not see this variable.
+bool is_ci_job()
+{
+    return std::getenv("GITHUB_ACTIONS") != nullptr;
+}
+#endif
+
 TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
 {
     LoopbackConnection connection;
@@ -255,6 +341,12 @@ TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
     const bool was_read = rots_net::read_connection_quality(connection.accepted(), &quality);
 
 #if defined(__linux__)
+    if (is_tcp_info_cut_to_an_int(connection.accepted())) {
+        EXPECT_FALSE(was_read);
+        ASSERT_FALSE(is_ci_job()) << NO_TCP_INFO;
+        GTEST_SKIP() << NO_TCP_INFO;
+    }
+
     ASSERT_TRUE(was_read);
     EXPECT_TRUE(quality.same_machine);
     EXPECT_LT(quality.round_trip_us, 1000000u);
@@ -268,30 +360,43 @@ TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
 // Every 127.x.x.x address is this machine, not only the one at the other end.
 TEST(RotsNetQuality, AnyLoopbackAddressIsThisMachine)
 {
-    uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const int client = socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(client, 0);
+    using socket_test_support::ScopedSocket;
+    std::uint16_t port = 0;
+    const SocketType listener_handle = socket_test_support::open_loopback_listener(port);
+    ScopedSocket listener(listener_handle);
+    ASSERT_TRUE(listener.is_valid());
+
+    const SocketType client_handle = socket(AF_INET, SOCK_STREAM, 0);
+    ScopedSocket client(client_handle);
+    ASSERT_TRUE(client.is_valid());
+
     sockaddr_in from = {};
     from.sin_family = AF_INET;
     from.sin_addr.s_addr = inet_addr("127.0.0.2");
-    ASSERT_EQ(bind(client, reinterpret_cast<sockaddr*>(&from), sizeof(from)), 0);
+    ASSERT_EQ(bind(client.get(), reinterpret_cast<sockaddr*>(&from), sizeof(from)), 0);
+
     sockaddr_in to = {};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     to.sin_addr.s_addr = loopback_address();
-    ASSERT_EQ(connect(client, reinterpret_cast<sockaddr*>(&to), sizeof(to)), 0);
-    const int accepted = accept(listener, nullptr, nullptr);
-    ASSERT_GE(accepted, 0);
+    ASSERT_EQ(connect(client.get(), reinterpret_cast<sockaddr*>(&to), sizeof(to)), 0);
+
+    const SocketType accepted_handle = rots_net::accept(listener.get());
+    ScopedSocket accepted(accepted_handle);
+    ASSERT_TRUE(accepted.is_valid());
 
     rots_net::ConnectionQuality quality;
-    EXPECT_TRUE(rots_net::read_connection_quality(accepted, &quality));
-    EXPECT_TRUE(quality.same_machine);
+    const bool was_read = rots_net::read_connection_quality(accepted.get(), &quality);
+    const bool is_cut_short = is_tcp_info_cut_to_an_int(accepted.get());
 
-    close(accepted);
-    close(client);
-    rots_net::close_socket(listener);
+    if (is_cut_short) {
+        EXPECT_FALSE(was_read);
+        ASSERT_FALSE(is_ci_job()) << NO_TCP_INFO;
+        GTEST_SKIP() << NO_TCP_INFO;
+    }
+
+    EXPECT_TRUE(was_read);
+    EXPECT_TRUE(quality.same_machine);
 }
 #endif
 
@@ -304,7 +409,10 @@ TEST(RotsNetQuality, WhatIsNotAnOpenConnectionReadsFalseAndZero)
     const SocketType closed = connection.accepted();
     connection.close_accepted();
 
-    for (const SocketType handle : { rots_net::INVALID_SOCKET_HANDLE, closed, listener }) {
+    const std::array<SocketType, 3> invalid_handles = {
+        rots_net::INVALID_SOCKET_HANDLE, closed, listener
+    };
+    for (const SocketType handle : invalid_handles) {
         rots_net::ConnectionQuality quality = { 7, 7, true };
         EXPECT_FALSE(rots_net::read_connection_quality(handle, &quality)) << handle;
         EXPECT_EQ(quality.round_trip_us, 0u);

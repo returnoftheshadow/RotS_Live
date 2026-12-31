@@ -14,6 +14,10 @@ tests under QEMU — slower than native, but fine for development.
 This keeps the original binary save-file format intact (no code changes), so a Docker
 build matches how the live game behaves.
 
+> **Offline data tool (`rotstool`):** `rotstool` has no 32-bit or legacy server dependencies and
+> builds natively in 64-bit on macOS without Docker. See [docs/rotstool.md](rotstool.md) for the
+> standalone CMake build and test commands.
+
 ## Prerequisites
 
 1. **Docker Desktop for Mac** (Apple Silicon build) — https://www.docker.com/products/docker-desktop/

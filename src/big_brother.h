@@ -2,9 +2,9 @@
 #ifndef BIG_BROTHER_H
 #define BIG_BROTHER_H
 
-#include "base_utils.h"
+#include "rots/bit_flags/base_utils.h"
 #include "singleton.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 
 #include <chrono>
 #include <map>

@@ -50,8 +50,8 @@ A schedule decides which world updates each game-loop pass runs (`GameTickSchedu
      `ScheduleDefinition{name, summary, create_setup}` (`src/harness/schedule_definition.h`).
 3. Call the registration in `src/harness/main.cpp` beside `register_affect_hours_schedule`,
    returning `EXIT_FAILURE` when it fails.
-4. Add the `.cpp` files to `HARNESS_SOURCES` and the test files to `ROTS_TEST_SOURCES` in
-   `src/CMakeLists.txt`.
+4. Add implementation files to `HARNESS_SOURCES` in `src/CMakeLists.txt`. Register tests under
+   `TEST_SOURCES` in `src/components/legacy_session_and_transport.cmake`.
 5. Python: scenarios use `@pytest.mark.schedule("<name>")`. `TimeControl.wait_ready`
    (`entry_token_from_ready_line` in `tests/integration/rots_harness/timecontrol.py`) accepts
    `ready schedule=<name> [hours=0] entry=<32 hex>`, requiring `hours=0` for a schedule in
@@ -87,7 +87,8 @@ may change game state without locking.
    at most `MAX_REQUEST_LINE_LENGTH` (64) characters, one trailing `\r` tolerated, the first
    word the request's name and the rest its arguments. Errors already defined include
    `error empty request` and `error <line>: unknown request`.
-4. Add the files to `HARNESS_SOURCES` and the tests to `ROTS_TEST_SOURCES`.
+4. Add implementation files to `HARNESS_SOURCES` in `src/CMakeLists.txt`. Register tests under
+   `TEST_SOURCES` in `src/components/legacy_session_and_transport.cmake`.
 5. Python: a `TimeControl` method that writes the line and accepts only its own `done ...`
    reply, raising `TimeControlError` on `error ...` (model: `TimeControl.advance_hours`), and a
    `HarnessServer` method in `tests/integration/conftest.py` that calls it with a timeout (model:

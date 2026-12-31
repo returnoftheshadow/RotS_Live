@@ -1,5 +1,5 @@
-#include "crash_report.h"
-#include "crash_watchdog.h"
+#include "rots/crash_report/crash_report.h"
+#include "rots/crash_report/crash_watchdog.h"
 
 #include <gtest/gtest.h>
 

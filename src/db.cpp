@@ -12,7 +12,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "ascii.h"
+#include "rots/old_enchantments/old_enchantments.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
+#include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -35,6 +38,7 @@
 #include "account_cache.h"
 #include "account_index.h"
 #include "account_errors.h"
+#include "account_interrupted_changes.h"
 #include "account_management.h"
 #include "account_ppc.h"
 #include "big_brother.h"
@@ -64,6 +68,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -113,10 +118,6 @@ struct player_index_element* player_table = 0; /* index to player file	*/
 int top_of_p_table = 0; /* ref to top of table		*/
 int top_of_p_file = 0; /* ref of size of p file	*/
 long top_idnum = 0; /* highest idnum ever given out (player_id_record) */
-
-struct crime_record_type* crime_record = 0;
-FILE* crime_file = 0;
-int num_of_crimes = 0;
 
 int no_mail = 0; /* mail disabled?		*/
 int mini_mud = 0; /* mini-mud mode?		*/
@@ -182,7 +183,6 @@ void assign_rooms(void);
 void assign_the_shopkeepers(void);
 void build_player_index(void);
 void boot_mudlle();
-void boot_crimes();
 int file_to_string_alloc(const char* name, char** buf);
 void check_start_rooms(void);
 void renum_world(void);
@@ -439,9 +439,6 @@ void boot_db(void)
     log("Loading pkill list.");
     boot_pkills();
 
-    log("Loading crime list.");
-    boot_crimes();
-
     log("Loading fight messages.");
     load_messages();
 
@@ -497,7 +494,7 @@ void boot_db(void)
     }
 
     log("Reading game boot options.");
-    boot_options_load();
+    game_boot_options.load();
 
     log("Checking barter vendors.");
     vendor_config_boot();
@@ -632,37 +629,6 @@ bool has_suffix(const std::string& value, const std::string& suffix)
     return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-// Returns true if entry_name matches "<normalized_name>.<n>.<n>.<n>.<n>.<n>" (5 numeric fields).
-bool is_versioned_legacy_player_entry_name(const char* entry_name, const char* normalized_name)
-{
-    if (entry_name == nullptr || normalized_name == nullptr)
-        return false;
-
-    const size_t normalized_length = strlen(normalized_name);
-    if (strncmp(entry_name, normalized_name, normalized_length) != 0 || entry_name[normalized_length] != '.')
-        return false;
-
-    const char* suffix = entry_name + normalized_length + 1;
-    for (int field_index = 0; field_index < 5; ++field_index) {
-        if (*suffix == '\0')
-            return false;
-
-        while (*suffix != '\0' && *suffix != '.') {
-            if (!std::isdigit(static_cast<unsigned char>(*suffix)))
-                return false;
-            ++suffix;
-        }
-
-        if (field_index < 4) {
-            if (*suffix != '.')
-                return false;
-            ++suffix;
-        }
-    }
-
-    return *suffix == '\0';
-}
-
 // Returns true if directory_path contains a versioned legacy player file for normalized_name.
 bool directory_has_versioned_legacy_player_entry(const char* directory_path, const char* normalized_name)
 {
@@ -674,7 +640,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     while (dirent* entry = readdir(directory)) {
         if (entry->d_name[0] == '.')
             continue;
-        if (is_versioned_legacy_player_entry_name(entry->d_name, normalized_name)) {
+        if (rots::storage_keys::is_saved_version(entry->d_name, normalized_name)) {
             found = true;
             break;
         }
@@ -684,11 +650,37 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     return found;
 }
 
-// Adds an account-native character to player_table; exits on duplicate/error.
-void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path)
+// Tells staff that an old player file has the name of a character kept in account storage. A server
+// stopped while linking the character leaves one, and so does a file copied back by hand.
+void report_old_player_file(const player_index_element& old_file, const char_file_u& stored_character,
+    const std::string& account_name)
 {
-    if (find_player_table_index_by_name(stored_character.name) >= 0)
-        fail_duplicate_player_index_entry(stored_character.name, "legacy player index", character_path.c_str());
+    std::string reason = "Old player file '" + std::string(old_file.ch_file) + "' ";
+    if (old_file.idnum == stored_character.specials2.idnum) {
+        reason += "is a second copy of this character.";
+    } else {
+        reason += "has player ID " + std::to_string(old_file.idnum) + ", not "
+            + std::to_string(stored_character.specials2.idnum) + ": it may be someone else's character.";
+    }
+    reason += " The account's copy is used. Check the old file, then move it out of players/.";
+    account_errors::record(account_errors::Source::Boot, account_name, stored_character.name, reason);
+}
+
+// Adds an account-native character to player_table, in place of an old player file of the same
+// name, which stays on disk. Exits on error, and when two accounts have the character.
+void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path,
+    const std::string& account_name)
+{
+    const int listed_index = find_player_table_index_by_name(stored_character.name);
+    if (listed_index >= 0) {
+        const player_index_element& listed = player_table[listed_index];
+        if (has_suffix(listed.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+            // The paths are left out of the log, because they hold email addresses.
+            const std::string this_account = "account '" + account_name + "'";
+            fail_duplicate_player_index_entry(stored_character.name, "an earlier account", this_account.c_str());
+        }
+        report_old_player_file(listed, stored_character, account_name);
+    }
 
     char_file_u indexed_character = stored_character;
     std::string error_message;
@@ -770,6 +762,12 @@ namespace {
         if (!record.directory_layout)
             return;
 
+        // Before the characters are read: this puts back the files they are read from.
+        for (const account::SettledChange& change : account::settle_interrupted_changes(".", record.account)) {
+            account_errors::record(account_errors::Source::Boot, record.account.account_name,
+                change.character_name, change.description);
+        }
+
         static const std::string account_json_suffix = "/account.json";
         const std::string account_directory = record.record_path.substr(
             0, record.record_path.size() - account_json_suffix.size());
@@ -778,7 +776,7 @@ namespace {
             // Use *_from_record reads so boot indexing does not query the index while building it.
             // Mirrors account_management's "<normalize_account_name>.character.json" naming.
             const std::string character_path = account_directory + "/"
-                + account::normalize_account_name(character_name) + ".character.json";
+                + account::normalize_account_name(character_name) + rots::storage_keys::CHARACTER_SUFFIX;
 
             char_file_u stored_character {};
             std::string error_message;
@@ -811,7 +809,7 @@ namespace {
             }
 
             use_listed_name(stored_character, character_name);
-            populate_player_index_entry_from_store(stored_character, character_path);
+            populate_player_index_entry_from_store(stored_character, character_path, record.account.account_name);
         }
     }
 
@@ -944,7 +942,29 @@ int read_filename_field(int pos, char* field, const char* fname)
     return pos;
 }
 
-// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames.
+// Orders the old player files of one character from the least to the most trusted: any other file
+// whose name starts with the character's, a file without version numbers, then the versions
+// (<name>.<level>.<race>.<player ID>.<time>.<flags>) by the time they were saved.
+static std::pair<int, long> old_file_rank(const std::string& file_name, const std::string& character_name)
+{
+    if (rots::storage_keys::is_saved_version(file_name, character_name)) {
+        const std::size_t time_dot = file_name.rfind('.', file_name.rfind('.') - 1);
+        return { 2, std::strtol(file_name.c_str() + time_dot + 1, nullptr, 10) };
+    }
+    return { file_name == character_name ? 1 : 0, 0 };
+}
+
+// Tells staff that the boot found two old player files of one name and reads only used_file.
+static void report_second_old_player_file(const std::string& character_name, const std::string& used_file,
+    const std::string& unused_file)
+{
+    account_errors::record(account_errors::Source::Boot, "", character_name,
+        "Two old player files have this name. '" + used_file + "' is used. Check '" + unused_file
+            + "', then move it out of players/.");
+}
+
+// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames. Of
+// two files with one name, the newer one is used (old_file_rank).
 void build_directory(const char* TheDir)
 {
     DIR* dp;
@@ -967,35 +987,44 @@ void build_directory(const char* TheDir)
 
         i = read_filename_field(0, tmpch, dentry->d_name);
         tmpch[i] = 0;
-        if (!is_versioned_legacy_player_entry_name(dentry->d_name, tmpch)
+        if (!rots::storage_keys::is_saved_version(dentry->d_name, tmpch)
             && directory_has_versioned_legacy_player_entry(TheDir, tmpch)) {
             dentry = readdir(dp);
             continue;
         }
-        if (find_player_table_index_by_name(tmpch) >= 0)
-            fail_duplicate_player_index_entry(tmpch, "legacy player index", dentry->d_name);
-        create_entry(tmpch);
+        const int listed_index = find_player_table_index_by_name(tmpch);
+        if (listed_index >= 0) {
+            const std::string found_file = dentry->d_name;
+            const std::string listed_file = std::filesystem::path(player_table[listed_index].ch_file).filename().string();
+            if (old_file_rank(found_file, tmpch) <= old_file_rank(listed_file, tmpch)) {
+                report_second_old_player_file(tmpch, listed_file, found_file);
+                dentry = readdir(dp);
+                continue;
+            }
+            report_second_old_player_file(tmpch, found_file, listed_file);
+        }
+        const int entry_index = listed_index >= 0 ? listed_index : create_entry(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].level = atoi(tmpch);
+        player_table[entry_index].level = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].race = atoi(tmpch);
+        player_table[entry_index].race = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].idnum = atoi(tmpch);
+        player_table[entry_index].idnum = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].log_time = atoi(tmpch);
+        player_table[entry_index].log_time = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].flags = atoi(tmpch);
+        player_table[entry_index].flags = atoi(tmpch);
 
         // Bug: unchecked sprintf into ch_file[160].
-        sprintf(player_table[top_of_p_table].ch_file, "%s%s", TheDir,
+        sprintf(player_table[entry_index].ch_file, "%s%s", TheDir,
             dentry->d_name);
 
-        top_idnum = MAX(top_idnum, player_table[top_of_p_table].idnum);
+        top_idnum = MAX(top_idnum, player_table[entry_index].idnum);
 
         dentry = readdir(dp);
     } // while (dentry)
@@ -1045,6 +1074,21 @@ static bool archive_character_file_copy(const char* source_path, const char* nam
     return copied;
 }
 
+bool may_delete_player_character(int index)
+{
+    const player_index_element& entry = player_table[index];
+    if (!has_suffix(entry.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+        return true;
+    }
+
+    std::string error_message;
+    if (account::is_free_of_old_player_files(".", entry.name, &error_message)) {
+        return true;
+    }
+    vmudlog(BRF, "%s is not deleted: %s", entry.name, error_message.c_str());
+    return false;
+}
+
 // See db.h for contract. Archives to players/ZZZ before unlinking account-linked characters,
 // returning false without changes if ownership cannot be resolved or archiving/unlinking fails.
 bool delete_player_character_by_index(int index)
@@ -1053,11 +1097,13 @@ bool delete_player_character_by_index(int index)
         return false;
     if (player_table[index].name == nullptr || player_table[index].name[0] == '\0')
         return false;
+    if (!may_delete_player_character(index))
+        return false;
 
     char character_name[MAX_NAME_LENGTH + 1];
     std::snprintf(character_name, sizeof(character_name), "%s", player_table[index].name);
 
-    const bool account_native_entry = has_suffix(player_table[index].ch_file, ".character.json");
+    const bool account_native_entry = has_suffix(player_table[index].ch_file, rots::storage_keys::CHARACTER_SUFFIX);
 
     // A name the account layer refuses cannot be linked to an account at all (linking validates the
     // same way), so there is nothing to unlink and the legacy path stays correct for it. Two-letter
@@ -1184,11 +1230,15 @@ void build_player_index(void)
     top_of_p_file = -1;
     top_idnum = 1;
 
-    build_directory("players/A-E/");
-    build_directory("players/F-J/");
-    build_directory("players/K-O/");
-    build_directory("players/P-T/");
-    build_directory("players/U-Z/");
+    for (const std::string_view folder : rots::storage_keys::PLAYER_FOLDERS) {
+        // Its files belong to deleted characters.
+        if (folder == rots::storage_keys::OTHER_FOLDER) {
+            continue;
+        }
+
+        const std::string directory = "players/" + std::string(folder) + "/";
+        build_directory(directory.c_str());
+    }
     build_account_native_player_index();
 
     top_of_p_file = top_of_p_table;
@@ -2611,7 +2661,7 @@ int load_player_from_text(char* name, const char* player_text, struct char_file_
                 int blue = 0;
                 if (sscanf(value, "%d %d %d %d %d %d", &index, &mode, &ansi, &red, &green, &blue) == 6
                     && index >= 0 && index < MAX_COLOR_FIELDS) {
-                    char_element->profs.color_settings[index].foreground.mode = static_cast<unsigned char>(mode);
+                    char_element->profs.color_settings[index].foreground.mode = static_cast<ColorValueMode>(mode);
                     char_element->profs.color_settings[index].foreground.ansi = static_cast<unsigned char>(ansi);
                     char_element->profs.color_settings[index].foreground.red = static_cast<unsigned char>(red);
                     char_element->profs.color_settings[index].foreground.green = static_cast<unsigned char>(green);
@@ -2629,7 +2679,7 @@ int load_player_from_text(char* name, const char* player_text, struct char_file_
                 int blue = 0;
                 if (sscanf(value, "%d %d %d %d %d %d", &index, &mode, &ansi, &red, &green, &blue) == 6
                     && index >= 0 && index < MAX_COLOR_FIELDS) {
-                    char_element->profs.color_settings[index].background.mode = static_cast<unsigned char>(mode);
+                    char_element->profs.color_settings[index].background.mode = static_cast<ColorValueMode>(mode);
                     char_element->profs.color_settings[index].background.ansi = static_cast<unsigned char>(ansi);
                     char_element->profs.color_settings[index].background.red = static_cast<unsigned char>(red);
                     char_element->profs.color_settings[index].background.green = static_cast<unsigned char>(green);
@@ -2817,7 +2867,7 @@ int load_player(char* name, struct char_file_u* char_element)
     }
 
     snprintf(playerfname, sizeof(playerfname), "%s", (player_table + tmp)->ch_file);
-    if (has_suffix(playerfname, ".character.json"))
+    if (has_suffix(playerfname, rots::storage_keys::CHARACTER_SUFFIX))
         return load_player_from_account_json_path(name, playerfname, char_element);
 
     file_to_string_alloc(playerfname, &pf);
@@ -2983,6 +3033,27 @@ void store_to_char(const struct char_file_u* st, struct char_data* ch)
     if (!IS_AFFECTED(ch, AFF_POISON) && (((long)(time(0) - st->last_logon)) >= SECS_PER_REAL_HOUR)) {
         ch->tmpabilities = ch->abilities;
     }
+}
+
+void replace_saved_values(char_data& character, const char_file_u& stored_character)
+{
+    // store_to_char adds the saved affects to the old ones, and drops the old texts and aliases
+    // without freeing them.
+    while (character.affected != nullptr) {
+        affect_remove(&character, character.affected);
+    }
+    // Hiding, sneaking and an old race's senses are not affects, so nothing above ends them.
+    character.specials.affected_by = 0;
+    GET_HIDING(&character) = 0;
+    free_aliases(character);
+    stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
+        &character.player.long_descr, &character.player.description });
+    RELEASE(character.player.name);
+    RELEASE(character.player.title);
+    RELEASE(character.player.short_descr);
+    RELEASE(character.player.long_descr);
+    RELEASE(character.player.description);
+    store_to_char(&stored_character, &character);
 }
 
 /* copy vital data from a players char-structure to the file structure */
@@ -3301,12 +3372,15 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
         if (chd.profs.colors[tmp] != CNRM)
             fprintf(pf, "color       %d %d\n", tmp, chd.profs.colors[tmp]);
     for (tmp = 0; tmp < MAX_COLOR_FIELDS; ++tmp) {
-        const color_value_data& foreground = chd.profs.color_settings[tmp].foreground;
-        const color_value_data& background = chd.profs.color_settings[tmp].background;
-        if (foreground.mode != COLOR_VALUE_DEFAULT)
-            fprintf(pf, "colorfg     %d %d %d %d %d %d\n", tmp, foreground.mode, foreground.ansi, foreground.red, foreground.green, foreground.blue);
-        if (background.mode != COLOR_VALUE_DEFAULT)
-            fprintf(pf, "colorbg     %d %d %d %d %d %d\n", tmp, background.mode, background.ansi, background.red, background.green, background.blue);
+        const ColorValueData& foreground = chd.profs.color_settings[tmp].foreground;
+        const ColorValueData& background = chd.profs.color_settings[tmp].background;
+        if (foreground.mode != ColorValueMode::DEFAULT) {
+            fprintf(pf, "colorfg     %d %d %d %d %d %d\n", tmp, static_cast<int>(foreground.mode), foreground.ansi, foreground.red, foreground.green, foreground.blue);
+        }
+
+        if (background.mode != ColorValueMode::DEFAULT) {
+            fprintf(pf, "colorbg     %d %d %d %d %d %d\n", tmp, static_cast<int>(background.mode), background.ansi, background.red, background.green, background.blue);
+        }
     }
 
     for (tmp = 0; tmp < MAX_TOUNGE; tmp++)
@@ -3366,8 +3440,8 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
 }
 
 // Serializes ch to players/temp and atomically renames it to its versioned legacy player path.
-
-void save_player(struct char_data* ch, int load_room, int index_pos)
+// Returns false when it could not, leaving the last save as it was.
+bool save_player(struct char_data* ch, int load_room, int index_pos)
 {
     char name[255];
     char* tmpchar;
@@ -3377,52 +3451,13 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     for (tmpchar = name; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(playerfname, "players/A-E/%s", name);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(playerfname, "players/F-J/%s", name);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(playerfname, "players/K-O/%s", name);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(playerfname, "players/P-T/%s", name);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(playerfname, "players/U-Z/%s", name);
-        break;
-    default:
-        sprintf(playerfname, "players/ZZZ/%s", name);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(name));
+    sprintf(playerfname, "players/%s/%s", folder.c_str(), name);
 
     // If serialization fails, do NOT finalize: a failed finalize must never destroy the
     // live file. Leave the existing save intact and retry next cycle.
     if (!write_player_text(ch, load_room, "players/temp")) {
-        return;
+        return false;
     }
 
     char versioned[120];
@@ -3438,14 +3473,16 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     if (dirslash) {
         *dirslash = '\0';
     }
-    if (finalize_player_file_rename("players/temp", dirpath, name, versioned)) {
-        sprintf((player_table + index_pos)->ch_file, "%s", versioned);
-    } else {
+    if (!finalize_player_file_rename("players/temp", dirpath, name, versioned)) {
         log("save_player: could not finalize player file.");
+        return false;
     }
+
+    sprintf((player_table + index_pos)->ch_file, "%s", versioned);
+    return true;
 }
 
-void save_char(struct char_data* ch, int load_room, int notify_char)
+bool save_char(struct char_data* ch, int load_room, int notify_char)
 {
     int tmp;
     char_file_u chd {};
@@ -3453,7 +3490,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
     if (IS_NPC(ch) || (!ch->desc)) {
         sprintf(buf, "save_char: (%s) zero desc or is_npc\n", GET_NAME(ch));
         log(buf);
-        return;
+        return false;
     }
 
     /* if load_room isn't anywhere, but they are somewhere, we'll set
@@ -3480,7 +3517,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
         sprintf(buf, "save_char: could not find player %s: Not saving.\n",
             ch->player.name);
         log(buf);
-        return;
+        return false;
     }
 
     (player_table + tmp)->log_time = time(0);
@@ -3493,7 +3530,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
 
     std::string owner_account_name;
     std::string account_error;
-    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, ".character.json");
+    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, rots::storage_keys::CHARACTER_SUFFIX);
     const bool linked_character = account::find_linked_character_owner_account(".", GET_NAME(ch), &owner_account_name, &account_error) && !owner_account_name.empty();
     if (linked_character) {
         // Refuse to save if the account's storage key does not resolve, so saves never land in
@@ -3504,7 +3541,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
                 GET_NAME(ch), owner_account_name.c_str(), account_directory.c_str());
             log(buf);
             mudlog(buf, BRF, LEVEL_IMMORT, TRUE);
-            return;
+            return false;
         }
 
         bool wrote_account_character_file = false;
@@ -3542,15 +3579,19 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
             }
         }
         ppc_store_character_to_account(owner_account_name, ch);
-    } else if (account_native_player_entry) {
+        return wrote_account_character_file;
+    }
+
+    if (account_native_player_entry) {
         if (account_error.empty())
             sprintf(buf, "save_char: refusing legacy fallback for account-native character %s because linked ownership could not be resolved", GET_NAME(ch));
         else
             sprintf(buf, "save_char: refusing legacy fallback for account-native character %s: %s", GET_NAME(ch), account_error.c_str());
         log(buf);
-    } else {
-        save_player(ch, load_room, tmp); // New save into individual files
+        return false;
     }
+
+    return save_player(ch, load_room, tmp); // New save into individual files
 }
 
 /************************************************************************
@@ -3876,56 +3917,11 @@ int file_to_string_alloc(const char* name, char** buf)
 
 int get_char_directory(const char* orig_name, char* filename)
 {
-    char *ptr, name[30];
-
     if (!*orig_name)
         return 0;
 
-    strcpy(name, orig_name);
-    for (ptr = name; *ptr; ptr++)
-        *ptr = ascii::to_lower(*ptr);
-
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "/A-E/");
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "/F-J/");
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "/K-O/");
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "/P-T/");
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "/U-Z/");
-        break;
-    default:
-        sprintf(filename, "/ZZZ/");
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(orig_name));
+    sprintf(filename, "/%s/", folder.c_str());
 
     return 1;
 }
@@ -4226,49 +4222,6 @@ void boot_mudlle()
         mobile_program[i] = mudlle_converter(mobile_program[i]);
         //    printf("mobile_program[%d]=%s.\n",i,mobile_program[i]);
         RELEASE(tmpstr);
-    }
-}
-
-//*************************************************************************
-//*************************** Crime functions *****************************
-//*************************************************************************
-
-// void forget_crimes(char_data *ch, int criminal);
-void read_crime_file();
-
-void boot_crimes() { read_crime_file(); }
-
-void read_crime_file()
-{
-    crime_record_type tmprecord;
-    int tmp, count;
-
-    num_of_crimes = 0;
-    if (!(crime_file = fopen(CRIME_FILE, "rb"))) {
-        log("Crime file does not exist, creating it.");
-        num_of_crimes = 0;
-        crime_file = 0;
-        CREATE1(crime_record, crime_record_type);
-    } else {
-        while (!feof(crime_file)) {
-            if (fread(&tmprecord, sizeof(crime_record_type), 1, crime_file))
-                num_of_crimes++;
-        }
-        CREATE(crime_record, crime_record_type, num_of_crimes);
-        fseek(crime_file, 0, SEEK_SET);
-        tmp = 0;
-        while (!feof(crime_file) && (tmp < num_of_crimes)) {
-            fread(crime_record + tmp, sizeof(crime_record_type), 1, crime_file);
-            tmp++;
-        }
-        fclose(crime_file);
-        crime_file = 0;
-    }
-    // Convert stored player IDs to table indices. Missing players resolve to -1.
-    for (tmp = 0, count = 0; tmp < num_of_crimes; tmp++) {
-        crime_record[tmp].criminal = find_player_in_table("", crime_record[tmp].criminal);
-        crime_record[tmp].victim = find_player_in_table("", crime_record[tmp].victim);
-        crime_record[tmp].witness = find_player_in_table("", crime_record[tmp].witness);
     }
 }
 
@@ -4817,40 +4770,44 @@ bool write_exploit_record_for_character(const std::string& root_directory, const
 
 namespace {
 
-// Weapons built +6 OB and magic. A saved copy of one is, field for field, a plain weapon someone
-// cast enchant weapon on, so the two are told apart by number.
-const int kWeaponsBuiltWithSixOb[] = { 5039, 5410, 5614 };
+// The old-enchantment rule uses the server's codes.
+static_assert(rots::old_enchantments::ITEM_WEAPON == ITEM_WEAPON);
+static_assert(rots::old_enchantments::ITEM_MAGIC == ITEM_MAGIC);
+static_assert(rots::old_enchantments::ITEM_ANTI_GOOD == ITEM_ANTI_GOOD);
+static_assert(rots::old_enchantments::ITEM_ANTI_EVIL == ITEM_ANTI_EVIL);
+static_assert(rots::old_enchantments::APPLY_NONE == APPLY_NONE);
+static_assert(rots::old_enchantments::APPLY_OB == APPLY_OB);
+static_assert(rots::old_enchantments::ENCHANT_OB == ENCHANT_OB);
+static_assert(rots::old_enchantments::ENCHANT_ALIGN_NEUTRAL == ENCHANT_ALIGN_NEUTRAL);
+static_assert(rots::old_enchantments::ENCHANT_ALIGN_GOOD == ENCHANT_ALIGN_GOOD);
+static_assert(rots::old_enchantments::ENCHANT_ALIGN_EVIL == ENCHANT_ALIGN_EVIL);
 
-// Returns true if record matches a pre-v2 enchant weapon (+6 OB, ITEM_MAGIC, no other affects,
-// weapon prototype, and not one of the naturally +6 OB weapons in kWeaponsBuiltWithSixOb).
-bool is_unrecorded_enchant(const objects_json::ObjectRecord& record)
+// Returns what the old-enchantment rule needs to know of an object's prototype, or nothing when no
+// prototype has that number.
+std::optional<rots::old_enchantments::PrototypeTraits> find_prototype_traits(int item_number)
 {
-    if (!record.enchants.empty() || !IS_SET(record.extra_flags, ITEM_MAGIC))
-        return false;
-    if (record.affects[0].location != APPLY_OB || record.affects[0].modifier != 6)
-        return false;
-    for (size_t index = 1; index < record.affects.size(); ++index)
-        if (record.affects[index].location != APPLY_NONE)
-            return false;
-    for (int vnum : kWeaponsBuiltWithSixOb)
-        if (record.item_number == vnum)
-            return false;
-    const int rnum = real_object(record.item_number);
-    return rnum >= 0 && obj_proto[rnum].obj_flags.type_flag == ITEM_WEAPON;
+    const int rnum = real_object(item_number);
+    if (rnum < 0) {
+        return std::nullopt;
+    }
+
+    const obj_flag_data& flags = obj_proto[rnum].obj_flags;
+    return rots::old_enchantments::PrototypeTraits { flags.type_flag,
+        static_cast<std::uint32_t>(flags.extra_flags) };
 }
 
-// The spell leaves ITEM_ANTI_EVIL for a good caster and ITEM_ANTI_GOOD for an evil one. A copy
-// carrying both got one of them from its prototype; that one is not the caster's.
-int unrecorded_enchant_align(const objects_json::ObjectRecord& record)
+// Returns the parts of a saved object that the old-enchantment rule looks at.
+rots::old_enchantments::SavedObjectTraits saved_object_traits(const objects_json::ObjectRecord& record)
 {
-    int flags = record.extra_flags & (ITEM_ANTI_GOOD | ITEM_ANTI_EVIL);
-    if (flags == (ITEM_ANTI_GOOD | ITEM_ANTI_EVIL))
-        flags &= ~obj_proto[real_object(record.item_number)].obj_flags.extra_flags;
-    if (flags == ITEM_ANTI_EVIL)
-        return ENCHANT_ALIGN_GOOD;
-    if (flags == ITEM_ANTI_GOOD)
-        return ENCHANT_ALIGN_EVIL;
-    return ENCHANT_ALIGN_NEUTRAL;
+    rots::old_enchantments::SavedObjectTraits traits;
+    static_assert(std::tuple_size_v<decltype(traits.affects)> == MAX_OBJ_AFFECT);
+    traits.item_number = record.item_number;
+    traits.extra_flags = static_cast<std::uint32_t>(record.extra_flags);
+    for (std::size_t slot = 0; slot < traits.affects.size(); ++slot) {
+        traits.affects[slot] = { record.affects[slot].location, record.affects[slot].modifier };
+    }
+    traits.recorded_enchantments = record.enchants.size();
+    return traits;
 }
 
 // Appends inferred ENCHANT_OB entries to every unrecorded enchanted weapon in *records; returns
@@ -4858,11 +4815,15 @@ int unrecorded_enchant_align(const objects_json::ObjectRecord& record)
 int record_old_enchants_in(std::vector<objects_json::ObjectRecord>* records)
 {
     int recorded = 0;
-    for (objects_json::ObjectRecord& record : *records)
-        if (is_unrecorded_enchant(record)) {
-            record.enchants.push_back({ ENCHANT_OB, unrecorded_enchant_align(record), 6 });
+    for (objects_json::ObjectRecord& record : *records) {
+        const rots::old_enchantments::SavedObjectTraits traits = saved_object_traits(record);
+        const auto enchantment
+            = rots::old_enchantments::find_old_enchantment(traits, find_prototype_traits);
+        if (enchantment) {
+            record.enchants.push_back({ enchantment->type, enchantment->alignment, enchantment->amount });
             recorded++;
         }
+    }
     return recorded;
 }
 
@@ -5129,47 +5090,8 @@ int delete_exploits_file(const char* name)
     for (tmpchar = tname; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*tname)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "exploits/A-E/%s.exploits", tname);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "exploits/F-J/%s.exploits", tname);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "exploits/K-O/%s.exploits", tname);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "exploits/P-T/%s.exploits", tname);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "exploits/U-Z/%s.exploits", tname);
-        break;
-    default:
-        sprintf(filename, "exploits/ZZZ/%s.exploits", tname);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(tname));
+    sprintf(filename, "exploits/%s/%s%s", folder.c_str(), tname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
     sprintf(temp, "Deleting trophy file: %s", tname);
     mudlog(temp, NRM, LEVEL_IMMORT, TRUE);
 
@@ -5208,7 +5130,7 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
     account_native_rename* plan, std::string* error_message)
 {
     *plan = account_native_rename();
-    if (!has_suffix(player_table[player_i].ch_file, ".character.json"))
+    if (!has_suffix(player_table[player_i].ch_file, rots::storage_keys::CHARACTER_SUFFIX))
         return true;
 
     plan->old_name = GET_NAME(ch);
@@ -5234,6 +5156,14 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
             plan->old_name.c_str());
         log(buf);
         set_rename_error(error_message, "the character is in account storage but no account claims it.");
+        return false;
+    }
+
+    // Asked again when the files move; asked here so that a refusal comes before any trace of it.
+    if (!account::may_take_new_name(".", plan->old_name, newname, &account_error)) {
+        sprintf(buf, "rename_char: refusing to rename %s to %s: %s", plan->old_name.c_str(), newname, account_error.c_str());
+        log(buf);
+        set_rename_error(error_message, account_error);
         return false;
     }
 
@@ -5336,7 +5266,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     if (!renamed_in_account_storage) {
         /* get the name of the new exploit file */
         get_char_directory(newname, namebuf);
-        sprintf(new_exploit_file, "exploits%s%s.exploits", namebuf, newname);
+        sprintf(new_exploit_file, "exploits%s%s%s", namebuf, newname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* get the name of the old exploit file */
         get_char_directory(GET_NAME(ch), namebuf);
@@ -5346,7 +5276,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
             *c = ascii::to_lower(plain_character);
         }
 
-        sprintf(old_exploit_file, "exploits%s%s.exploits", namebuf, buf);
+        sprintf(old_exploit_file, "exploits%s%s%s", namebuf, buf, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* now move the exploits */
         sprintf(buf, "mv %s %s", old_exploit_file, new_exploit_file);

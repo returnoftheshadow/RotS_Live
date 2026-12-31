@@ -16,6 +16,7 @@ on:
       - master
       - release-frodo
       - release-frodo-next
+      - release-frodo-architecture
     types: [opened, synchronize, reopened, edited]
 
 permissions:

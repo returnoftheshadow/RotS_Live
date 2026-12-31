@@ -10,6 +10,12 @@ characters the scenario declares. Of a developer's `lib/`, only two parts are co
 `lib/text` exactly as it stands in the working tree, and those `lib/misc` files that git
 tracks. Only `lib/misc` is limited to tracked files.
 
+Both launchers direct account mail to `account-mail.txt` in that server's run
+directory. Each delivery replaces the previous message. After the prompt,
+`accounts.take_mailed_code(run_dir, email)` consumes the verification code.
+Pass `reset=True` for password resets. The server never uses the host's mail
+configuration.
+
 A scenario fails when the server shows trouble, even if its own checks pass:
 
 - a crash marker in the server log (a sanitizer report or the `Error: signal` line the
@@ -182,7 +188,8 @@ never narrows it; `SKIP_GROUPS` and `CONFIRM` on its command line reach that run
 local only: a changed game header (`src/**/*.h` outside `src/harness/` and `src/tests/`) also
 runs every group, since constants and layouts in headers reach any scenario. CI leaves it out
 because most pull requests touch a header. Changed game code (`.cpp`) is listed but selects no
-group: name its groups with `GROUP=` or run every scenario. To see the choice without running it:
+group, except the code that loads, saves or converts players (below): name its groups with
+`GROUP=` or run every scenario. To see the choice without running it:
 
 ```bash
 PYTHONPATH=tests/integration .venv/bin/python -m rots_harness.changed_groups --list-only
@@ -191,7 +198,8 @@ PYTHONPATH=tests/integration .venv/bin/python -m rots_harness.changed_groups --l
 ## Continuous integration
 
 The `Integration` workflow (`.github/workflows/integration.yml`) runs on pull requests into
-`master`, `release-frodo` and `release-frodo-next`, and runs every scenario on each push to
+`master`, `release-frodo`, `release-frodo-next` and `release-frodo-architecture`.
+The same PR targets support requested ASan checks. Integration runs every scenario on each push to
 `release-frodo` or `release-frodo-next`. Its "Choose the integration groups" job first runs
 `make integration-unit`, which includes the test world check (`unit/test_world_files.py`), so a
 broken world fails in seconds. A pull request runs:
@@ -203,19 +211,25 @@ broken world fails in seconds. A pull request runs:
 - the groups of each scenario file it changes, and the group of each group file it changes; for
   a group whose subgroups the file also marks, only those subgroups, not the whole group;
 - the groups of each scenario file that imports a changed scenario file (one level);
+- `account_menu_store` and `character_round_trip` when it changes a `.cpp` or `.h` file that loads,
+  saves or converts players: the components and server files that `PLAYER_STORAGE_COMPONENTS` and
+  `PLAYER_STORAGE_FILE_PREFIXES` list in `rots_harness/ci_groups.py`;
+- `bank` when it changes `src/mob_progs/banker.cpp` or its header, which load and save the vaults;
 - every group when it changes the harness: `rots_harness/`, `conftest.py`, `pytest.ini`,
   `requirements.txt`, the test world (other than its notes), a scenario file other than a
   `test_*.py`, `src/harness/`, `src/tools/rotstool/`, the `Dockerfile`, the image action
   (`.github/actions/dev-image/`) or `integration.yml` itself, though not the ASan workflow
   (below);
-- every group when it changes `src/CMakeLists.txt`, whose compile settings reach every program,
-  or a `lib/` file the harness copies into every test's lib (`lib/text/` and the tracked
+- every group for shared build changes under `src/cmake/` or `src/components/`, a
+  `component.mk` under `src/`, `src/CMakeLists.txt`, or the `CMakeLists.txt` of any
+  component listed in the checkout's `src/components/standalone.txt`
+- every group for a `lib/` file the harness copies into every test's lib (`lib/text/` and the tracked
   `lib/misc` files in `rots_harness/libbuilder.py`).
 
 A renamed file counts as both its old and its new path, so moving a file out of one of these
-folders still counts. In CI, a change to the game's own code adds no group by itself, headers
+folders still counts. In CI, a change to the game's other code adds no group by itself, headers
 included (locally a header runs every group, as above), so name the groups whose behaviour it
-touches. A name no group file registers fails the job and lists the registered groups.
+touches. That includes `db.cpp`, which loads old player files among much else. A name no group file registers fails the job and lists the registered groups.
 Tokens inside an HTML comment (`<!-- -->`) are ignored. Editing the description reruns the jobs,
 and the "Choose the integration groups" job's summary lists the groups that run and why. A run of
 every group is split across `INTEGRATION_SHARDS` parallel jobs, `shard 1/N` to `shard N/N`, through
@@ -612,7 +626,8 @@ what the stop saved. The new server is the same binary with the same schedule. T
 closed rather than quit, since quitting saves the character itself; log in again with
 `server.login(name)`, which on `ageland_harness` enters with the new server's entry token. The
 stop is checked like the one after
-the test, and a problem fails the test there.
+the test, and a problem fails the test there. `server.stop()` is the stop alone, for a test that
+works on the stopped server's lib; `server.restart()` then boots the next server, or the test ends.
 
 Before writing or changing a scenario, or the harness itself, read the
 `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`).

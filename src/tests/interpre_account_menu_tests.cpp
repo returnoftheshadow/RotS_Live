@@ -16,6 +16,8 @@
 
 #include "AccountRecordOnDiskBuilder.h"
 #include "scripted_socket.h"
+#include "server_mail_command.h"
+#include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
 #include <gtest/gtest.h>
@@ -45,7 +47,7 @@ int _parse_name(const char* argument, char* name);
 [[nodiscard]] bool introduce_char(struct descriptor_data* d);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 int create_entry(const char* name);
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 int process_input(struct descriptor_data* t);
 int get_from_q(struct txt_q* queue, char* dest);
 void check_state_deadlines(time_t now);
@@ -2983,7 +2985,7 @@ TEST(InterpreAccountMenu, PendingVerificationLoginResetsBadPasswordCounterAndPro
 {
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
-    ScopedEnvironmentVariable sendmail_override("ROTS_SENDMAIL_COMMAND", "/bin/true");
+    const rots_tests::ServerMailCommand mail_command(rots_tests::DISCARDS_MAIL);
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/A-E", 0700), 0);
 
@@ -3192,7 +3194,7 @@ TEST(InterpreAccountMenu, AccountCreationSuccessClearsStagedPasswordAndPromptsFo
 {
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
-    ScopedEnvironmentVariable sendmail_override("ROTS_SENDMAIL_COMMAND", "/bin/true");
+    const rots_tests::ServerMailCommand mail_command(rots_tests::DISCARDS_MAIL);
 
     descriptor_data descriptor = make_descriptor();
     TestDescriptorRelease descriptor_release(&descriptor);
@@ -3218,6 +3220,46 @@ TEST(InterpreAccountMenu, AccountCreationSuccessClearsStagedPasswordAndPromptsFo
         << error_message;
     EXPECT_EQ(account_data.account_name, descriptor.account_name);
     EXPECT_TRUE(account::verify_password("ValidPass1", account_data.password_hash));
+}
+
+// Not portable: the server runs its mail command as a POSIX process and takes it from the
+// environment, so this needs ServerMailCommand.
+TEST(InterpreAccountMenu, AccountCreationWhoseMailFailsSaysWhyAndReturnsToTheEmailPrompt)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    const rots_tests::ServerMailCommand mail_command(rots_tests::FAILS_TO_MAIL);
+    ASSERT_FALSE(HasFailure()) << "nanny would write outside the folder or send real mail";
+    const std::string email = "player@example.com";
+    const std::string password = "ValidPass1";
+
+    descriptor_data descriptor = make_descriptor();
+    const TestDescriptorRelease descriptor_release(&descriptor);
+    descriptor.connected = CON_ACCTNEWPWDCNF;
+    email.copy(descriptor.account_email, sizeof(descriptor.account_email) - 1);
+    password.copy(descriptor.account_password, sizeof(descriptor.account_password) - 1);
+
+    std::string confirmation = password;
+    nanny(&descriptor, confirmation.data());
+
+    EXPECT_EQ(descriptor.connected, CON_NME);
+    EXPECT_STREQ(descriptor.account_name, "");
+    EXPECT_STREQ(descriptor.account_email, "");
+    EXPECT_STREQ(descriptor.account_password, "");
+    const std::string output = descriptor.output;
+    EXPECT_NE(output.find("sendmail reported a delivery failure with exit code 1.\n\rAccount email: "),
+        std::string::npos)
+        << output;
+    EXPECT_EQ(output.find("Account created."), std::string::npos) << output;
+    EXPECT_EQ(output.find("Verification code"), std::string::npos) << output;
+
+    // The account exists all the same, so the player can sign in later for another code.
+    account::AccountData stored_account;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file_by_email(".", email, &stored_account, &error_message))
+        << error_message;
+    EXPECT_FALSE(stored_account.email_verified);
+    EXPECT_NE(stored_account.verification_code_hash, "");
+    EXPECT_TRUE(account::verify_password(password, stored_account.password_hash));
 }
 
 TEST(InterpreAccountMenu, AccountResetBlankCurrentPasswordCancelsWithoutChangingPassword)
@@ -5490,7 +5532,7 @@ TEST(InterpreAccountMenu, WrongResetCodeIsReportedImmediatelyAndRePrompts)
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/P-T", 0700), 0);
 
-    ScopedEnvironmentVariable sendmail_override("ROTS_SENDMAIL_COMMAND", "/bin/true");
+    const rots_tests::ServerMailCommand mail_command(rots_tests::DISCARDS_MAIL);
 
     account::AccountData stored_account;
     std::string error_message;
@@ -5524,7 +5566,7 @@ TEST(InterpreAccountMenu, FifthWrongResetCodeDisconnects)
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/P-T", 0700), 0);
 
-    ScopedEnvironmentVariable sendmail_override("ROTS_SENDMAIL_COMMAND", "/bin/true");
+    const rots_tests::ServerMailCommand mail_command(rots_tests::DISCARDS_MAIL);
 
     account::AccountData stored_account;
     std::string error_message;
@@ -5564,7 +5606,7 @@ TEST(InterpreAccountMenu, ResetCodePromptTreatsAnUnknownAddressIdenticallyToARea
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/P-T", 0700), 0);
 
-    ScopedEnvironmentVariable sendmail_override("ROTS_SENDMAIL_COMMAND", "/bin/true");
+    const rots_tests::ServerMailCommand mail_command(rots_tests::DISCARDS_MAIL);
 
     account::AccountData stored_account;
     std::string error_message;

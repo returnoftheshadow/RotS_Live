@@ -1,0 +1,16 @@
+#11
+Quayside~
+Two rooms and a keeper.
+~
+~
+41 27 0
+? 0 0 5
+1199
+999
+2
+= 2 rooms by the quay
+* 0 1106 1101 0 100 100 Disabled while the new stalls are being fitted along the entire length of the quay.
+M 0 1105 1101 0 100 100 1 1 keeper at the counter
+S
+#99999
+$~

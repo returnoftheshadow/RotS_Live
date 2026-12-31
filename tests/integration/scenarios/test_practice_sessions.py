@@ -49,7 +49,7 @@ FIRE_SPECIALIZATION_NAME = "fire"
 FIRE_SPECIALIZATION = 1
 # The pupil stored with LEARNING, so its sessions are known from its first login.
 LEARNED_PUPIL = dataclasses.replace(PUPIL, stored=StoredValues(lea=LEARNING))
-# Learning that is not a multiple of LEA_PRAC_FACTOR (5), so a level's share has a fraction.
+# Learning that is not a multiple of 5, so a level's share has a fraction.
 FRACTIONAL_LEARNING = 37
 # The pupil stored with FRACTIONAL_LEARNING.
 FRACTIONAL_PUPIL = dataclasses.replace(PUPIL, stored=StoredValues(lea=FRACTIONAL_LEARNING))
@@ -156,7 +156,7 @@ def test_telling_the_angel_pracreset_resets_knowledge_sessions_and_specializatio
     assert plain_row(listed, "blink") is None, listed
     assert plain_row(listed, "human language") == "Mastered", listed
     # do_pracreset, through update_available_practice_sessions:
-    #   level * PRACS_PER_LEVEL + level * constabilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   level * 3 + level * constabilities.lea / 5 + 10 - spent
     #   = 30 * 3 + 30 * 40 / 5 + 10 - 0        (Lev: [30]; Lea 40, as stored; skills cleared)
     #   = 90 + 240 + 10 = 340
     assert plain_sessions(listed) == 340, listed
@@ -261,7 +261,7 @@ def test_pracreset_counts_the_sessions_from_the_pupils_own_learning(server) -> N
     assert reply.contains(RESET_REPORT_REPLY), reply.text
     pupil.expect([RESET_DONE])
     # get_max_practice_count - get_spent_practice_count (char_utils.cpp):
-    #   level * PRACS_PER_LEVEL + level * constabilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   level * 3 + level * constabilities.lea / 5 + 10 - spent
     #   = 30 * 3 + 30 * 40 / 5 + 10 - 0        (Lev: [30]; Lea base 40; nothing spent since)
     #   = 90 + 240 + 10 = 340
     after_reset = plain_sessions(plain_list(pupil))
@@ -298,7 +298,7 @@ def test_learning_set_by_an_immortal_changes_the_sessions_only_at_the_next_login
     assert stat_value(LEVEL_PATTERN, after) == (30,), after
     assert stat_value(LEARNING_PATTERN, after)[1] == LEARNING, after
     # get_max_practice_count - get_spent_practice_count (char_utils.cpp):
-    #   level * PRACS_PER_LEVEL + level * abilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   level * 3 + level * abilities.lea / 5 + 10 - spent
     #   = 30 * 3 + 30 * 40 / 5 + 10 - 3        (Lev: [30]; Lea base 40; 3 blink sessions spent)
     #   = 90 + 240 + 10 - 3 = 337
     # The rolled learning is below 40, so the count before the relog was lower.
@@ -377,7 +377,7 @@ def test_advancing_down_leaves_the_count_the_login_recount_gives(server) -> None
     """Pins that `advance` down three levels at learning 37 leaves the login recount's 287.
 
     do_advance (act_wiz.cpp) recounts with update_available_practice_sessions, as the login does,
-    so the fraction level * learning / LEA_PRAC_FACTOR drops is the login's. Nothing on the way
+    so the fraction level * learning / 5 drops is the login's. Nothing on the way
     draws a random number.
     """
     implementor = server.login(IMPLEMENTOR.name)

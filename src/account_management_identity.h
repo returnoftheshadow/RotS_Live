@@ -106,7 +106,7 @@ bool clear_account_login_failures(const std::string& root_directory, const std::
 // Begin a forgot-password reset for the account at this address. Malformed addresses, addresses
 // with no account, and repeat requests inside the resend cooldown all return true having written
 // and mailed nothing -- a failed request must never reveal whether an account exists.
-// *code_expires_at is always sent_at + PASSWORD_RESET_WINDOW_SECONDS: a synthetic value derived
+// *code_expires_at is always sent_at + CODE_LIFETIME_SECONDS: a synthetic value derived
 // only from the caller's clock, never from stored state. The caller stamps a visible connection
 // deadline from it, so anything account-dependent here would leak through how long the connection
 // lived. Inside the cooldown the pending code may therefore expire slightly before the deadline.
@@ -169,15 +169,28 @@ bool admin_unblock_account(const std::string& root_directory, const std::string&
 // when non-null.
 bool admin_reset_password(const std::string& root_directory, const std::string& account_name, const std::string& new_password, const std::string& reset_by, long reset_at, AccountData* account, std::string* error_message = nullptr);
 
+// Whether no old player file named after a converted character is left in players/. Such a file
+// would become a character of its own once the account stops listing the name, so the character is
+// neither renamed nor deleted until staff move it away. False, with the reason in *error_message,
+// also when the folder cannot be read.
+bool is_free_of_old_player_files(const std::string& root_directory, const std::string& character_name, std::string* error_message);
+
+// Whether character_name, a converted character, may get new_character_name: no old player file of
+// its own name is left (is_free_of_old_player_files), and no account has the new name. False sets
+// *error_message. Checks nothing that depends on the character's own account.
+bool may_take_new_name(const std::string& root_directory, const std::string& character_name, const std::string& new_character_name, std::string* error_message);
+
 // Stages the character, object, and exploit files for deletion and removes the character
 // from the roster. On success, writes the updated account to *account when non-null.
 // Before the account update commits, failure triggers an attempt to restore staged files.
 // After commit, cleanup failures are logged and deletion still succeeds.
+// Refuses a converted character that is not free of old player files.
 bool admin_delete_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
 // Renames a character the account owns: moves its three account-owned files and rewrites both the
 // `characters` list and the matching `character_links` row. All of it, or none of it -- a failure
-// anywhere restores every file it had already moved and leaves account.json untouched.
+// anywhere restores every file it had already moved and leaves account.json untouched. Refuses
+// whatever may_take_new_name refuses.
 //
 // This exists because rename_char (db.cpp) was written for legacy storage, where deleting the
 // character's file was harmless: the character was simply re-saved under its new name. For an

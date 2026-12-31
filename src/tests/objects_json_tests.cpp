@@ -5,6 +5,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -239,6 +240,73 @@ TEST(ObjectsJson, LegacyBinaryStillRejectsMissingFollowerSentinelAfterFollowerRe
     EXPECT_FALSE(objects_json::legacy_object_save_data_from_binary(bytes, &parsed, &accepted_missing_follower_section, &error_message));
     EXPECT_FALSE(accepted_missing_follower_section);
     EXPECT_NE(error_message.find("Truncated objects data while reading follower record"), std::string::npos);
+}
+
+TEST(ObjectsJson, LegacyShortIdsOverrideTheWideFieldForPlayerAndFollowerObjects)
+{
+    objects_json::ObjectSaveData expected = make_object_save_data();
+    std::string bytes;
+    std::string error;
+    ASSERT_TRUE(objects_json::object_save_data_to_binary(expected, &bytes, &error)) << error;
+
+    // This fixture has no extra version or enchant records. The last follower
+    // object precedes the object sentinel and the final follower sentinel.
+    constexpr size_t tail = sizeof(follower_file_elem) + 2 * sizeof(obj_file_elem);
+    ASSERT_GE(bytes.size(), sizeof(rent_info) + sizeof(obj_file_elem) + tail);
+    const auto replace_short_id = [&](size_t offset, sh_int short_id, int wide_id) {
+        obj_file_elem record {};
+        std::memcpy(&record, bytes.data() + offset, sizeof(record));
+        ASSERT_EQ(wide_id, record.item_number);
+        record.item_number_deprecated = short_id;
+        std::memcpy(bytes.data() + offset, &record, sizeof(record));
+    };
+    ASSERT_NO_FATAL_FAILURE(replace_short_id(sizeof(rent_info), 123, 1200));
+    ASSERT_NO_FATAL_FAILURE(replace_short_id(bytes.size() - tail, 456, 2200));
+    expected.objects.front().item_number = 123;
+    expected.followers.front().objects.front().item_number = 456;
+
+    objects_json::ObjectSaveData strict;
+    ASSERT_TRUE(objects_json::object_save_data_from_binary(bytes, &strict, &error)) << error;
+    expect_object_save_data_equal(expected, strict);
+    objects_json::ObjectSaveData legacy;
+    bool missing = true;
+    ASSERT_TRUE(objects_json::legacy_object_save_data_from_binary(bytes, &legacy, &missing, &error)) << error;
+    EXPECT_FALSE(missing);
+    expect_object_save_data_equal(expected, legacy);
+}
+
+TEST(ObjectsJson, FailedBinaryReadsPreserveThePreviousSaveInBothModes)
+{
+    objects_json::ObjectSaveData previous = make_object_save_data();
+    previous.rent.gold = 777;
+    previous.aliases.clear();
+    previous.followers.clear();
+    std::string bytes;
+    std::string error;
+    ASSERT_TRUE(objects_json::object_save_data_to_binary(make_object_save_data(), &bytes, &error)) << error;
+    const auto reject = [&](const std::string& input, const char* diagnostic) {
+        SCOPED_TRACE(diagnostic);
+        objects_json::ObjectSaveData parsed = previous;
+        error.clear();
+        EXPECT_FALSE(objects_json::object_save_data_from_binary(input, &parsed, &error));
+        EXPECT_NE(std::string::npos, error.find(diagnostic)) << error;
+        expect_object_save_data_equal(previous, parsed);
+        bool missing = true;
+        error.clear();
+        parsed = previous;
+        EXPECT_FALSE(objects_json::legacy_object_save_data_from_binary(input, &parsed, &missing, &error));
+        EXPECT_FALSE(missing);
+        EXPECT_NE(std::string::npos, error.find(diagnostic)) << error;
+        expect_object_save_data_equal(previous, parsed);
+    };
+    reject(bytes + "!", "unexpected trailing bytes");
+    reject(bytes.substr(0, bytes.size() - 1), "Truncated objects data while reading follower record");
+    const std::size_t command = bytes.find("kill orc");
+    ASSERT_NE(std::string::npos, command);
+    const int invalid_length = -1;
+    ASSERT_GE(command, sizeof(invalid_length));
+    std::memcpy(bytes.data() + command - sizeof(invalid_length), &invalid_length, sizeof(invalid_length));
+    reject(bytes, "Alias command length is malformed");
 }
 
 TEST(ObjectsJson, RejectsTruncatedBinaryObjectPayload)
@@ -861,6 +929,75 @@ TEST(ObjectsJson, RejectsAnEnchantItCannotHold)
     objects_json::ObjectSaveData parsed;
     EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed, &error_message));
     EXPECT_NE(error_message.find("frost"), std::string::npos) << error_message;
+}
+
+// One edit to a valid objects file and the whole message its load must fail with.
+struct RefusedEdit {
+    // Text of the valid file to replace, at its last occurrence.
+    std::string original;
+    // What replaces it.
+    std::string replacement;
+    // The complete message, not a fragment of it.
+    std::string message;
+};
+
+TEST(ObjectsJson, ReportsTheWholeMessageOfAFailureInsideANestedRecord)
+{
+    objects_json::ObjectSaveData data = make_object_save_data();
+    data.followers[0].objects[0].enchants.push_back({ ENCHANT_OB, ENCHANT_ALIGN_GOOD, 6 });
+    const std::string valid_json = objects_json::serialize_objects_to_json(data);
+    // The last item in the file is the follower's, so these fail three records deep.
+    const std::vector<RefusedEdit> refused_edits = {
+        { "\"gold\": 500", "\"gold\": true", "Expected integer value." },
+        { "\"weight\": 8", "\"weight\": 2147483648", "Integer value is out of range." },
+        { "\"weight\": 8,", "", "Object record was missing one or more required fields." },
+        { "\"values\": [1, 2, 3, 4, 5]", "\"values\": [1, 2, 3, 4]", "Objects JSON array length did not match the expected size." },
+        { ", \"modifier\": 5", "", "Object affect record was missing one or more required fields." },
+        { "\"amount\": 6, ", "", "Object enchant record was missing one or more required fields." },
+        { "\"type\": \"ob\"", "\"type\": \"frost\"", "Object enchant type 'frost' is not known." },
+        { "\"align\": \"good\"", "\"align\": 1", "Expected string value." },
+        { ", \"command\": \"flee\"", "", "Alias record was missing one or more required fields." },
+        { "\"wimpy\": 12,", "", "Follower record was missing one or more required fields." },
+    };
+
+    for (const RefusedEdit& edit : refused_edits) {
+        SCOPED_TRACE(edit.original + " -> " + edit.replacement);
+        const std::size_t position = valid_json.rfind(edit.original);
+        ASSERT_NE(std::string::npos, position) << "the fixture no longer holds the text this case edits";
+        std::string json = valid_json;
+        json.replace(position, edit.original.size(), edit.replacement);
+
+        objects_json::ObjectSaveData parsed;
+        parsed.rent.gold = 77;
+        std::string error_message;
+        EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed, &error_message));
+        EXPECT_EQ(edit.message, error_message);
+        EXPECT_EQ(77, parsed.rent.gold) << "a refused file must not reach the output";
+        EXPECT_FALSE(objects_json::deserialize_objects_from_json(json, &parsed))
+            << "the message is optional";
+    }
+}
+
+TEST(ObjectsJson, StandaloneRecordParserReportsFailuresAndClearsTheMessageOnSuccess)
+{
+    std::ostringstream output;
+    objects_json::write_object_record_json(output, make_object_record(1200, WEAR_HEAD), "");
+    const std::string json = output.str();
+
+    objects_json::ObjectRecord parsed;
+    std::string error_message = "earlier message";
+    rots::json::JsonReader reader(json);
+    EXPECT_FALSE(objects_json::parse_object_record_json(&reader, nullptr, &error_message));
+    EXPECT_EQ("Object record output parameter must not be null.", error_message);
+
+    ASSERT_TRUE(objects_json::parse_object_record_json(&reader, &parsed, &error_message)) << error_message;
+    EXPECT_EQ("", error_message);
+    EXPECT_EQ(1200, parsed.item_number);
+
+    EXPECT_FALSE(objects_json::parse_object_record_json(&reader, &parsed, &error_message))
+        << "the reader is at the end of the text";
+    EXPECT_EQ("Expected JSON object.", error_message);
+    EXPECT_EQ(1200, parsed.item_number) << "a refused record must not reach the output";
 }
 
 TEST(ObjectsJson, ReadsBothSchemaVersionsAndWritesTheCurrentOne)
