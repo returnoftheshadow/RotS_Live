@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
@@ -35,10 +36,9 @@ private:
     std::condition_variable stop_requested;
     bool stopping = false;
 
-    // What start_countdown() tells the thread: how many more times it looks before it ends the
-    // program, or NO_COUNTDOWN.
-    std::atomic<int> looks_left;
-    std::atomic<int> status { 1 };
+    // What start_countdown() tells the thread: remaining looks and exit status, packed into one
+    // atomic word so both update together (bit layout in pack_state() in crash_watchdog.cpp).
+    std::atomic<std::uint64_t> countdown_state;
 
     // Declared last so it starts after the members it uses.
     std::thread watching_thread;
