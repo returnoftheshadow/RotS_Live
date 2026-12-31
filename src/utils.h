@@ -764,11 +764,6 @@ void set_mental_delay(char_data* ch, int value);
 #define GET_HIDING(ch) ((ch)->specials.hide_value)
 
 #define GET_SPEC(ch) ((IS_NPC(ch) || !(ch)->profs) ? 0 : (ch)->profs->specialization)
-#define SET_SPEC(ch, value)                        \
-    do {                                           \
-        if (!IS_NPC(ch) && (ch)->profs)            \
-            (ch)->profs->specialization = (value); \
-    } while (0)
 
 #define GET_RESISTANCES(ch) ((ch)->specials.resistance)
 #define GET_VULNERABILITIES(ch) ((ch)->specials.vulnerability)

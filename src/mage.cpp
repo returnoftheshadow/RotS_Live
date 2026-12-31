@@ -1300,9 +1300,7 @@ ASPELL(spell_magic_missile)
 }
 
 // Drains victim's combat energy and records it on PS_Cold casters.
-// Bug: casts and dereferences current_spec_info as cold_spec_data* without checking it;
-// reachable after the wizard set command changes specialization without rebuilding spec data
-// (act_wiz.cpp).
+// Bug: casts and dereferences current_spec_info as cold_spec_data* without checking it.
 void apply_chilled_effect(const char_data* caster, char_data* victim)
 {
     int energy_lost = victim->specials.ENERGY / 2 + utils::get_energy_regen(*victim) * 4;
@@ -1316,8 +1314,7 @@ void apply_chilled_effect(const char_data* caster, char_data* victim)
 
 // Deals cold damage to victim and drains energy via apply_chilled_effect() on a failed save.
 // Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
-// checking it; reachable after the wizard set command changes specialization without
-// rebuilding spec data (act_wiz.cpp).
+// checking it.
 // History: history/mage.md#spell-chill-ray-balance-note
 ASPELL(spell_chill_ray)
 {
@@ -1459,8 +1456,7 @@ ASPELL(spell_firebolt)
 // Deals cold damage to a single victim (with PS_Cold chill proc) or casts directionally
 // into an adjacent open room.
 // Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
-// checking it; reachable after the wizard set command changes specialization without
-// rebuilding spec data (act_wiz.cpp).
+// checking it.
 // History: history/mage.md#spell-cone-of-cold-design-note
 ASPELL(spell_cone_of_cold)
 {

@@ -1,6 +1,7 @@
 #include "../account_errors.h"
 #include "../account_management.h"
 #include "../character_json.h"
+#include "../char_utils.h"
 #include "../db.h"
 #include "../exploits_json.h"
 #include "../handler.h"
@@ -34,8 +35,10 @@ ACMD(do_account);
 ACMD(do_advance);
 ACMD(do_return);
 ACMD(do_shutdown);
+ACMD(do_top);
 ACMD(do_whoacct);
 ACMD(do_obj2html);
+ACMD(do_register);
 ACMD(do_wizset);
 ACMD(do_wizstat);
 extern struct player_index_element* player_table;
@@ -1429,6 +1432,189 @@ TEST(ActWiz, WizsetFileRefusesAnUnknownSex)
     EXPECT_EQ(std::string(descriptor.output), "Must be 'male', 'female', or 'neutral'.\n\r");
 
     free_char(implementor);
+}
+
+namespace {
+
+/* Runs `wizset player aragorn specialization <number>` by aragorn, an implementor who starts with
+ * `previous_specialization`. Returns them for the test to check and free. */
+char_data* set_own_specialization(descriptor_data* descriptor, game_types::player_specs previous_specialization, int number)
+{
+    char_data* const implementor = make_account_native_implementor(descriptor, "alpha-admin", "player@example.com", "A-E");
+    utils::set_specialization(*implementor, previous_specialization);
+
+    std::string command = "player aragorn specialization " + std::to_string(number);
+    do_wizset(implementor, command.data(), nullptr, 0, 0);
+    return implementor;
+}
+
+} // namespace
+
+TEST(ActWiz, WizsetSpecializationReplacesTheOldSpecializationsData)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_Fire, game_types::PS_WildFighting);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 7.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_WildFighting);
+    const specialization_data& specialization = implementor->extra_specialization_data;
+    EXPECT_FALSE(specialization.is_mage_spec()) << "the fire data must be gone";
+    // A rush in a fight writes to this data without looking for it first.
+    EXPECT_NE(dynamic_cast<const wild_fighting_data*>(specialization.current_spec_info), nullptr)
+        << "wild fighting needs its own data";
+
+    free_char(implementor);
+}
+
+/* Link-dead, because the save that follows for anyone else works the hit points out again too. */
+TEST(ActWiz, WizsetSpecializationGivesALinkDeadDefenderTheirExtraHitPoints)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_account_native_implementor(&descriptor, "alpha-admin", "player@example.com", "A-E");
+    implementor->constabilities.hit = 100;
+    affect_total(implementor);
+    const int hit_points_before = implementor->abilities.hit;
+    implementor->desc = nullptr;
+
+    char command[] = "player aragorn specialization 14";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_Defender);
+    EXPECT_GT(implementor->abilities.hit, hit_points_before);
+
+    free_char(implementor);
+}
+
+/* An account's character with a number past the last specialization can no longer be saved. */
+TEST(ActWiz, WizsetSpecializationStopsAtTheLastSpecialization)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_None, 100);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 19.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_BattleMage);
+
+    free_char(implementor);
+}
+
+TEST(ActWiz, WizsetSpecializationTakesANegativeNumberAsNone)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char_data* const implementor = set_own_specialization(&descriptor, game_types::PS_Fire, -1);
+
+    EXPECT_EQ(std::string(descriptor.output), "aragorn's specialization set to 0.\n\r");
+    EXPECT_EQ(utils::get_specialization(*implementor), game_types::PS_None);
+    EXPECT_EQ(implementor->extra_specialization_data.current_spec_info, nullptr);
+
+    free_char(implementor);
+}
+
+/* The character `file` mode loads joins the list of mages and leaves it again as it is freed. */
+TEST(ActWiz, WizsetFileSpecializationIsSavedForTheNextLogin)
+{
+    TemporaryDirectory temp_directory;
+    ScopedWorkingDirectory working_directory(temp_directory.path());
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directories("accounts/A-E", error)) << error.message();
+    ASSERT_TRUE(std::filesystem::create_directories("players/A-E", error)) << error.message();
+    const std::string account_directory = rots_tests::plant_account_record_with_unvalidated_email(
+        ".", "alpha-admin", "player@example.com", { "aragorn" });
+    char_file_u stored_character = make_stored_character("aragorn", 12);
+    stored_character.profs.specialization = game_types::PS_Fire;
+    rots_tests::plant_account_character_file(account_directory, stored_character);
+    std::snprintf(player_table[0].ch_file, sizeof(player_table[0].ch_file), "%s",
+        account::account_character_player_path(".", "alpha-admin", "aragorn").c_str());
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_playing_immortal(descriptor, LEVEL_IMPL);
+
+    for (const int specialization : { game_types::PS_WildFighting, game_types::PS_Cold }) {
+        std::string command = "file aragorn specialization " + std::to_string(specialization);
+        do_wizset(implementor, command.data(), nullptr, 0, 0);
+
+        char name[] = "aragorn"; // load_char lowercases it in place
+        char_file_u saved_character {};
+        ASSERT_GE(load_char(name, &saved_character), 0);
+        EXPECT_EQ(saved_character.profs.specialization, specialization);
+    }
+
+    free_char(implementor);
+}
+
+namespace {
+
+using player_command = void (*)(char_data*, char*, waiting_type*, int, int);
+
+/* What an implementor reads from `command` with a race, then straight away with `last_word`, in a
+ * game with no legends to list. The race's heading is what the second call finds in its memory. */
+std::string top_headings_for_human_then(player_command command, const std::string& arguments, const std::string& last_word)
+{
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* const implementor = make_playing_immortal(descriptor, LEVEL_IMPL);
+    std::string human_arguments = arguments + " human";
+    std::string last_arguments = arguments + " " + last_word;
+
+    command(implementor, human_arguments.data(), nullptr, 0, 0);
+    command(implementor, last_arguments.data(), nullptr, 0, 0);
+
+    std::string output = descriptor.output;
+    free_char(implementor);
+    return output;
+}
+
+// Words after `top 5` that pick no race: the two sides, each under both its names, and a word it does not know.
+constexpr const char* WORDS_WITHOUT_A_RACE[] = { "dark", "shadow", "white", "light", "gondolin" };
+
+} // namespace
+
+TEST(ActWiz, TopHeadingNamesNoRaceForASideOrAnUnknownWord)
+{
+    for (const char* const word : WORDS_WITHOUT_A_RACE) {
+        EXPECT_EQ(top_headings_for_human_then(do_top, "5", word), "Top  5 Human Characters\n\rTop  5 Characters\n\r")
+            << "top 5 " << word;
+    }
+}
+
+TEST(ActWiz, RegisterTopHeadingNamesNoRaceForASideOrAnUnknownWord)
+{
+    for (const char* const word : WORDS_WITHOUT_A_RACE) {
+        EXPECT_EQ(top_headings_for_human_then(do_register, "top 5", word), "Top  5 Human Characters\n\rTop  5 Characters\n\r")
+            << "register top 5 " << word;
+    }
 }
 
 TEST(ActWiz, ShutdownStaysOneLevelBelowGreaterGodUnlessADeployLowersIt)
