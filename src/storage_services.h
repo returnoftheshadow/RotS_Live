@@ -5,11 +5,17 @@
 
 #include <optional>
 
+class BanPersistence;
 class BoardPersistence;
+class KillPersistence;
+class MailPersistence;
 
 // Names the storage one running server uses. Each role is borrowed and must outlive the game.
 struct StorageServices {
     BoardPersistence& boards;
+    MailPersistence& mail;
+    KillPersistence& kills;
+    BanPersistence& bans;
 };
 
 // Holds the storage from its one installation on. Installing twice, or asking for the storage

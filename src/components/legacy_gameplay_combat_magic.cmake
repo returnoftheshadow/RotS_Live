@@ -5,6 +5,7 @@ rots_component(
         act_offe.cpp
         battle_mage_handler.cpp
         clerics.cpp
+        current_kill_files.cpp
         damage_meters.cpp
         fight.cpp
         limits.cpp
@@ -19,13 +20,16 @@ rots_component(
         wild_fighting_handler.cpp
     HEADERS
         act_offe.h
+        current_kill_files.h
         damage_meters.h
+        kill_persistence.h
         limits.h
         pkill.h
         profs.h
         spells.h
         warrior_spec_handlers.h
     TEST_SOURCES
+        tests/kill_persistence_tests.cpp
         tests/legacy_pkill_tests.cpp
         tests/resistance_tests.cpp
         tests/resist_item_slot_tests.cpp

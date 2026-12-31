@@ -37,6 +37,7 @@ namespace {
 
 using rots_tests::ScopedBoardRedirect;
 using rots_tests::ScopedGlobal;
+using rots_tests::services_with_boards;
 namespace codec = rots::staff_codecs;
 
 // Stands in for a board's file, so that a write, a reset or a deletion shows.
@@ -520,9 +521,9 @@ TEST_F(InstalledStorageDeathTest, ASecondInstallationEndsTheProcess)
     EXPECT_EXIT(
         {
             InstalledStorage installed;
-            installed.install({ first_boards });
+            installed.install(services_with_boards(first_boards));
             std::fprintf(stderr, "installed once\n");
-            installed.install({ second_boards });
+            installed.install(services_with_boards(second_boards));
         },
         testing::ExitedWithCode(MISTAKE_STATUS),
         "installed once\n.* :: SYSERR: install_storage: the storage is already installed\\.\n");
@@ -540,7 +541,7 @@ TEST_F(InstalledStorageDeathTest, UseBeforeTheInstallationEndsTheProcess)
 
 TEST_F(InstalledStorageDeathTest, TheProcessStorageIsAlreadyInstalledAndCannotBeReplaced)
 {
-    EXPECT_EXIT(install_storage({ second_boards }), testing::ExitedWithCode(MISTAKE_STATUS),
+    EXPECT_EXIT(install_storage(services_with_boards(second_boards)), testing::ExitedWithCode(MISTAKE_STATUS),
         " :: SYSERR: install_storage: the storage is already installed\\.\n");
     EXPECT_EQ(&storage().boards, &rots_tests::forwarding_storage().services().boards);
 }
@@ -551,10 +552,10 @@ TEST(InstalledStorage, KeepsACopyThatOutlivesTheInstalledValue)
     BoardRecorder other_boards;
     InstalledStorage installed;
     std::optional<StorageServices> services;
-    services.emplace(StorageServices { installed_boards });
+    services.emplace(services_with_boards(installed_boards));
     installed.install(*services);
     // The same memory now names another storage, which only a borrowed value would notice.
-    services.emplace(StorageServices { other_boards });
+    services.emplace(services_with_boards(other_boards));
     EXPECT_EQ(&installed.get().boards, &installed_boards);
 }
 

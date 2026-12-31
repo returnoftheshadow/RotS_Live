@@ -14,6 +14,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The server declares these at its call sites.
@@ -107,6 +108,23 @@ TEST_F(LegacyBan, MissingFileReportsAnOpenErrorWithoutCreatingIt)
     std::error_code error;
     EXPECT_FALSE(std::filesystem::exists(BAN_FILE, error));
     EXPECT_FALSE(error) << error.message();
+}
+
+TEST_F(LegacyBan, AMissingFileEmptiesTheListWithoutTouchingTheOldEntry)
+{
+    ban_list_element old_entry { "Caro", ".net", BAN_NEW, 111, nullptr };
+    ban_list = &old_entry;
+    testing::internal::CaptureStderr();
+    load_banned();
+    testing::internal::GetCapturedStderr();
+    // The fixture frees whatever is left in the list, and this entry is not on the heap.
+    const ban_list_element* const loaded = std::exchange(ban_list, nullptr);
+    EXPECT_EQ(loaded, nullptr);
+    EXPECT_STREQ(old_entry.name, "Caro");
+    EXPECT_STREQ(old_entry.site, ".net");
+    EXPECT_EQ(old_entry.type, BAN_NEW);
+    EXPECT_EQ(old_entry.date, 111);
+    EXPECT_EQ(old_entry.next, nullptr);
 }
 
 TEST_F(LegacyBan, EmptyFileLoadsAndSavesAnEmptyList)

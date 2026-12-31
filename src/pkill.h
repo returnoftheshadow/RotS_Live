@@ -22,7 +22,24 @@ typedef struct {
     int victim_points;
 } PKILL;
 
-// Loads PKILL_FILE, rebuilds player warpoints and rankings, and prunes expired records.
+// Every recorded kill in memory, oldest first, and their number. For the code that stores kills;
+// other callers use pkill_get_all().
+extern PKILL* pkill_tab;
+extern int pkill_tab_len;
+
+// Makes room for n more records at the end of pkill_tab, and raises pkill_tab_len by n.
+void __pkill_extend_tab(int n);
+
+// Copies every field of src into dest.
+void pkill_copy(PKILL* dest, const PKILL* src);
+
+// Returns 1 if the kill is too old to count, 0 otherwise. Logs the check.
+int pkill_expired(const PKILL* p);
+
+// Returns the idnum to store for a record's killer or victim, or -1 if the reference names nobody.
+long pkill_reference_idnum(int reference);
+
+// Loads the recorded kills, rebuilds player warpoints and rankings, and prunes expired records.
 void boot_pkills();
 // Records a player kill, updates rankings, and persists it for a mortal PC death.
 void pkill_create(const struct char_data*);

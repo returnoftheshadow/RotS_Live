@@ -39,8 +39,8 @@ inline constexpr int NAME_SIZE = 15;
 // History: history/mail.md#block-size-sizing-note
 inline constexpr int BLOCK_SIZE = 100;
 
-// Initializes the mail system from disk at boot (creating an empty mail file if missing).
-// Returns 1 on success, or 0 if the mail file is corrupt and mail should be disabled.
+// Finds the waiting letters at boot.
+// Returns 1 on success, or 0 if the record is corrupt and mail should be disabled.
 int scan_file(void);
 
 // Returns 1 if recipient (case-insensitive) has at least one queued message, or 0 otherwise.

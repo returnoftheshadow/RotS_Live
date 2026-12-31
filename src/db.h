@@ -359,7 +359,7 @@ inline constexpr int BAN_ALL = 3; // block all connections from site
 
 // Maximum length (excluding NUL) of a banned host/site pattern.
 inline constexpr int BANNED_SITE_LENGTH = 50;
-// Linked-list node for a banned host/site entry loaded from BAN_FILE.
+// Linked-list node for a banned host/site entry.
 struct ban_list_element {
     char name[MAX_NAME_LENGTH + 1]; // immortal who added the ban
     char site[BANNED_SITE_LENGTH + 1]; // banned hostname or IP pattern
