@@ -53,7 +53,7 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, reading `name.level.race.id.time.flags`, names every system can store | Yes |
+| `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, account and unclaimed paths (`game_player_paths.h`), `owned_asset_path`, pending delete/rename markers, reading `name.level.race.id.time.flags`, names every system can store | Yes |
 | `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records, and the `Result` and `CodecError` their codecs return | Types |
 | `persistence_codec` | Decides how accounts, characters and their belongings become JSON files and back without losing what the file already held. | Account, character, gear, vault, exploit and claim codecs (`player_codec.h`), the saved names of flags and colour slots (`saved_names.h`) | Offline |
 | `legacy_player_codec` | Decides how old player files are read and what can be rescued from damaged ones. | Version 1 text saves, binary object and exploit saves, legacy passwords, the player ID in a damaged save | Offline |

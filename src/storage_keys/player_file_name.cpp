@@ -11,6 +11,7 @@ namespace rots::storage_keys {
 namespace {
     constexpr std::size_t FIELD_COUNT = 5; // Fields after the name.
     constexpr std::size_t ID_FIELD = 2; // Position of the ID among them.
+    constexpr std::size_t SAVED_AT_FIELD = 3; // Position of the save time among them.
 
     // Reads the ID field into out_name.
     void read_id(std::string_view field, LegacyPlayerFileName& out_name)
@@ -21,6 +22,19 @@ namespace {
         out_name.id_overflowed = parsed.ec == std::errc::result_out_of_range;
         if (parsed.ec == std::errc() && parsed.ptr == end) {
             out_name.indexed_id = id;
+        }
+    }
+
+    // Reads the save time field into out_name.
+    void read_saved_at(std::string_view field, LegacyPlayerFileName& out_name)
+    {
+        const char* const begin = field.data();
+        const std::size_t length = field.size();
+        const char* const end = begin + length;
+        std::int64_t saved_at = 0;
+        const std::from_chars_result parsed = std::from_chars(begin, end, saved_at);
+        if (parsed.ec == std::errc() && parsed.ptr == end) {
+            out_name.saved_at = saved_at;
         }
     }
 } // namespace
@@ -55,6 +69,8 @@ std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file
         has_other_text = has_other_text || !all_digits;
         if (index == ID_FIELD) {
             read_id(field, result);
+        } else if (index == SAVED_AT_FIELD && all_digits) {
+            read_saved_at(field, result);
         }
 
         if (!is_last) {

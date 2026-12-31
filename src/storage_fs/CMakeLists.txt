@@ -13,7 +13,6 @@ rots_leaf(storage_fs
     SOURCES
         world_files.cpp
         player_files.cpp
-        game_player_paths.cpp
         player_import_plan.cpp
         player_roster.cpp
         player_migration.cpp
@@ -36,5 +35,5 @@ rots_leaf(storage_fs
 )
 
 if(TARGET rots_storage_fs_test_objects)
-    target_link_libraries(rots_storage_fs_test_objects PRIVATE RotS::persistence_codec)
+    target_link_libraries(rots_storage_fs_test_objects PRIVATE RotS::persistence_codec RotS::storage_keys)
 endif()

@@ -2,6 +2,7 @@
 #define ACCOUNT_INTERRUPTED_CHANGES_H
 
 #include "account_management_types.h"
+#include "rots/storage_keys/player_paths.h"
 
 #include <string>
 #include <vector>
@@ -12,8 +13,7 @@
 // decides: a change it does not hold is undone, and one it holds is finished.
 namespace account {
 
-// Added to the name of each file of a character that is being deleted.
-inline constexpr const char* DELETE_PENDING_SUFFIX = ".delete-pending";
+using rots::storage_keys::DELETE_PENDING_SUFFIX;
 
 // What was done about one interrupted change, for staff to read.
 struct SettledChange {

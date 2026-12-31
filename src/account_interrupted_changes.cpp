@@ -22,10 +22,6 @@ namespace {
 
     namespace fs = std::filesystem;
 
-    // The file in an account's folder that names a rename in progress: the old name on its first
-    // line and the new one on its second.
-    constexpr const char* RENAME_RECORD_FILE = "character-rename.pending";
-
     // Ends the report about a change whose files cannot be found safely.
     constexpr const char* UNSAFE_PATHS = ", and the account's record names files outside its folder. Correct account.json, then start again.";
 
@@ -51,7 +47,8 @@ namespace {
 
     fs::path rename_record_path(const std::string& root_directory, const AccountData& account)
     {
-        return fs::path(account_record_directory(root_directory, account)) / RENAME_RECORD_FILE;
+        const std::string directory = account_record_directory(root_directory, account);
+        return fs::path(directory) / rots::storage_keys::RENAME_RECORD_FILE;
     }
 
     bool is_file(const std::string& path)

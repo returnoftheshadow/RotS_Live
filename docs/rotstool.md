@@ -611,11 +611,21 @@ names them and names the newest account backup, if there is one:
 - `<name>.character.json.delete-pending`, and the same for `objects`, `exploits` and
   `migration`, in the account's folder. The message leaves out the folder, because it is an
   email address. Find it with `find <dir>/accounts -name '<name>.*.delete-pending'`. The game
-  uses the first three names too while it deletes a character.
+  uses the first three names too while it deletes a character;
+- `character-rename.pending` in an account's folder: an interrupted character rename recorded
+  by the game, holding the old character name on line 1 and the new character name on line 2.
+  The message leaves out the folder, because it is an email address. Find it with
+  `find <dir>/accounts -name 'character-rename.pending'`. A restore refuses when the record
+  names the character being restored (as either the old or new name) or cannot be read; an
+  unrelated readable rename does not block the restore.
 
 Keep the game stopped until you have finished, and copy the `lib` directory before you start. A
-starting server settles `.delete-pending` files itself: it puts them back when the account still
-lists the character, and deletes them when it does not. Delete each
+starting server settles `.delete-pending` files and `character-rename.pending` itself: it puts
+`.delete-pending` files back when the account still lists the character and deletes them when
+it does not, and undoes or finishes an interrupted rename according to which name `account.json`
+lists. To settle `character-rename.pending` by hand instead, inspect `account.json` in the
+same folder, move the character's files back to the name it lists, and remove
+`character-rename.pending`. Delete each
 `.restore-pending` file, because the bundle still holds the whole one. Then look at the
 `characters` in the account's `account.json`, and pick the case that fits.
 

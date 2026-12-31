@@ -1,14 +1,14 @@
-#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/game_player_paths.h"
 #include "rots/storage_keys/player_paths.h"
 #include <cstddef>
 
-namespace rots::storage_fs {
+namespace rots::storage_keys {
 
 std::string filed_path(std::string_view root, std::string_view name, std::string_view extension)
 {
     std::string path(root);
     path += '/';
-    path += storage_keys::player_folder(name);
+    path += player_folder(name);
     path += '/';
     path += name;
     path += extension;
@@ -40,4 +40,4 @@ bool owned_asset_path(std::string_view path, std::string_view file)
     return path == file;
 }
 
-} // namespace rots::storage_fs
+} // namespace rots::storage_keys

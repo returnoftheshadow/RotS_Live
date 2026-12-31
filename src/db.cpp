@@ -945,11 +945,14 @@ int read_filename_field(int pos, char* field, const char* fname)
 // Orders the old player files of one character from the least to the most trusted: any other file
 // whose name starts with the character's, a file without version numbers, then the versions
 // (<name>.<level>.<race>.<player ID>.<time>.<flags>) by the time they were saved.
-static std::pair<int, long> old_file_rank(const std::string& file_name, const std::string& character_name)
+static std::pair<int, std::int64_t> old_file_rank(std::string_view file_name, std::string_view character_name)
 {
     if (rots::storage_keys::is_saved_version(file_name, character_name)) {
-        const std::size_t time_dot = file_name.rfind('.', file_name.rfind('.') - 1);
-        return { 2, std::strtol(file_name.c_str() + time_dot + 1, nullptr, 10) };
+        const std::optional<rots::storage_keys::LegacyPlayerFileName> parsed
+            = rots::storage_keys::parse_player_file_name(file_name);
+        if (parsed) {
+            return { 2, parsed->saved_at };
+        }
     }
     return { file_name == character_name ? 1 : 0, 0 };
 }

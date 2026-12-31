@@ -1376,6 +1376,34 @@ TEST_F(LeftoverFilesAtBoot, OfTwoOldFilesTheNewerIsUsed)
     }
 }
 
+TEST_F(LeftoverFilesAtBoot, OfTwoOldFilesPast2038TheNewerIsUsed)
+{
+    const std::string older_file = "players/A-E/aragorn.30.2.333.2100000000.0";
+    const std::string newer_file = "players/A-E/aragorn.20.2.333.2200000000.0";
+    for (const bool older_first : { true, false }) {
+        SCOPED_TRACE(older_first);
+        std::error_code remove_error;
+        std::filesystem::remove(older_file, remove_error);
+        std::filesystem::remove(newer_file, remove_error);
+        std::string first_file = newer_file;
+        std::string second_file = older_file;
+        if (older_first) {
+            first_file = older_file;
+            second_file = newer_file;
+        }
+        write_file(first_file, "first");
+        write_file(second_file, "second");
+        const ScopedPlayerTableReset empty_index;
+        account_errors::clear();
+
+        build_directory("players/A-E/");
+
+        ASSERT_EQ(top_of_p_table, 0);
+        EXPECT_EQ(player_table[0].ch_file, newer_file);
+        EXPECT_EQ(player_table[0].level, 20);
+    }
+}
+
 TEST_F(LeftoverFilesAtBoot, ARefusedDeletionKeepsAnEarlierCharactersArchive)
 {
     build_player_index();

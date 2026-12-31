@@ -58,8 +58,10 @@ std::string resolved_object_path(const AccountData& account, const std::string& 
 // stored path is not checked: call validate_account_owned_exploits_path first.
 std::string resolved_exploits_path(const AccountData& account, const std::string& root_directory, const std::string& character_name);
 
-// Returns object_path if it is a safe relative path (no leading '/', '\\', or empty/'.'/'..'
-// segments) whose basename matches expected_basename; otherwise returns "".
+// Returns object_path if it is a safe relative path (no leading '/', no '\\' or ':' in any
+// folder segment, and no empty/'.'/'..' segments) whose basename matches expected_basename
+// (expected_basename must be non-empty, not '.' or '..', and contain no '/', '\\', or ':');
+// otherwise returns "".
 std::string safe_relative_object_path_or_empty(const std::string& object_path, const std::string& expected_basename);
 
 // Verifies that character_name's stored object_path (if set) passes safe relative validation.
