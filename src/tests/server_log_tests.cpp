@@ -611,14 +611,42 @@ TEST_F(ServerLogTest, FinishInSignalHandlerClearsWriteTimer)
     EXPECT_EQ(written, "after signal\n");
 }
 
+// ::testing::KilledBySignal is unavailable on Windows.
+#ifndef _WIN32
+// Tests non-abort() SIGABRT delivery (such as kill -ABRT) so the test confirms handle_abort()
+// terminates with SIGABRT instead of returning to _Exit(HUNG_STATUS).
 TEST_F(ServerLogTest, AnAbortWithAStalledLogStillTerminates)
 {
+    constexpr std::chrono::seconds STALLED_WRITE(60);
+    constexpr std::chrono::seconds STALL_TIMEOUT(30);
     const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
-    EXPECT_DEATH(
+    EXPECT_EXIT(
         {
-            log_a_last_line(std::chrono::seconds(60));
-            std::abort();
+            log_a_last_line(STALLED_WRITE);
+            std::raise(SIGABRT);
+            std::_Exit(HUNG_STATUS);
         },
-        "");
-    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(30));
+        ::testing::KilledBySignal(SIGABRT), "");
+    const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - started;
+    const std::chrono::milliseconds elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    EXPECT_LT(elapsed_ms, STALL_TIMEOUT) << "elapsed_ms=" << elapsed_ms.count();
+}
+#endif
+
+// Verifies stop_log_at_exit() forfeits exit(0)'s status after a crash handler gave up, rather than hanging.
+TEST_F(ServerLogTest, ExitingAfterGivingUpOnAStalledLogExitsWithFailure)
+{
+    constexpr std::chrono::seconds STALLED_WRITE(60);
+    constexpr std::chrono::seconds STALL_TIMEOUT(30);
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    EXPECT_EXIT(
+        {
+            log_a_last_line(STALLED_WRITE);
+            finish_background_log_in_signal_handler(SHORT_LIMIT);
+            std::exit(0);
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "");
+    const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - started;
+    const std::chrono::milliseconds elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    EXPECT_LT(elapsed_ms, STALL_TIMEOUT) << "elapsed_ms=" << elapsed_ms.count();
 }

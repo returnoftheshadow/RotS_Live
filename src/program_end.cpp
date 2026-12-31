@@ -42,7 +42,7 @@ void handle_abort(int)
 void stop_log_at_exit()
 {
     if (!stop_background_log()) {
-        // Skip logging and exit immediately rather than waiting on a stalled log thread.
+        // atexit cannot read the original status (e.g., exit(0)); _Exit(EXIT_FAILURE) avoids hanging (see stop_background_log() for STOP_LIMIT).
         std::_Exit(EXIT_FAILURE);
     }
 }
