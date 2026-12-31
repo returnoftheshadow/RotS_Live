@@ -1927,7 +1927,7 @@ char* extra_bits[] = { "GLOW", "HUM", "DARK", "BREAKABLE", "EVIL", "INVISIBLE", 
 
 // const
 char* room_bits[] = { "DARK", "DEATH", "NO_MOB", "INDOORS", "NORIDE", "*PERM*",
-    "SHADOWY", "NO_MAGIC", "TUNNEL", "PRIVATE", "GODROOM", "",
+    "SHADOWY", "NO_BLINK", "TUNNEL", "PRIVATE", "GODROOM", "",
     "WATER", "POISON", "SECURITY", "PEACE", "NO_TELEPORT", "HIDE_VNUM",
     "\n" };
 char num_of_sector_types = 13;
@@ -1955,7 +1955,8 @@ char* exit_bits[] = { "DOOR", "CLOSED", "LOCKED", "NOFLEE", "LOCKED", "NOPICK",
 //     "\n"
 //  };
 
-// const
+// const. The AFF_ statuses by number (structs.h); unsuitable_status.h lists those builders should not
+// set, and must be updated with this.
 char* affected_bits[] = { "SENSE",
     "INFRA",
     "SNEAK",

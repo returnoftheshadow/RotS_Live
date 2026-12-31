@@ -47,7 +47,7 @@ int _parse_name(const char* argument, char* name);
 [[nodiscard]] bool introduce_char(struct descriptor_data* d);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 int create_entry(const char* name);
-void save_player(struct char_data* ch, int load_room, int index_pos);
+bool save_player(struct char_data* ch, int load_room, int index_pos);
 int process_input(struct descriptor_data* t);
 int get_from_q(struct txt_q* queue, char* dest);
 void check_state_deadlines(time_t now);
@@ -481,7 +481,7 @@ SnoopReplayResult snoop_replay_after_secret_input_state(int secret_connection_st
     std::string queued_secret_input;
     write_and_process_snooped_input(&victim_descriptor, socket, secret_input, &queued_secret_input);
 
-    victim_descriptor.connected = CON_DELCNF2;
+    victim_descriptor.connected = CON_PLYNG;
     reset_descriptor_output(&snooper_descriptor);
 
     std::string replayed_input;

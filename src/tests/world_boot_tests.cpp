@@ -122,7 +122,8 @@ void add_references()
         "#1102 two\nMbad!\n#99999\n");
     write_bytes("world/scr/11.scr",
         "#1100 quay~\nNotes~\n39 7 1105 1 2 3 4 5\nload~\n"
-        "50 8 1 6 1999 0 0 0\nbroken~\n999 0 0 0 0 0 0\n#99999\n");
+        "50 8 1 6 1999 0 0 0\nbroken~\n32 9 1998 0 0 0 0 0\nhello~\n"
+        "40 10 102 0 0 0 0 0\ngo~\n81 11 1997 0 0 0 0 0\ncue~\n999 0 0 0 0 0 0\n#99999\n");
     write_bytes("world/wld/11.wld",
         "#1101\nDock~\nText~\n99 4 2 7\nD0\nGate~\ndoor~\n1 1106 1102 3\n"
         "D1\n~\n~\n0 -1 1999 0\nE\nfirst~\none~\nE\nlast~\ntwo~\nF\n8 9 10 11\nS\n"
@@ -612,7 +613,9 @@ void check_references()
         "ZONE ERROR: zone #11, command 7 (K): object vnum 1997 not found",
         "ZONE ERROR: zone #11, command 9 (O): room vnum 65535 not found - command disabled",
         "SCRIPT ERROR: script #1100, line 8 (change exit to): direction 6 is not 0-5",
-        "SCRIPT ERROR: script #1100, line 8 (change exit to): room vnum 1999 not found"
+        "SCRIPT ERROR: script #1100, line 8 (change exit to): room vnum 1 not found",
+        "SCRIPT ERROR: script #1100, line 8 (change exit to): room vnum 1999 not found",
+        "SCRIPT ERROR: script #1100, line 9 (send to room): room vnum 1998 not found"
     };
     auto diagnostic = std::find(compiled.messages.begin(), compiled.messages.end(),
         "Room 1999 does not exist in database");
@@ -627,7 +630,13 @@ void check_references()
         cursor = found + std::strlen(message);
         EXPECT_EQ('\n', log[cursor]);
     }
-    EXPECT_EQ(std::string::npos, log.find("SCRIPT ERROR: script #1100, line 7"));
+    // The mob loaded on line 7 exists, 102 on line 10 is ch1.room, and line 11 names no vnum.
+    for (const char* sound_line : { "script #1100, line 7", "script #1100, line 10", "script #1100, line 11" }) {
+        EXPECT_EQ(std::string::npos, log.find(sound_line)) << sound_line;
+        for (const std::string& message : compiled.messages) {
+            EXPECT_EQ(std::string::npos, message.find(sound_line)) << message;
+        }
+    }
     ASSERT_EQ(2, num_of_programs);
     EXPECT_STREQ("0000000001099999099999\140a b\140", mobile_program[1]);
     EXPECT_STREQ("Mark not found:Mbad!\n\r", mobile_program[2]);
@@ -880,6 +889,7 @@ void check_writers()
         "#11 Quayside~\n~\n~\n41 27 0\n? 0 0 0 \n1199 \n0 \n0\n"
         "= 2 rooms | more\n*  0 old keeper\nS\n"
         "#1100 Quay+-~\n~\n39 7 1105 1 2 3 4 5\n load~\n50 8 1 6 1999 0 0 0\n broken~\n"
+        "32 9 1998 0 0 0 0 0\n hello~\n40 10 102 0 0 0 0 0\n go~\n81 11 1997 0 0 0 0 0\n cue~\n"
         "999 0 0 0 0 0 0\n",
         read_bytes("records"));
 

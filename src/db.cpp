@@ -38,6 +38,7 @@
 #include "account_cache.h"
 #include "account_index.h"
 #include "account_errors.h"
+#include "account_interrupted_changes.h"
 #include "account_management.h"
 #include "account_ppc.h"
 #include "big_brother.h"
@@ -644,11 +645,37 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     return found;
 }
 
-// Adds an account-native character to player_table; exits on duplicate/error.
-void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path)
+// Tells staff that an old player file has the name of a character kept in account storage. A server
+// stopped while linking the character leaves one, and so does a file copied back by hand.
+void report_old_player_file(const player_index_element& old_file, const char_file_u& stored_character,
+    const std::string& account_name)
 {
-    if (find_player_table_index_by_name(stored_character.name) >= 0)
-        fail_duplicate_player_index_entry(stored_character.name, "legacy player index", character_path.c_str());
+    std::string reason = "Old player file '" + std::string(old_file.ch_file) + "' ";
+    if (old_file.idnum == stored_character.specials2.idnum) {
+        reason += "is a second copy of this character.";
+    } else {
+        reason += "has player ID " + std::to_string(old_file.idnum) + ", not "
+            + std::to_string(stored_character.specials2.idnum) + ": it may be someone else's character.";
+    }
+    reason += " The account's copy is used. Check the old file, then move it out of players/.";
+    account_errors::record(account_errors::Source::Boot, account_name, stored_character.name, reason);
+}
+
+// Adds an account-native character to player_table, in place of an old player file of the same
+// name, which stays on disk. Exits on error, and when two accounts have the character.
+void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path,
+    const std::string& account_name)
+{
+    const int listed_index = find_player_table_index_by_name(stored_character.name);
+    if (listed_index >= 0) {
+        const player_index_element& listed = player_table[listed_index];
+        if (ascii::ends_with(listed.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+            // The paths are left out of the log, because they hold email addresses.
+            const std::string this_account = "account '" + account_name + "'";
+            fail_duplicate_player_index_entry(stored_character.name, "an earlier account", this_account.c_str());
+        }
+        report_old_player_file(listed, stored_character, account_name);
+    }
 
     char_file_u indexed_character = stored_character;
     std::string error_message;
@@ -730,6 +757,12 @@ namespace {
         if (!record.directory_layout)
             return;
 
+        // Before the characters are read: this puts back the files they are read from.
+        for (const account::SettledChange& change : account::settle_interrupted_changes(".", record.account)) {
+            account_errors::record(account_errors::Source::Boot, record.account.account_name,
+                change.character_name, change.description);
+        }
+
         static const std::string account_json_suffix = "/account.json";
         const std::string account_directory = record.record_path.substr(
             0, record.record_path.size() - account_json_suffix.size());
@@ -771,7 +804,7 @@ namespace {
             }
 
             use_listed_name(stored_character, character_name);
-            populate_player_index_entry_from_store(stored_character, character_path);
+            populate_player_index_entry_from_store(stored_character, character_path, record.account.account_name);
         }
     }
 
@@ -904,7 +937,29 @@ int read_filename_field(int pos, char* field, const char* fname)
     return pos;
 }
 
-// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames.
+// Orders the old player files of one character from the least to the most trusted: any other file
+// whose name starts with the character's, a file without version numbers, then the versions
+// (<name>.<level>.<race>.<player ID>.<time>.<flags>) by the time they were saved.
+static std::pair<int, long> old_file_rank(const std::string& file_name, const std::string& character_name)
+{
+    if (rots::storage_keys::is_saved_version(file_name, character_name)) {
+        const std::size_t time_dot = file_name.rfind('.', file_name.rfind('.') - 1);
+        return { 2, std::strtol(file_name.c_str() + time_dot + 1, nullptr, 10) };
+    }
+    return { file_name == character_name ? 1 : 0, 0 };
+}
+
+// Tells staff that the boot found two old player files of one name and reads only used_file.
+static void report_second_old_player_file(const std::string& character_name, const std::string& used_file,
+    const std::string& unused_file)
+{
+    account_errors::record(account_errors::Source::Boot, "", character_name,
+        "Two old player files have this name. '" + used_file + "' is used. Check '" + unused_file
+            + "', then move it out of players/.");
+}
+
+// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames. Of
+// two files with one name, the newer one is used (old_file_rank).
 void build_directory(const char* TheDir)
 {
     DIR* dp;
@@ -932,30 +987,39 @@ void build_directory(const char* TheDir)
             dentry = readdir(dp);
             continue;
         }
-        if (find_player_table_index_by_name(tmpch) >= 0)
-            fail_duplicate_player_index_entry(tmpch, "legacy player index", dentry->d_name);
-        create_entry(tmpch);
+        const int listed_index = find_player_table_index_by_name(tmpch);
+        if (listed_index >= 0) {
+            const std::string found_file = dentry->d_name;
+            const std::string listed_file = std::filesystem::path(player_table[listed_index].ch_file).filename().string();
+            if (old_file_rank(found_file, tmpch) <= old_file_rank(listed_file, tmpch)) {
+                report_second_old_player_file(tmpch, listed_file, found_file);
+                dentry = readdir(dp);
+                continue;
+            }
+            report_second_old_player_file(tmpch, found_file, listed_file);
+        }
+        const int entry_index = listed_index >= 0 ? listed_index : create_entry(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].level = atoi(tmpch);
+        player_table[entry_index].level = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].race = atoi(tmpch);
+        player_table[entry_index].race = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].idnum = atoi(tmpch);
+        player_table[entry_index].idnum = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].log_time = atoi(tmpch);
+        player_table[entry_index].log_time = atoi(tmpch);
 
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
-        player_table[top_of_p_table].flags = atoi(tmpch);
+        player_table[entry_index].flags = atoi(tmpch);
 
         // Bug: unchecked sprintf into ch_file[160].
-        sprintf(player_table[top_of_p_table].ch_file, "%s%s", TheDir,
+        sprintf(player_table[entry_index].ch_file, "%s%s", TheDir,
             dentry->d_name);
 
-        top_idnum = MAX(top_idnum, player_table[top_of_p_table].idnum);
+        top_idnum = MAX(top_idnum, player_table[entry_index].idnum);
 
         dentry = readdir(dp);
     } // while (dentry)
@@ -1005,6 +1069,21 @@ static bool archive_character_file_copy(const char* source_path, const char* nam
     return copied;
 }
 
+bool may_delete_player_character(int index)
+{
+    const player_index_element& entry = player_table[index];
+    if (!ascii::ends_with(entry.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+        return true;
+    }
+
+    std::string error_message;
+    if (account::is_free_of_old_player_files(".", entry.name, &error_message)) {
+        return true;
+    }
+    vmudlog(BRF, "%s is not deleted: %s", entry.name, error_message.c_str());
+    return false;
+}
+
 // See db.h for contract. Archives to players/ZZZ before unlinking account-linked characters,
 // returning false without changes if ownership cannot be resolved or archiving/unlinking fails.
 bool delete_player_character_by_index(int index)
@@ -1012,6 +1091,8 @@ bool delete_player_character_by_index(int index)
     if (index < 0 || index > top_of_p_table)
         return false;
     if (player_table[index].name == nullptr || player_table[index].name[0] == '\0')
+        return false;
+    if (!may_delete_player_character(index))
         return false;
 
     char character_name[MAX_NAME_LENGTH + 1];
@@ -3354,8 +3435,8 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
 }
 
 // Serializes ch to players/temp and atomically renames it to its versioned legacy player path.
-
-void save_player(struct char_data* ch, int load_room, int index_pos)
+// Returns false when it could not, leaving the last save as it was.
+bool save_player(struct char_data* ch, int load_room, int index_pos)
 {
     char name[255];
     char* tmpchar;
@@ -3371,7 +3452,7 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     // If serialization fails, do NOT finalize: a failed finalize must never destroy the
     // live file. Leave the existing save intact and retry next cycle.
     if (!write_player_text(ch, load_room, "players/temp")) {
-        return;
+        return false;
     }
 
     char versioned[120];
@@ -3387,14 +3468,16 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     if (dirslash) {
         *dirslash = '\0';
     }
-    if (finalize_player_file_rename("players/temp", dirpath, name, versioned)) {
-        sprintf((player_table + index_pos)->ch_file, "%s", versioned);
-    } else {
+    if (!finalize_player_file_rename("players/temp", dirpath, name, versioned)) {
         log("save_player: could not finalize player file.");
+        return false;
     }
+
+    sprintf((player_table + index_pos)->ch_file, "%s", versioned);
+    return true;
 }
 
-void save_char(struct char_data* ch, int load_room, int notify_char)
+bool save_char(struct char_data* ch, int load_room, int notify_char)
 {
     int tmp;
     char_file_u chd {};
@@ -3402,7 +3485,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
     if (IS_NPC(ch) || (!ch->desc)) {
         sprintf(buf, "save_char: (%s) zero desc or is_npc\n", GET_NAME(ch));
         log(buf);
-        return;
+        return false;
     }
 
     /* if load_room isn't anywhere, but they are somewhere, we'll set
@@ -3429,7 +3512,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
         sprintf(buf, "save_char: could not find player %s: Not saving.\n",
             ch->player.name);
         log(buf);
-        return;
+        return false;
     }
 
     (player_table + tmp)->log_time = time(0);
@@ -3453,7 +3536,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
                 GET_NAME(ch), owner_account_name.c_str(), account_directory.c_str());
             log(buf);
             mudlog(buf, BRF, LEVEL_IMMORT, TRUE);
-            return;
+            return false;
         }
 
         bool wrote_account_character_file = false;
@@ -3491,15 +3574,19 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
             }
         }
         ppc_store_character_to_account(owner_account_name, ch);
-    } else if (account_native_player_entry) {
+        return wrote_account_character_file;
+    }
+
+    if (account_native_player_entry) {
         if (account_error.empty())
             sprintf(buf, "save_char: refusing legacy fallback for account-native character %s because linked ownership could not be resolved", GET_NAME(ch));
         else
             sprintf(buf, "save_char: refusing legacy fallback for account-native character %s: %s", GET_NAME(ch), account_error.c_str());
         log(buf);
-    } else {
-        save_player(ch, load_room, tmp); // New save into individual files
+        return false;
     }
+
+    return save_player(ch, load_room, tmp); // New save into individual files
 }
 
 /************************************************************************
@@ -5064,6 +5151,14 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
             plan->old_name.c_str());
         log(buf);
         set_rename_error(error_message, "the character is in account storage but no account claims it.");
+        return false;
+    }
+
+    // Asked again when the files move; asked here so that a refusal comes before any trace of it.
+    if (!account::may_take_new_name(".", plan->old_name, newname, &account_error)) {
+        sprintf(buf, "rename_char: refusing to rename %s to %s: %s", plan->old_name.c_str(), newname, account_error.c_str());
+        log(buf);
+        set_rename_error(error_message, account_error);
         return false;
     }
 

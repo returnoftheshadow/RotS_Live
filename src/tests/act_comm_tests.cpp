@@ -23,6 +23,7 @@
 
 ACMD(do_alias);
 ACMD(do_say);
+ACMD(do_tell);
 ACMD(do_write);
 void clear_char(struct char_data* ch, int mode);
 std::optional<int> replace_pattern(descriptor_data* descriptor, const char* pattern, const char* new_pattern);
@@ -1288,6 +1289,54 @@ TEST_F(SpeechTest, AScriptSaysTheFirst499CharactersOfALongText)
     run_command(do_say, "hello");
 
     EXPECT_EQ("Ok.\n\r" + heard_from_speaker(text.substr(0, SCRIPT_SAY_LIMIT)), output());
+}
+
+// An immortal playing a mob with "switch" leaves their own body behind, with no connection.
+class TellToSwitchedImmortalTest : public SpeechTest {
+protected:
+    void SetUp() override
+    {
+        SpeechTest::SetUp();
+        m_left_body = make_mob("switcher", 0);
+        m_mob_flags = m_left_body->specials2.act;
+        m_left_body->specials2.act = 0;
+        m_left_body->player.race = m_player.player.race;
+        m_left_body->player.sex = SEX_MALE;
+        ASSERT_FALSE(IS_NPC(m_left_body));
+        ASSERT_EQ(m_left_body->desc, nullptr);
+    }
+
+    void TearDown() override
+    {
+        // The fixture clears the room as mobs.
+        m_left_body->specials2.act = m_mob_flags;
+        SpeechTest::TearDown();
+    }
+
+    // The body the immortal left.
+    char_data* m_left_body = nullptr;
+
+private:
+    // The body's flags as the mob it was made as.
+    long m_mob_flags = 0;
+};
+
+// Either command used to read the missing connection and stop the server.
+TEST_F(TellToSwitchedImmortalTest, ATellIsNotHeard)
+{
+    run_command(do_tell, "switcher hello", SCMD_TELL);
+
+    EXPECT_EQ("He can't hear you.\n\r", output());
+}
+
+TEST_F(TellToSwitchedImmortalTest, AReplyIsNotHeard)
+{
+    m_player.specials.union1.reply_ptr = m_left_body;
+    m_player.specials.union2.reply_number = m_left_body->abs_number;
+
+    run_command(do_tell, "hello back", SCMD_REPLY);
+
+    EXPECT_EQ("He can't hear you.\n\r", output());
 }
 
 } // namespace

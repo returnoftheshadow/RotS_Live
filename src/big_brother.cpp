@@ -19,6 +19,14 @@ game_rules::big_brother* world_singleton<game_rules::big_brother>::m_pInstance(0
 template <>
 bool world_singleton<game_rules::big_brother>::m_bDestroyed(false);
 
+namespace {
+// What a message shows for name, which a damaged item or character may lack.
+const char* shown_name(const char* name)
+{
+    return name != nullptr ? name : "(null)";
+}
+} // namespace
+
 namespace game_rules {
 //============================================================================
 // Construction Code:  For building Big Brother.
@@ -175,10 +183,9 @@ bool big_brother::on_loot_item(const char_data* looter, obj_data* corpse, const 
 
             const char* char_name = get_char_name(corpse_data.player_id);
             if (char_name != NULL) {
-                // Bug: unbounded sprintf into 128-byte buffer with char_name.
-                char local_buf[128];
-                sprintf(local_buf, "Big Brother:  %s no longer has looting protection.  Corpse is empty or player looted.", char_name);
-                mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
+                const std::string message = std::string("Big Brother:  ") + char_name
+                    + " no longer has looting protection.  Corpse is empty or player looted.";
+                mudlog(message.c_str(), NRM, LEVEL_GRGOD, TRUE);
             }
 
             typedef character_id_set::iterator char_iter;
@@ -205,32 +212,29 @@ void big_brother::log_item_looted(const char_data* looter, corpse_map::iterator&
 #if USE_BIG_BROTHER
     const player_corpse_data& corpse_data = corpse_iter->second;
     if (!corpse_data.is_npc) {
-        const char* looter_name = utils::get_name(*looter);
+        const char* looter_name = shown_name(utils::get_name(*looter));
 
         int looter_id = looter->abs_number;
-        // Bug: sprintf calls below write unbounded names and item->short_description
-        // into 128-byte stack buffers.
+        // Strings, because neither a name nor a short description has a length limit.
+        const std::string looted_item(shown_name(item->short_description));
         if (looter_id == corpse_data.player_id) {
-            char local_buf[128];
-            sprintf(local_buf, "Big Brother:  %s looted item %s from their own corpse.", looter_name, item->short_description);
-            mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
+            const std::string message = std::string("Big Brother:  ") + looter_name + " looted item "
+                + looted_item + " from their own corpse.";
+            mudlog(message.c_str(), NRM, LEVEL_GRGOD, TRUE);
         } else {
             const char* corpse_name = get_char_name(corpse_data.player_id);
             if (corpse_name) {
-                char local_buf[128];
-                sprintf(local_buf, "Big Brother:  %s looted item %s from the corpse of %s.", looter_name, item->short_description, corpse_name);
-                mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
+                const std::string message = std::string("Big Brother:  ") + looter_name + " looted item "
+                    + looted_item + " from the corpse of " + corpse_name + ".";
+                mudlog(message.c_str(), NRM, LEVEL_GRGOD, TRUE);
             }
 
             // Notify the owner; name the looter only when on the same side of the race war.
-            char to_player_buf[128];
-            if (is_same_side_race_war(looter->player.race, corpse_data.player_race)) {
-                sprintf(to_player_buf, "Big Brother Alert: %s looted the item '%s' from your corpse.\r\n", looter_name, item->short_description);
-            } else {
-                sprintf(to_player_buf, "Big Brother Alert: An enemy looted the item '%s' from your corpse.\r\n", item->short_description);
-            }
-
-            send_to_char(to_player_buf, corpse_data.player_id);
+            const std::string shown_looter
+                = is_same_side_race_war(looter->player.race, corpse_data.player_race) ? looter_name : "An enemy";
+            const std::string alert = "Big Brother Alert: " + shown_looter + " looted the item '" + looted_item
+                + "' from your corpse.\r\n";
+            send_to_char(alert.c_str(), corpse_data.player_id);
         }
     }
 #endif
@@ -537,16 +541,14 @@ void big_brother::on_character_disconnected(const char_data* character)
         m_last_engaged_pk_time.erase(char_map_iter);
     }
 
-    // Bugs:
-    // - Breaks after erasing the first matching corpse, leaving any other corpses of the
-    //   same player in m_corpse_map.
-    // - Uses unbounded sprintf into local_buf[80] with character->player.name.
+    // Bug: breaks after erasing the first matching corpse, leaving any other corpses of the same
+    // player in m_corpse_map.
     typedef corpse_map::iterator corpse_iter;
     for (corpse_iter iter = m_corpse_map.begin(); iter != m_corpse_map.end(); ++iter) {
         if (!iter->second.is_npc && iter->second.player_id == character->abs_number) {
-            char local_buf[80];
-            sprintf(local_buf, "%s no longer has looting protection.  Player disconnected.", character->player.name);
-            mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
+            const std::string message = std::string(shown_name(character->player.name))
+                + " no longer has looting protection.  Player disconnected.";
+            mudlog(message.c_str(), NRM, LEVEL_GRGOD, TRUE);
 
             m_corpse_map.erase(iter);
             break;
@@ -601,9 +603,9 @@ void big_brother::remove_character_from_looting_set(int char_id)
 
         const char* char_name = get_char_name(*char_iter);
         if (char_name != NULL) {
-            char local_buf[128];
-            sprintf(local_buf, "Big Brother:  %s no longer has looting protection.", char_name);
-            mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
+            const std::string message
+                = std::string("Big Brother:  ") + char_name + " no longer has looting protection.";
+            mudlog(message.c_str(), NRM, LEVEL_GRGOD, TRUE);
         }
 
         m_looting_characters.erase(char_iter);

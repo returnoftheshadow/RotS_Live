@@ -491,6 +491,24 @@ std::string damage_row_for_one_hit(const std::string& label)
 
 } // namespace
 
+// Attacks that all missed do no damage at all; the share used to be shown as "-nan%".
+TEST(DamageReports, NoDamageAtAllIsShownAsNoShareOfIt)
+{
+    char name[] = "Aragorn";
+    char_data attacker {};
+    attacker.player.name = name;
+    player_damage_details player_report;
+    player_report.add_damage(TYPE_SLASH, 0);
+    group_damaga_data group_report;
+    group_report.add_damage(&attacker, 0);
+
+    const std::string player_text = player_report.get_damage_report(&attacker);
+    const std::string group_text = group_report.get_damage_report();
+
+    EXPECT_NE(player_text.find("> 0.00% of damage"), std::string::npos) << player_text;
+    EXPECT_NE(group_text.find("> 0.00% of group damage"), std::string::npos) << group_text;
+}
+
 TEST(DamageReports, AnUnnamedAttackTypeGetsANumberedLabel)
 {
     player_damage_details player_report;
@@ -512,6 +530,46 @@ TEST(DamageReports, ASpellIsListedByItsName)
     const std::string report = player_report.get_damage_report(&context.character);
 
     EXPECT_NE(report.find(damage_row_for_one_hit("magic missile")), std::string::npos) << report;
+}
+
+TEST(DamageReports, AWeaponHitIsListedByItsVerb)
+{
+    player_damage_details player_report;
+    CharUtilsTestContext context;
+    player_report.add_damage(TYPE_HIT, 7);
+    player_report.add_damage(TYPE_CRUSH, 9);
+
+    const std::string report = player_report.get_damage_report(&context.character);
+
+    EXPECT_NE(report.find(damage_row_for_one_hit("hit")), std::string::npos) << report;
+    EXPECT_NE(report.find(damage_row_for_one_hit("crush")), std::string::npos) << report;
+}
+
+// A trap's number is among the weapon hits' but past the end of their names, which were read anyway.
+TEST(DamageReports, ATrapIsListedByItsName)
+{
+    player_damage_details player_report;
+    CharUtilsTestContext context;
+    player_report.add_damage(SKILL_TRAP, 118);
+
+    const std::string report = player_report.get_damage_report(&context.character);
+
+    EXPECT_NE(report.find(damage_row_for_one_hit("trap") + ", Total: 118, Max: 118"), std::string::npos)
+        << report;
+}
+
+TEST(DamageReports, ANumberPastTheWeaponHitsGetsANumberedLabel)
+{
+    for (int attack_type = TYPE_CRUSH + 1; attack_type < SKILL_TRAP; ++attack_type) {
+        player_damage_details player_report;
+        CharUtilsTestContext context;
+        player_report.add_damage(attack_type, 3);
+
+        const std::string report = player_report.get_damage_report(&context.character);
+
+        const std::string label = "attack type " + std::to_string(attack_type);
+        EXPECT_NE(report.find(damage_row_for_one_hit(label)), std::string::npos) << report;
+    }
 }
 
 namespace {

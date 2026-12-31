@@ -600,23 +600,12 @@ TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
         StoreError::ALREADY_EXISTS);
     expect_both_refuse(ARAGORN, "Legolas", "This account already has a character named 'legolas'.",
         StoreError::ALREADY_EXISTS);
+    expect_both_refuse(ARAGORN, "Gimli", "Another account already has a character named 'gimli'.",
+        StoreError::ALREADY_EXISTS);
     expect_both_refuse({ FIRST_EMAIL, "Gimli" }, "Strider",
         "Character is not linked to this account.", StoreError::NOT_FOUND);
     EXPECT_EQ(repository_records(), before);
     EXPECT_EQ(server_records(), before);
-}
-
-// The server checks the new name against the renamed character's own account only, so two accounts
-// can end up listing one name. The repository refuses a name any account lists.
-TEST_F(CharacterRepositoryParity, ARenameOntoAnotherAccountsNameIsRefusedOnlyByTheRepository)
-{
-    import();
-    const std::map<std::string, std::string> before = repository_records();
-    EXPECT_TRUE(account::admin_rename_linked_character(
-        SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error));
-    EXPECT_EQ(
-        error_of(repository.rename_character(ARAGORN, "Gimli", NOW)), StoreError::ALREADY_EXISTS);
-    EXPECT_EQ(repository_records(), before);
 }
 
 TEST_F(CharacterRepositoryParity, ImportInvalidatesAnIndexBuiltOverTheEmptyStore)
@@ -1308,9 +1297,17 @@ TEST_F(SetAsideParity, TwoCharactersWithOnePlayerIdBothWorkOnBothSides)
 // The server refuses to boot over these files. The repository refuses only the name.
 TEST_F(SetAsideParity, ANameTwoAccountsListIsRefusedOnBothOfThem)
 {
+    // The server refuses to rename onto a name it can see on another account, so the second account
+    // is out of its sight during the rename.
+    const std::string hidden_folder = SERVER_ROOT + "/hidden-account";
+    std::error_code error;
+    std::filesystem::rename(SECOND_FOLDER, hidden_folder, error);
+    ASSERT_FALSE(error) << error.message();
     ASSERT_TRUE(account::admin_rename_linked_character(
         SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error))
         << server_error;
+    std::filesystem::rename(hidden_folder, SECOND_FOLDER, error);
+    ASSERT_FALSE(error) << error.message();
     EXPECT_EQ(open_repository(), (std::vector<std::string> { "legolas 2 20" }));
     EXPECT_EQ(problem_kinds(),
         (std::vector<ScanProblem::Kind> { ScanProblem::Kind::SHARED_CHARACTER_NAME,

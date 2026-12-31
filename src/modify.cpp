@@ -676,12 +676,10 @@ char* one_word(char* argument, char* first_arg)
     return (argument + begin);
 }
 
-// Reads a '#'-delimited help file (terminated by "#~"), builds a keyword-sorted array of file
-// offsets, stores the highest valid index in *num and the array in *listpt, and returns it.
-// Bug: fgets() results are unchecked, so a help file without the closing "#~" loops forever at
-// EOF, and *(buf + strlen(buf) - 1) = '\0' writes buf[-1] when nothing was read. (The list grows
-// one slot per keyword after discarding the first 10-slot allocation; wasteful, not out of
-// bounds.)
+// Reads a '#'-delimited help file (terminated by "#~" or, lacking that, by its end), builds a
+// keyword-sorted array of file offsets, stores the highest valid index in *num (-1 for none) and
+// the array in *listpt, and returns it. (The list grows one slot per keyword after discarding the
+// first 10-slot allocation; wasteful, not out of bounds.)
 struct help_index_element*
 build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
 {
@@ -693,7 +691,9 @@ build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
 
     for (;;) {
         pos = ftell(fl);
-        fgets(buf, 81, fl);
+        if (!fgets(buf, 81, fl)) {
+            break;
+        }
         *(buf + strlen(buf) - 1) = '\0';
         scan = buf;
         for (;;) {
@@ -717,12 +717,14 @@ build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
             strcpy(list[nr].keyword, tmp);
         }
         /* skip the text */
-        do
-            fgets(buf, 81, fl);
-        while (*buf != '#');
+        bool page_has_closing_mark = false;
+        while (!page_has_closing_mark && fgets(buf, 81, fl)) {
+            page_has_closing_mark = *buf == '#';
+        }
 
-        if (*(buf + 1) == '~')
+        if (!page_has_closing_mark || *(buf + 1) == '~') {
             break;
+        }
     }
     /* we might as well sort the stuff */
     do {

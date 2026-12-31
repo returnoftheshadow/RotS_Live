@@ -28,6 +28,7 @@
 #include "interpre.h"
 #include "limits.h"
 #include "mudlle.h"
+#include "new_character_names.h"
 #include "object_skins.h"
 #include "pkill.h"
 #include "profs.h"
@@ -1454,6 +1455,7 @@ ACMD(do_return)
         return;
     } else {
         send_to_char("You return to your original body.\n\r", ch);
+        end_snoops(*ch->desc);
 
         ch->desc->character = ch->desc->original;
         ch->desc->original = 0;
@@ -1668,7 +1670,7 @@ ACMD(do_purge)
 ACMD(do_advance)
 {
     struct char_data* victim;
-    char name[100], level[100];
+    char name[MAX_INPUT_LENGTH], level[MAX_INPUT_LENGTH];
     int adv, newlevel = 0;
 
     void gain_exp(struct char_data*, int);
@@ -1901,7 +1903,8 @@ ACMD(do_dc)
         return;
     }
 
-    for (d = descriptor_list; d && d->desc_num != num_to_dc; d = d->next)
+    // A link-dead player's connection, shown as number -1, is closed already.
+    for (d = descriptor_list; d && (d->connected == CON_LINKLS || d->desc_num != num_to_dc); d = d->next)
         ;
 
     if (!d) {
@@ -1914,7 +1917,8 @@ ACMD(do_dc)
         return;
     }
 
-    close_socket(d);
+    // A player in the game is left link-dead: their character still uses the connection.
+    close_socket(d, FALSE);
     sprintf(buf, "Connection #%d closed.\n\r", num_to_dc);
     send_to_char(buf, ch);
     sprintf(buf, "(GC) Connection closed by %s.", GET_NAME(ch));
@@ -2051,7 +2055,7 @@ ACMD(do_force)
 {
     struct descriptor_data* i;
     struct char_data* vict;
-    char name[100], to_force[MAX_INPUT_LENGTH + 2];
+    char name[MAX_INPUT_LENGTH], to_force[MAX_INPUT_LENGTH + 2];
 
     if (IS_NPC(ch)) {
         send_to_char("Umm.... no.\n\r", ch);
@@ -2313,7 +2317,7 @@ ACMD(do_rehash);
 ACMD(do_wizutil)
 {
     struct char_data* vict;
-    char name[40];
+    char name[MAX_INPUT_LENGTH];
     long result, tmp;
     char* c;
 
@@ -2524,7 +2528,7 @@ ACMD(do_show)
     struct char_data* vict;
     struct obj_data* obj;
     struct alias_list* list;
-    char field[40], value[40], birth[80];
+    char field[MAX_INPUT_LENGTH], value[MAX_INPUT_LENGTH], birth[80];
     universal_list* tmplist;
 
     extern char* prof_abbrevs[];
@@ -3231,8 +3235,7 @@ ACMD(do_wizset)
             send_to_char("You can only rename online characters.", ch);
             return;
         }
-        extern int valid_name(char*);
-        if (!valid_name(val_arg)) {
+        if (new_character_name_refusal(val_arg)) {
             send_to_char("Invalid name, please try another.", ch);
             return;
         }
@@ -3279,10 +3282,9 @@ ACMD(do_wizset)
         GET_SAVE(vict) = RANGE(-100, 100);
         break;
     case 62:
-        // Bug: SET_SPEC bypasses utils::set_specialization, so current_spec_info and the
-        // specialized-mage tracking are not rebuilt for the new specialization.
-        SET_SPEC(vict, RANGE(-100, 100));
-        break;
+        // An account's character with a number outside this range can no longer be saved.
+        utils::set_specialization(*vict, static_cast<game_types::player_specs>(RANGE(game_types::PS_None, game_types::PS_Count - 1)));
+        affect_total(vict);
         break;
     case 63:
         vict->specials2.rp_flag = value;
@@ -3328,6 +3330,11 @@ ACMD(do_delete)
     char_index = find_player_in_table(arg, -1);
     if (char_index == -1) {
         send_to_char("No such player", ch);
+        return;
+    }
+
+    if (!may_delete_player_character(char_index)) {
+        send_to_char("That character could not be deleted; check the log.\n\r", ch);
         return;
     }
 
@@ -3806,7 +3813,7 @@ ACMD(do_register)
     char* tmpptr;
 
     char buf[255];
-    char buf2[255];
+    char buf2[255] = ""; // the race and "Oldest Legend" words of a top heading
     /*static*/ char arg1[MAX_INPUT_LENGTH];
     /*static*/ char arg2[MAX_INPUT_LENGTH];
     /*static*/ char arg3[MAX_INPUT_LENGTH];
@@ -4002,7 +4009,6 @@ ACMD(do_register)
                 }
             }
 
-            // Bug: reads uninitialized buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
             sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
         }
 
@@ -4226,7 +4232,7 @@ ACMD(do_top)
     char* tmpptr;
 
     char buf[255];
-    char buf2[255];
+    char buf2[255] = ""; // the race and "Oldest Legend" words of a top heading
     /*static*/ char arg2[MAX_INPUT_LENGTH];
     /*static*/ char arg3[MAX_INPUT_LENGTH];
     /*static*/ char arg4[MAX_INPUT_LENGTH];
@@ -4335,7 +4341,6 @@ ACMD(do_top)
             }
         }
 
-        // Bug: reads uninitialized stack buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
         sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
     }
 

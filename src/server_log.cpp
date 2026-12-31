@@ -1,17 +1,12 @@
 #include "server_log.h"
 
-#include "rots/crash_report/crash_report.h"
-#include "rots/crash_report/crash_watchdog.h"
 #include "rots/log_writer/file_log.h"
 #include "rots/log_writer/log_writer.h"
-#include "perf_monitor.h"
 #include "rots/log_writer/standard_error_log.h"
 #include "utils.h"
 
 #include <atomic>
 #include <cerrno>
-#include <csignal>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -30,9 +25,6 @@ using log_writer::StandardErrorLog;
 constexpr const char* LAST_COMMANDS_PATH = "last_cmds";
 constexpr const char* CRASH_COMMANDS_PATH = "crash_cmds";
 
-// How long a crashing server waits for a slow disk to take its last lines.
-constexpr std::chrono::seconds CRASH_LIMIT(5);
-
 StandardErrorLog standard_error_log;
 
 // Never destroyed: a writer that a stalled disk holds up may still use it while the program ends.
@@ -43,39 +35,26 @@ FileLog& last_commands_log()
     return log;
 }
 
-// What runs while the logs are written in the background.
-struct BackgroundLog {
-    BackgroundLog(LogDestination& server_log, LogDestination& last_commands)
-        : writer(server_log, last_commands)
-    {
-    }
-
-    crash_report::CrashWatchdog watchdog;
-    LogWriter writer;
-};
+// Null while nobody measures the writes. Atomic so signal-handler logging reads it safely.
+std::atomic<LogWriteTimer*> write_timer(nullptr);
 
 // Lines go here while it is not null, and to the destinations otherwise. A plain pointer, so that a
 // signal handler can take it away.
 std::atomic<LogWriter*> line_writer(nullptr);
-// Owns the writer and the watchdog from the start until their threads have ended. It outlives
-// line_writer when a crash handler gives up on the writer.
-std::atomic<BackgroundLog*> background_log(nullptr);
-static_assert(std::atomic<LogWriter*>::is_always_lock_free && std::atomic<BackgroundLog*>::is_always_lock_free,
+// Owns the writer from the start until its thread has ended. It outlives line_writer when a crash
+// handler gives up on the writer.
+std::atomic<LogWriter*> background_log(nullptr);
+static_assert(std::atomic<LogWriter*>::is_always_lock_free
+        && std::atomic<LogWriteTimer*>::is_always_lock_free,
     "a signal handler needs lock-free pointers");
 
-// abort() ends the program as before once this returns.
-void handle_abort(int)
-{
-    finish_background_log_in_signal_handler();
-}
-
-// For an exit that does not go through end_program(), such as the CREATE macro's when memory runs out.
-void stop_at_exit()
-{
-    static_cast<void>(stop_background_log());
-}
-
 } // namespace
+
+//============================================================================
+void set_log_write_timer(LogWriteTimer* timer)
+{
+    write_timer = timer;
+}
 
 //============================================================================
 void write_server_log(std::string_view line)
@@ -86,8 +65,14 @@ void write_server_log(std::string_view line)
         return;
     }
 
-    const PerfLogWriteScope timed_write;
+    LogWriteTimer* const timer = write_timer;
+    if (timer != nullptr) {
+        timer->start_write();
+    }
     standard_error_log.write(line);
+    if (timer != nullptr) {
+        timer->end_write();
+    }
 }
 
 //============================================================================
@@ -148,9 +133,9 @@ void start_background_log(LogDestination& server_log, LogDestination& last_comma
         return;
     }
 
-    std::unique_ptr<BackgroundLog> started;
+    std::unique_ptr<LogWriter> started;
     try {
-        started = std::make_unique<BackgroundLog>(server_log, last_commands);
+        started = std::make_unique<LogWriter>(server_log, last_commands);
     } catch (const std::system_error& error) {
         const std::string message = std::string("SYSERR: the background log could not start: ") + error.what();
         log(message.c_str());
@@ -158,46 +143,28 @@ void start_background_log(LogDestination& server_log, LogDestination& last_comma
     }
 
     log("Writing the logs in the background.");
-    // With a second thread, a crash inside malloc() leaves its lock taken for ever.
-    crash_report::prepare();
-    line_writer = &started->writer;
+    line_writer = started.get();
     background_log = started.release();
-    std::signal(SIGABRT, handle_abort);
-    static const int stops_at_exit = std::atexit(stop_at_exit);
-    if (stops_at_exit != 0) {
-        log("SYSERR: the background log may lose its last lines when the server stops.");
-    }
 }
 
 //============================================================================
 bool stop_background_log(std::chrono::milliseconds limit)
 {
-    BackgroundLog* const running = background_log;
+    LogWriter* const running = background_log;
     if (running == nullptr) {
         return true;
     }
 
     // Without line_writer a crash handler has given up on the writer. Otherwise a writer that does
     // not finish stays in use: a line written past it could wait for the disk without a limit.
-    if (line_writer == nullptr || !running->writer.finish(limit)) {
+    if (line_writer == nullptr || !running->finish(limit)) {
         return false;
     }
 
     line_writer = nullptr;
-    std::signal(SIGABRT, SIG_DFL);
     background_log = nullptr;
-    const std::unique_ptr<BackgroundLog> finished(running);
+    const std::unique_ptr<LogWriter> finished(running);
     return true;
-}
-
-//============================================================================
-void end_program(int exit_status, std::chrono::milliseconds limit)
-{
-    if (!stop_background_log(limit)) {
-        // std::exit() could wait for the disk, or for a lock the thread holds.
-        std::_Exit(exit_status);
-    }
-    std::exit(exit_status);
 }
 
 //============================================================================
@@ -209,7 +176,11 @@ void report_background_log()
     }
 
     const log_writer::WriteReport report = writer->take_report();
-    perf_add_background_log_writes(report.total_time.count(), report.longest_write.count());
+    LogWriteTimer* const timer = write_timer;
+    if (timer != nullptr) {
+        timer->add_background_writes(report.total_time, report.longest_write);
+    }
+
     if (report.lost_lines > 0) {
         const std::string message = "SYSERR: " + std::to_string(report.lost_lines)
             + " log lines were lost because the disk was too slow.";
@@ -218,26 +189,11 @@ void report_background_log()
 }
 
 //============================================================================
-bool background_log_thread_runs()
-{
-    return background_log != nullptr;
-}
-
-//============================================================================
-void limit_crash_time(std::chrono::seconds limit)
-{
-    BackgroundLog* const running = background_log;
-    if (running != nullptr) {
-        running->watchdog.start_countdown(limit, EXIT_FAILURE);
-    }
-}
-
-//============================================================================
-void finish_background_log_in_signal_handler()
+void finish_background_log_in_signal_handler(std::chrono::milliseconds limit)
 {
     // The writer is not destroyed: the code the signal interrupted may be inside it.
     LogWriter* const writer = line_writer.exchange(nullptr);
     if (writer != nullptr) {
-        writer->wait_in_signal_handler(CRASH_LIMIT);
+        writer->wait_in_signal_handler(limit);
     }
 }

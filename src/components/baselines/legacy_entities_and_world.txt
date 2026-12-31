@@ -156,6 +156,7 @@ db.cpp -> legacy_gameplay_world_actors symbol _Z9scan_filev
 db.cpp -> legacy_session_and_transport include account_cache.h
 db.cpp -> legacy_session_and_transport include account_errors.h
 db.cpp -> legacy_session_and_transport include account_index.h
+db.cpp -> legacy_session_and_transport include account_interrupted_changes.h # boot settles interrupted account changes, and quitting reports a failed save
 db.cpp -> legacy_session_and_transport include account_management.h
 db.cpp -> legacy_session_and_transport include account_management_assets.h
 db.cpp -> legacy_session_and_transport include account_management_identity.h
@@ -212,6 +213,7 @@ db.cpp -> legacy_session_and_transport symbol _ZN14character_json29apply_charact
 db.cpp -> legacy_session_and_transport symbol _ZN14character_json31deserialize_character_from_jsonERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPNS_13CharacterDataEPS5_
 db.cpp -> legacy_session_and_transport symbol _ZN22BootOptionsHostAdapter4loadEPKc
 db.cpp -> legacy_session_and_transport symbol _ZN7account15normalize_emailERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+db.cpp -> legacy_session_and_transport symbol _ZN7account17may_take_new_nameERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PS5_ # delete, rename and boot ask account storage before anything changes
 db.cpp -> legacy_session_and_transport symbol _ZN7account17read_account_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_PNS_11AccountDataEPS5_
 db.cpp -> legacy_session_and_transport symbol _ZN7account21account_has_characterERKNS_11AccountDataERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
 db.cpp -> legacy_session_and_transport symbol _ZN7account21is_valid_account_nameERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPS5_
@@ -222,9 +224,11 @@ db.cpp -> legacy_session_and_transport symbol _ZN7account23legacy_object_file_pa
 db.cpp -> legacy_session_and_transport symbol _ZN7account24read_account_object_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PS5_S8_Pi
 db.cpp -> legacy_session_and_transport symbol _ZN7account25legacy_exploits_file_pathERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_
 db.cpp -> legacy_session_and_transport symbol _ZN7account25read_account_exploit_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PSt6vectorI14exploit_recordSaIS9_EEPS5_
+db.cpp -> legacy_session_and_transport symbol _ZN7account26settle_interrupted_changesERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEERKNS_11AccountDataE # boot settles interrupted account changes, and quitting reports a failed save
 db.cpp -> legacy_session_and_transport symbol _ZN7account26write_account_exploit_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_RKSt6vectorI14exploit_recordSaIS9_EEPS5_
 db.cpp -> legacy_session_and_transport symbol _ZN7account27account_character_directoryERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_
 db.cpp -> legacy_session_and_transport symbol _ZN7account27inspect_account_object_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PbPS5_
+db.cpp -> legacy_session_and_transport symbol _ZN7account27is_free_of_old_player_filesERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_PS5_ # delete, rename and boot ask account storage before anything changes
 db.cpp -> legacy_session_and_transport symbol _ZN7account28account_index_quarantine_keyB5cxx11ERKNS_19AccountRecordOnDiskE
 db.cpp -> legacy_session_and_transport symbol _ZN7account28inspect_account_exploit_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_S7_PbPS5_
 db.cpp -> legacy_session_and_transport symbol _ZN7account28write_account_character_fileERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES7_RK11char_file_uPS5_
@@ -264,11 +268,13 @@ handler.cpp -> legacy_session_and_transport include interpre.h
 handler.cpp -> legacy_session_and_transport include msdp_mode.h
 handler.cpp -> legacy_session_and_transport include platdef.h
 handler.cpp -> legacy_session_and_transport include protocol.h
+handler.cpp -> legacy_session_and_transport symbol _Z10end_snoopsR15descriptor_data # upstream: ends snoops and clears waiting input as a character leaves the game, and scripts warn builders
 handler.cpp -> legacy_session_and_transport symbol _Z11abort_delayP9char_data
 handler.cpp -> legacy_session_and_transport symbol _Z12close_socketP15descriptor_datai
 handler.cpp -> legacy_session_and_transport symbol _Z12search_blockPcPS_c
 handler.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
 handler.cpp -> legacy_session_and_transport symbol _Z13vsend_to_charPK9char_dataPKcz
+handler.cpp -> legacy_session_and_transport symbol _Z17clear_queue_afterR5txt_qi # upstream: ends snoops and clears waiting input as a character leaves the game, and scripts warn builders
 handler.cpp -> legacy_session_and_transport symbol _Z19show_character_menuP15descriptor_data
 handler.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
 handler.cpp -> legacy_session_and_transport symbol descriptor_list
@@ -308,15 +314,10 @@ room_exits.cpp -> legacy_session_and_transport include color.h
 room_exits.cpp -> legacy_session_and_transport include msdp_mode.h
 room_exits.cpp -> legacy_session_and_transport include platdef.h
 room_exits.cpp -> legacy_session_and_transport include protocol.h
-server_log.cpp -> legacy_session_and_transport include color.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include interpre.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include msdp_mode.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include perf_monitor.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include platdef.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport include protocol.h # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _Z30perf_add_background_log_writesxx # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeC1Ev # times the writes of the server log with the performance timer
-server_log.cpp -> legacy_session_and_transport symbol _ZN17PerfLogWriteScopeD1Ev # times the writes of the server log with the performance timer
+server_log.cpp -> legacy_session_and_transport include color.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include msdp_mode.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include platdef.h # comes with utils.h, which declares log()
+server_log.cpp -> legacy_session_and_transport include protocol.h # comes with utils.h, which declares log()
 skill_timer.cpp -> legacy_session_and_transport include color.h
 skill_timer.cpp -> legacy_session_and_transport include msdp_mode.h
 skill_timer.cpp -> legacy_session_and_transport include platdef.h

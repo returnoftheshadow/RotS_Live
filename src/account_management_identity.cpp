@@ -2,6 +2,7 @@
 
 #include "account_cache.h"
 #include "account_index.h"
+#include "account_interrupted_changes.h"
 #include "account_management.h"
 #include "account_management_error_message.h"
 #include "account_management_filesystem.h"
@@ -1180,6 +1181,49 @@ bool admin_link_character(const std::string& root_directory, const std::string& 
     return true;
 }
 
+bool is_free_of_old_player_files(const std::string& root_directory, const std::string& character_name, std::string* error_message)
+{
+    std::string path;
+    if (!find_legacy_player_file_path(root_directory, character_name, &path, error_message))
+        return false;
+    if (path.empty())
+        return true;
+
+    set_error(error_message, "An old player file of this name, '" + path + "', is still there. An immortal must check it and move it away first.");
+    return false;
+}
+
+bool may_take_new_name(const std::string& root_directory, const std::string& character_name, const std::string& new_character_name, std::string* error_message)
+{
+    // A character whose files are missing is not in the player index, so rename_char does not see it.
+    const std::string normalized_new_name = normalize_account_name(new_character_name);
+    std::string owner;
+    std::string lookup_error;
+    if (!find_character_owner_account(root_directory, normalized_new_name, &owner, &lookup_error)) {
+        set_error(error_message, "Whether an account already has that name could not be checked: " + obfuscate_account_emails_in_error(lookup_error));
+        return false;
+    }
+    if (!owner.empty()) {
+        set_error(error_message, "Another account already has a character named '" + normalized_new_name + "'.");
+        return false;
+    }
+    return is_free_of_old_player_files(root_directory, character_name, error_message);
+}
+
+namespace {
+
+    // Removes what saving left outside the account under a name the account no longer lists. A later
+    // character of that name would otherwise find its objects.
+    void clear_leftover_saves(const std::string& root_directory, const std::string& character_name)
+    {
+        std::string error_message;
+        if (!clear_account_character_runtime_support_files(root_directory, character_name, &error_message)) {
+            std::fprintf(stderr, "SYSERR: Files of '%s' were left behind: %s\n", character_name.c_str(), error_message.c_str());
+        }
+    }
+
+} // namespace
+
 bool admin_rename_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& new_character_name, long updated_at, AccountData* account, std::string* error_message)
 {
     if (!validate_identifier_for_path(account_name, "Account name", error_message))
@@ -1204,9 +1248,6 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         set_error(error_message, "Character is not linked to this account.");
         return false;
     }
-    // Bug: checks account_has_character on this account only; does not verify whether
-    // normalized_new_name is already linked to another account. rename_char's player_table check
-    // (db.cpp) covers indexed characters only.
     if (account_has_character(stored_account, normalized_new_name)) {
         set_error(error_message, "This account already has a character named '" + normalized_new_name + "'.");
         return false;
@@ -1251,15 +1292,28 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         }
     }
 
+    // A character that is not converted yet has only its old file; the move below refuses it.
+    if (path_exists(staged_moves.front().from) && !may_take_new_name(root_directory, normalized_character_name, normalized_new_name, error_message))
+        return false;
+
+    // Until account.json is saved, a boot that finds this record puts the files back.
+    if (!record_rename_started(root_directory, stored_account, normalized_character_name, normalized_new_name, error_message))
+        return false;
+
     auto undo_staged_moves = [&]() {
+        bool all_undone = true;
         for (auto it = staged_moves.rbegin(); it != staged_moves.rend(); ++it) {
             if (!it->moved)
                 continue;
             if (std::rename(it->to.c_str(), it->from.c_str()) != 0) {
                 std::fprintf(stderr, "SYSERR: Failed to undo staged account rename '%s' -> '%s': %s\n",
                     it->from.c_str(), it->to.c_str(), std::strerror(errno));
+                all_undone = false;
             }
         }
+        // The record stays while a file is out of place, so that the next boot tries again.
+        if (all_undone)
+            record_rename_ended(root_directory, stored_account);
     };
 
     for (StagedMove& staged_move : staged_moves) {
@@ -1315,6 +1369,8 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         std::fprintf(stderr, "SYSERR: Renamed character '%s' to '%s' on account '%s', but the account write did not finish cleanly: %s\n",
             normalized_character_name.c_str(), normalized_new_name.c_str(), account_name.c_str(), write_error.c_str());
     }
+    record_rename_ended(root_directory, stored_account);
+    clear_leftover_saves(root_directory, normalized_character_name);
 
     if (account)
         *account = updated_account;
@@ -1653,6 +1709,11 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     const std::string object_path = resolved_object_path(stored_account, root_directory, normalized_character_name);
     const std::string exploits_path = resolved_exploits_path(stored_account, root_directory, normalized_character_name);
 
+    // A character that is listed but not converted yet has only its old file, and is let go with it.
+    const bool is_converted = path_exists(character_path);
+    if (is_converted && !is_free_of_old_player_files(root_directory, normalized_character_name, error_message))
+        return false;
+
     struct StagedRemoval {
         std::string original_path;
         std::string staged_path;
@@ -1661,9 +1722,9 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     };
 
     std::vector<StagedRemoval> staged_removals = {
-        { character_path, character_path + ".delete-pending", "account character file", false },
-        { object_path, object_path + ".delete-pending", "account object file", false },
-        { exploits_path, exploits_path + ".delete-pending", "account exploits file", false }
+        { character_path, character_path + DELETE_PENDING_SUFFIX, "account character file", false },
+        { object_path, object_path + DELETE_PENDING_SUFFIX, "account object file", false },
+        { exploits_path, exploits_path + DELETE_PENDING_SUFFIX, "account exploits file", false }
     };
 
     auto stage_file_removal = [&](StagedRemoval* staged_removal) -> bool {
@@ -1743,6 +1804,8 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
                 staged_removal.label, staged_removal.staged_path.c_str(), std::strerror(errno));
         }
     }
+    if (is_converted)
+        clear_leftover_saves(root_directory, normalized_character_name);
 
     if (account)
         *account = updated_account;

@@ -111,10 +111,10 @@ bool equip_char(struct char_data* ch, struct obj_data* obj, int pos,
 bool item_spell_handles_removal(int spell_number);
 // Takes the item in <pos> off <ch> and returns it; logs and returns null when nothing is worn
 // there. The item is left for the caller to put somewhere. Only item_spell_handles_removal
-// spells run their removal effect (see gear_change::quiet). With gear_change::cast, poison
-// removal damage can hurt and free the wearer unless dead or in no room: a caller that uses
-// the wearer afterwards watches it with a freed_watch, and puts the item where the wearer was
-// if it is gone. The item a freed wearer took off is held by nobody.
+// spells run their removal effect (see gear_change::quiet). A poison the item gives
+// does not hurt as it comes off. A removal effect that freed the wearer would leave the item held
+// by nobody: a caller that uses the wearer afterwards watches it with a freed_watch, and then puts
+// the item where the wearer was.
 struct obj_data* unequip_char(struct char_data* ch, int pos,
     gear_change change = gear_change::cast);
 // Takes off every item <wearer> has equipped, as unequip_char does with <change>, and extracts
@@ -299,8 +299,12 @@ int Crash_clean_file(const char* name);
 // Displays rented objects saved in name's crash-save file to ch.
 void Crash_listrent(const struct char_data* ch, const char* name);
 // int	Crash_load(struct char_data *ch);
-// Saves ch's gear, aliases, and followers to disk with rent_code.
-void Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
+// Saves ch's gear, aliases, and followers to disk with rent_code. Returns false when any of it,
+// or the account's copy, could not be written.
+bool Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
+// Saves ch's aliases with no gear and no followers, as it is once it has dropped everything.
+// Returns false when that could not be written; a login then still finds the belongings.
+[[nodiscard]] bool Crash_save_without_belongings(struct char_data* ch);
 // Saves an idled-out character's rentable gear with RENT_TIMEDOUT and extracts carried items.
 void Crash_idlesave(struct char_data* ch);
 // Saves every connected PC's gear and player file.

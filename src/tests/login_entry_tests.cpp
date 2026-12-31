@@ -2,9 +2,11 @@
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
 #include "scoped_global.h"
+#include "scripted_socket.h"
 #include "test_connection.h"
 
 #include "account_management.h"
+#include "comm.h"
 #include "interpre.h"
 #include "objects_json.h"
 #include "pkill.h"
@@ -23,7 +25,10 @@
 #include <system_error>
 #include <utility>
 
+ACMD(do_dc);
 ACMD(do_whois);
+void check_pre_login_idle();
+int process_input(struct descriptor_data* descriptor);
 extern PKILL* pkill_tab;
 extern int pkill_tab_len;
 extern long top_idnum;
@@ -332,6 +337,36 @@ TEST_F(LoginEntryTest, SelectingASwitchedImmortalReconnectsToTheOriginalBody)
     }
 }
 
+// The mob is left without a connection, which a snooper leaving later used to read.
+TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyEndsASnoopOfTheMob)
+{
+    ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));
+    char_data* original_body = create_character_in_game("gandalf", 95, 9595);
+    place_in_room(*original_body, LOAD_ROOM_RNUM);
+    char_data* mob = create_mob();
+    place_in_room(*mob, LOAD_ROOM_RNUM);
+    TestConnection switched_connection(CON_PLYNG);
+    switched_connection.descriptor().character = mob;
+    switched_connection.descriptor().original = original_body;
+    mob->desc = &switched_connection.descriptor();
+    TestConnection snooper_connection(CON_PLYNG);
+    char_data* snooper = create_character_in_game("elrond", 97, 9797);
+    place_in_room(*snooper, LOAD_ROOM_RNUM);
+    snooper_connection.descriptor().character = snooper;
+    snooper->desc = &snooper_connection.descriptor();
+    snooper_connection.descriptor().snoop.snooping = mob;
+    switched_connection.descriptor().snoop.snoop_by = snooper;
+
+    connection.send("gandalf");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG);
+    ASSERT_EQ(mob->desc, nullptr);
+    EXPECT_EQ(snooper_connection.descriptor().snoop.snooping, nullptr);
+    EXPECT_EQ(switched_connection.descriptor().snoop.snoop_by, nullptr);
+    EXPECT_EQ(snooper_connection.output(), "Your victim is no longer among us.\n\r");
+    free_char(mob);
+}
+
 TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyRemovesItsLinkDeadConnection)
 {
     ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));
@@ -411,6 +446,32 @@ TEST_F(LoginEntryTest, SelectingACharacterPlayedElsewhereTakesOverThatBody)
     EXPECT_EQ(other_connection.state(), CON_CLOSE);
     EXPECT_EQ(other_connection.character(), nullptr);
     EXPECT_EQ(std::string(other_connection.descriptor().output), "This body has been usurped!\n\r");
+}
+
+// The replaced connection closes only later in the pulse, when its snooper may have turned to someone
+// else: ending the old snoop then left a half of the new one, which outlived the snooper.
+TEST_F(LoginEntryTest, TakingOverABodyEndsASnoopOfItAtOnce)
+{
+    ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
+    TestConnection other_connection(CON_PLYNG);
+    other_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
+    char_data* playing_body = create_character_in_game("legolas", 45, 5252);
+    playing_body->desc = &other_connection.descriptor();
+    other_connection.descriptor().character = playing_body;
+    place_in_room(*playing_body, LOAD_ROOM_RNUM);
+    TestConnection snooper_connection(CON_PLYNG);
+    char_data* snooper = create_character_in_game("elrond", 97, 9797);
+    snooper->desc = &snooper_connection.descriptor();
+    snooper_connection.descriptor().character = snooper;
+    snooper_connection.descriptor().snoop.snooping = playing_body;
+    other_connection.descriptor().snoop.snoop_by = snooper;
+
+    connection.send("legolas");
+
+    ASSERT_EQ(connection.character(), playing_body);
+    EXPECT_EQ(other_connection.descriptor().snoop.snoop_by, nullptr);
+    EXPECT_EQ(snooper_connection.descriptor().snoop.snooping, nullptr);
+    EXPECT_EQ(snooper_connection.output(), "Your victim is no longer among us.\n\r");
 }
 
 TEST_F(LoginEntryTest, AnImmortalRenamedWhileSwitchedReconnectsToTheOriginalBody)
@@ -522,6 +583,120 @@ TEST_F(SecondConnectionTest, ClosingOneAtTheMenuLeavesTheOthersObjectsToLoad)
     EXPECT_EQ(position_of(connection.output(), "Your equipment was lost!"), std::string::npos);
 }
 
+// Connections left silent, each holding the character the game gives them at the login prompt.
+class IdleConnectionTest : public LoginWorldTest {
+protected:
+    // Adds a connection in connection_state that sent its last line minutes_ago, on socket when
+    // the test reads what it is told.
+    void add_connection(int connection_state, int minutes_ago, SocketType socket = NO_SOCKET)
+    {
+        descriptor_data* connection = nullptr;
+        CREATE1(connection, descriptor_data);
+        connection->output = connection->small_outbuf;
+        connection->bufspace = SMALL_BUFSIZE - 1;
+        connection->pos = -1;
+        connection->descriptor = socket;
+        connection->connected = connection_state;
+        connection->last_input_time = time(nullptr) - minutes_ago * 60;
+        CREATE(connection->character, struct char_data, 1);
+        clear_char(connection->character, MOB_VOID);
+        register_pc_char(connection->character);
+        connection->character->desc = connection;
+        connection->next = descriptor_list;
+        descriptor_list = connection;
+    }
+
+    // Whether the idle check closes a connection in connection_state, silent for minutes_ago.
+    bool is_closed(int connection_state, int minutes_ago)
+    {
+        add_connection(connection_state, minutes_ago);
+        check_pre_login_idle();
+        if (descriptor_list == nullptr) {
+            return true;
+        }
+        free_char(descriptor_list->character);
+        RELEASE(descriptor_list);
+        descriptor_list = nullptr;
+        return false;
+    }
+};
+
+// Such connections took a place each for good, until nobody else could connect.
+TEST_F(IdleConnectionTest, SilentConnectionsOutsideTheGameAreClosedAfterFifteenMinutes)
+{
+    for (const int connection_state : { CON_NME, CON_ACCTPWD, CON_ACCTMENU, CON_ACCTSLCT, CON_SLCT }) {
+        EXPECT_FALSE(is_closed(connection_state, 14)) << "connection state " << connection_state;
+        EXPECT_TRUE(is_closed(connection_state, 16)) << "connection state " << connection_state;
+    }
+}
+
+TEST_F(IdleConnectionTest, DisconnectingSomeoneOutsideTheGameRemovesTheConnection)
+{
+    TestConnection immortal_connection(CON_PLYNG);
+    char_data* immortal = create_character_in_game("elrond", 97, 9797);
+    immortal->desc = &immortal_connection.descriptor();
+    immortal_connection.descriptor().character = immortal;
+    for (const int connection_state : { CON_ACCTMENU, CON_SLCT }) {
+        add_connection(connection_state, 0);
+        descriptor_list->desc_num = 5;
+        char number[] = "5";
+
+        do_dc(immortal, number, nullptr, 0, 0);
+
+        ASSERT_EQ(descriptor_list, nullptr) << "connection state " << connection_state;
+    }
+}
+
+TEST_F(IdleConnectionTest, ASilentConnectionIsToldWhyItIsClosed)
+{
+    socket_test_support::ScriptedSocket socket;
+    add_connection(CON_SLCT, 16, socket.handle());
+
+    check_pre_login_idle();
+
+    EXPECT_EQ(descriptor_list, nullptr);
+    EXPECT_EQ(socket.written(), "\n\rNo input for 15 minutes. Closing the connection.\n\r");
+}
+
+// Someone whose connection is stuck must not keep their place by it.
+TEST_F(IdleConnectionTest, ASilentConnectionThatCannotBeToldIsStillClosed)
+{
+    socket_test_support::ScriptedSocket socket;
+    socket.set_send_buffer_full(true);
+    add_connection(CON_SLCT, 16, socket.handle());
+
+    check_pre_login_idle();
+
+    EXPECT_EQ(descriptor_list, nullptr);
+}
+
+TEST_F(IdleConnectionTest, ALineRestartsTheFifteenMinutes)
+{
+    for (const std::string_view typed : { "4\n", "\n" }) {
+        socket_test_support::ScriptedSocket socket;
+        add_connection(CON_SLCT, 16, socket.handle());
+        descriptor_data* menu_connection = descriptor_list;
+        socket.queue_input(typed);
+
+        EXPECT_EQ(process_input(menu_connection), 1);
+        check_pre_login_idle();
+
+        ASSERT_EQ(descriptor_list, menu_connection) << "closed although a line had just arrived";
+        EXPECT_EQ(socket.written(), "");
+        clear_queue_after(menu_connection->input, 0);
+        free_char(menu_connection->character);
+        RELEASE(menu_connection);
+        descriptor_list = nullptr;
+    }
+}
+
+TEST_F(IdleConnectionTest, PlayersInTheGameKeepTheirOwnIdleRules)
+{
+    for (const int connection_state : { CON_PLYNG, CON_LINKLS }) {
+        EXPECT_FALSE(is_closed(connection_state, 60)) << "connection state " << connection_state;
+    }
+}
+
 TEST_F(SecondConnectionTest, EnteringUsesTheCharacterAsItWasLastSaved)
 {
     select_from_roster(connection, "legolas");
@@ -590,6 +765,217 @@ TEST_F(SecondConnectionTest, EnteringAgainAfterLeavingKeepsWhatIsNeverSaved)
     EXPECT_EQ(entered->abs_number, number_in_play);
     ASSERT_GE(connection.descriptor().pos, 0);
     EXPECT_STRCASEEQ(player_table[connection.descriptor().pos].name, "legolas");
+}
+
+// Too many lines waiting at the menu close the connection, so a long stack is left behind.
+TEST_F(SecondConnectionTest, LeavingTheGameClearsOnlyAStackTooLongForTheMenu)
+{
+    struct LeavingCase {
+        int lines_waiting;
+        int lines_at_the_menu;
+    };
+    select_from_roster(connection, "legolas");
+    for (const LeavingCase& leaving_case : { LeavingCase { 23, 23 }, LeavingCase { 24, 0 } }) {
+        SCOPED_TRACE(std::to_string(leaving_case.lines_waiting) + " lines waiting");
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        txt_q& waiting_lines = connection.descriptor().input;
+        for (int line_number = 0; line_number < leaving_case.lines_waiting; ++line_number) {
+            std::string line = "look";
+            write_to_q(line.data(), &waiting_lines);
+        }
+
+        extract_char(connection.character());
+
+        ASSERT_EQ(connection.state(), CON_SLCT);
+        EXPECT_EQ(waiting_lines.line_count, leaving_case.lines_at_the_menu);
+        clear_queue_after(waiting_lines, 0);
+    }
+}
+
+// Legolas in the game, on a connection of the kind the game makes and frees itself, and Elrond, who
+// is on another.
+class PlayingConnectionTest : public SecondConnectionTest {
+protected:
+    void SetUp() override
+    {
+        SecondConnectionTest::SetUp();
+        select_from_roster(connection, "legolas");
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        connection.clear_output();
+        CREATE1(m_playing, descriptor_data);
+        *m_playing = connection.descriptor();
+        connection.descriptor().character = nullptr;
+        connection.descriptor().pProtocol = nullptr;
+        m_playing->output = m_playing->small_outbuf;
+        m_playing->descriptor = m_socket.handle();
+        m_playing->desc_num = PLAYING_NUMBER;
+        m_legolas = m_playing->character;
+        m_legolas->desc = m_playing;
+        descriptor_list = m_playing;
+
+        m_elrond = create_character_in_game("elrond", 97, 9797);
+        m_elrond->desc = &m_other_connection.descriptor();
+        m_other_connection.descriptor().character = m_elrond;
+        m_other_connection.descriptor().desc_num = PLAYING_NUMBER + 1;
+    }
+
+    void TearDown() override
+    {
+        // The game has freed the connection when it is not in the list.
+        if (descriptor_list == m_playing) {
+            if (m_playing->pProtocol != nullptr) {
+                ProtocolDestroy(m_playing->pProtocol);
+            }
+            RELEASE(m_playing);
+        }
+        descriptor_list = nullptr;
+        m_legolas->desc = nullptr;
+        free_char(m_legolas);
+        SecondConnectionTest::TearDown();
+    }
+
+    // Has snooper snoop snooped, as the snoop command does.
+    static void start_snoop(char_data* snooper, char_data* snooped)
+    {
+        snooper->desc->snoop.snooping = snooped;
+        snooped->desc->snoop.snoop_by = snooper;
+    }
+
+    // Checks that neither connection has any part of a snoop left.
+    void expect_no_snoops()
+    {
+        for (const snoop_data& snoop : { m_playing->snoop, m_other_connection.descriptor().snoop }) {
+            EXPECT_EQ(snoop.snooping, nullptr);
+            EXPECT_EQ(snoop.snoop_by, nullptr);
+        }
+    }
+
+    // The number the users command shows for Legolas's connection.
+    static constexpr int PLAYING_NUMBER = 5;
+    static constexpr const char* SNOOP_ENDED = "Your victim is no longer among us.\n\r";
+
+    socket_test_support::ScriptedSocket m_socket;
+    descriptor_data* m_playing = nullptr;
+    char_data* m_legolas = nullptr;
+    TestConnection m_other_connection { CON_PLYNG };
+    char_data* m_elrond = nullptr;
+};
+
+TEST_F(PlayingConnectionTest, LosingTheLinkEndsASnoopOfThePlayer)
+{
+    start_snoop(m_elrond, m_legolas);
+
+    close_socket(m_playing, FALSE);
+
+    ASSERT_EQ(m_playing->connected, CON_LINKLS);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), SNOOP_ENDED);
+}
+
+TEST_F(PlayingConnectionTest, LosingTheLinkEndsASnoopByThePlayer)
+{
+    start_snoop(m_legolas, m_elrond);
+
+    close_socket(m_playing, FALSE);
+
+    ASSERT_EQ(m_playing->connected, CON_LINKLS);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), "") << "the snooped player must not be told of the snoop";
+}
+
+TEST_F(PlayingConnectionTest, LeavingTheGameEndsASnoopOfThePlayer)
+{
+    start_snoop(m_elrond, m_legolas);
+
+    extract_char(m_legolas);
+
+    ASSERT_EQ(m_playing->connected, CON_SLCT);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), SNOOP_ENDED);
+}
+
+TEST_F(PlayingConnectionTest, LeavingTheGameEndsASnoopByThePlayer)
+{
+    start_snoop(m_legolas, m_elrond);
+
+    extract_char(m_legolas);
+
+    ASSERT_EQ(m_playing->connected, CON_SLCT);
+    expect_no_snoops();
+    EXPECT_EQ(m_other_connection.output(), "") << "the snooped player must not be told of the snoop";
+}
+
+// An end of the old snoop that is still there must not take the new one with it.
+TEST_F(PlayingConnectionTest, EndingAnOldSnoopLeavesANewOneAlone)
+{
+    TestConnection third_connection(CON_PLYNG);
+    char_data* arwen = create_character_in_game("arwen", 30, 3030);
+    arwen->desc = &third_connection.descriptor();
+    third_connection.descriptor().character = arwen;
+    start_snoop(m_elrond, arwen);
+
+    // Legolas's connection still says Elrond snoops it.
+    m_playing->snoop.snoop_by = m_elrond;
+    end_snoops(*m_playing);
+    EXPECT_EQ(m_playing->snoop.snoop_by, nullptr);
+
+    // It still says that it snoops Arwen.
+    m_playing->snoop.snooping = arwen;
+    end_snoops(*m_playing);
+    EXPECT_EQ(m_playing->snoop.snooping, nullptr);
+
+    EXPECT_EQ(m_other_connection.descriptor().snoop.snooping, arwen);
+    EXPECT_EQ(third_connection.descriptor().snoop.snoop_by, m_elrond);
+    EXPECT_EQ(m_other_connection.output(), "");
+}
+
+// The connection used to be freed while the character in the game still used it.
+TEST_F(PlayingConnectionTest, ADisconnectedPlayerIsLeftLinkDead)
+{
+    char number[] = "5";
+    ASSERT_EQ(std::stoi(number), PLAYING_NUMBER);
+
+    do_dc(m_elrond, number, nullptr, 0, 0);
+
+    ASSERT_EQ(descriptor_list, m_playing) << "the character's connection was freed";
+    EXPECT_EQ(m_playing->connected, CON_LINKLS);
+    EXPECT_EQ(m_playing->descriptor, 0) << "the socket must be closed";
+    EXPECT_EQ(m_playing->character, m_legolas);
+    EXPECT_EQ(m_legolas->desc, m_playing);
+    EXPECT_EQ(m_other_connection.output(), "Connection #5 closed.\n\r");
+
+    // The player comes back as after any lost link.
+    connection.descriptor().connected = CON_ACCTSLCT;
+    connection.send("legolas");
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), m_legolas);
+    EXPECT_EQ(m_legolas->desc, &connection.descriptor());
+    EXPECT_EQ(connection.output(), "Reconnecting.\n\r");
+    EXPECT_EQ(descriptor_list, nullptr) << "the lost connection is freed as the player returns";
+    connection.descriptor().character = nullptr; // TearDown frees him.
+}
+
+// Lines are read before the lost connection behind them is noticed, and must not run after it.
+TEST_F(SecondConnectionTest, LinesThatArriveWithALostConnectionNeverRun)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    socket_test_support::ScriptedSocket socket;
+    descriptor_data& playing = connection.descriptor();
+    playing.descriptor = socket.handle();
+    // Two whole lines and part of a third, as the network may cut a paste.
+    socket.queue_input("north\nnorth\nopen do");
+    socket.queue_end_of_file();
+
+    ASSERT_EQ(process_input(&playing), -1) << "the lost connection must be noticed in the same call";
+    close_socket(&playing, FALSE);
+
+    EXPECT_EQ(connection.state(), CON_LINKLS);
+    EXPECT_EQ(playing.input.line_count, 0);
+    EXPECT_EQ(playing.input.head, nullptr);
 }
 
 TEST_F(SecondConnectionTest, EnteringAgainEndsHidingAndSneaking)

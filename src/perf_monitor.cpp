@@ -14,6 +14,7 @@
 #include "rots/pulse_timing/log_limiter.h"
 #include "rots/pulse_timing/script_place.h"
 #include "rots/typed_commands/input_command_list.h"
+#include "server_log.h"
 #include "signal_requests.h"
 #include "structs.h"
 #include "utils.h"
@@ -32,6 +33,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <optional>
 
 extern struct descriptor_data* descriptor_list;
@@ -579,6 +581,25 @@ void count_log_writes(int64_t total_us, int64_t longest_us)
     state.minute_log_us += total_us;
     state.minute_log_worst_us = std::max(state.minute_log_worst_us, longest_us);
 }
+
+// Counts the server log's writes. One write is timed at a time.
+class PerfLogWriteTimer final : public LogWriteTimer {
+public:
+    void start_write() override { timed_write.emplace(); }
+    void end_write() override { timed_write.reset(); }
+
+    void add_background_writes(
+        std::chrono::microseconds total_time, std::chrono::microseconds longest_write) override
+    {
+        const int64_t total_us = total_time.count();
+        const int64_t longest_us = longest_write.count();
+        perf_add_background_log_writes(total_us, longest_us);
+    }
+
+private:
+    // The write being timed, if any.
+    std::optional<PerfLogWriteScope> timed_write;
+};
 
 // Drops the readings and the minute being filled when the timer is switched off, so that what
 // happens until it is on again counts for nothing. Any other gap was a freeze, and counts.
@@ -1144,6 +1165,14 @@ void perf_add_background_log_writes(int64_t total_us, int64_t longest_us)
     if (counts_log_writes()) {
         count_log_writes(total_us, longest_us);
     }
+}
+
+//============================================================================
+LogWriteTimer& perf_log_write_timer()
+{
+    // Never destroyed: the log may still write while the program ends.
+    static PerfLogWriteTimer& timer = *std::make_unique<PerfLogWriteTimer>().release();
+    return timer;
 }
 
 //============================================================================
