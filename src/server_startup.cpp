@@ -6,6 +6,7 @@
 #include "rots/dice/stdlib_random_source.h"
 
 #include "comm.h"
+#include "rots/crash_report/crash_report.h"
 #include "server_log.h"
 #include "utils.h"
 
@@ -40,6 +41,7 @@ void seed_and_log_random_numbers(
 void prepare_server_process(const StartupOptions& startup_options)
 {
     signal(SIGSEGV, sigsegv_handler);
+    crash_report::prepare();
 
     char buf[512];
 

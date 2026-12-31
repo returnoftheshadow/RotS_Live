@@ -4,6 +4,7 @@
 #include "harness_control_channel.h"
 #include "harness_controlled_schedule.h"
 #include "harness_options.h"
+#include "program_end.h"
 #include "real_time_registration.h"
 #include "run_token.h"
 #include "schedule_definition.h"
@@ -76,17 +77,25 @@ int main(int argc, char** argv)
     setup.ready_state = harness::with_entry_token(setup.ready_state, run_token);
     harness::TokenEntryPolicy entry_policy(run_token);
 
-    // Untied, so the reading thread's reads never flush standard output while the game thread
-    // writes to it.
-    std::cin.tie(nullptr);
-    // The process's standard streams outlive the channel and its reading thread.
-    std::unique_ptr<harness::HarnessControlChannel> channel
-        = std::make_unique<harness::StandardStreamChannel>(std::cin, std::cout);
-    std::shared_ptr<GameTickSchedule> tick_schedule
-        = std::make_shared<harness::HarnessControlledSchedule>(
-            definition->name, std::move(setup), std::move(channel));
-    rots::clocks::SystemClock clock;
-    GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy, clock };
-    run_the_game(std::move(settings));
-    return EXIT_SUCCESS;
+    if (!prepare_for_background_threads()) {
+        log("SYSERR: harness cannot start threads because prepare_for_background_threads() failed.");
+        return EXIT_FAILURE;
+    }
+
+    // Destroy the channel and schedule before end_program() exits without unwinding locals.
+    {
+        // Untied, so the reading thread's reads never flush standard output while the game thread
+        // writes to it.
+        std::cin.tie(nullptr);
+        // The process's standard streams outlive the channel and its reading thread.
+        std::unique_ptr<harness::HarnessControlChannel> channel
+            = std::make_unique<harness::StandardStreamChannel>(std::cin, std::cout);
+        std::shared_ptr<GameTickSchedule> tick_schedule
+            = std::make_shared<harness::HarnessControlledSchedule>(
+                definition->name, std::move(setup), std::move(channel));
+        rots::clocks::SystemClock clock;
+        GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy, clock };
+        run_the_game(std::move(settings));
+    }
+    end_program(EXIT_SUCCESS);
 }

@@ -30,16 +30,21 @@ constexpr std::chrono::minutes CRASH_SAVE_LIMIT(5);
 std::atomic<CrashWatchdog*> crash_watchdog(nullptr);
 static_assert(std::atomic<CrashWatchdog*>::is_always_lock_free, "a signal handler needs a lock-free pointer");
 
-// abort() ends the program as before once this returns.
+// Arms the watchdog and flushes the log, then re-raises SIGABRT under the default handler.
 void handle_abort(int)
 {
-    finish_background_log_in_signal_handler(CRASH_LOG_LIMIT);
+    begin_crash(CrashWork::REPORT);
+    std::signal(SIGABRT, SIG_DFL);
+    std::raise(SIGABRT);
 }
 
 // For an exit that does not go through end_program(), such as the CREATE macro's when memory runs out.
 void stop_log_at_exit()
 {
-    static_cast<void>(stop_background_log());
+    if (!stop_background_log()) {
+        // atexit cannot read the original status (e.g., exit(0)); _Exit(EXIT_FAILURE) avoids hanging (see stop_background_log() for STOP_LIMIT).
+        std::_Exit(EXIT_FAILURE);
+    }
 }
 
 } // namespace
@@ -67,6 +72,12 @@ bool prepare_for_background_threads()
         log("SYSERR: the background log may lose its last lines when the server stops.");
     }
     return true;
+}
+
+//============================================================================
+void end_program(int exit_status)
+{
+    end_program(exit_status, STOP_LIMIT);
 }
 
 //============================================================================

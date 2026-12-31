@@ -3,14 +3,18 @@
 #include "rots/log_writer/file_log.h"
 #include "rots/log_writer/log_writer.h"
 #include "rots/log_writer/standard_error_log.h"
-#include "utils.h"
 
+#include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <cstddef>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace {
@@ -20,6 +24,9 @@ using log_writer::LogDestination;
 using log_writer::LogFile;
 using log_writer::LogWriter;
 using log_writer::StandardErrorLog;
+
+// Buffer size for the leading timestamp produced by log_time_text().
+constexpr std::size_t LOG_TIME_BUFFER_SIZE = 32;
 
 // Both are in the game's data directory, its working directory.
 constexpr const char* LAST_COMMANDS_PATH = "last_cmds";
@@ -48,6 +55,37 @@ static_assert(std::atomic<LogWriter*>::is_always_lock_free
         && std::atomic<LogWriteTimer*>::is_always_lock_free,
     "a signal handler needs lock-free pointers");
 
+// Writes the std::string_view referenced by context directly to standard error.
+void write_standard_error_line(void* context)
+{
+    const std::string_view* const line = static_cast<const std::string_view*>(context);
+    standard_error_log.write(*line);
+}
+
+// Formats the leading timestamp of a log line, such as "Thu Dec 24 14:19:06".
+std::string log_time_text()
+{
+    const std::chrono::system_clock::time_point current_time = std::chrono::system_clock::now();
+    const std::time_t now = std::chrono::system_clock::to_time_t(current_time);
+    std::array<char, LOG_TIME_BUFFER_SIZE> text { };
+    const std::tm* const local_time = std::localtime(&now);
+    if (local_time == nullptr) {
+        // Logging here would recurse back into log_time_text().
+        return std::string();
+    }
+    const std::size_t length = std::strftime(text.data(), text.size(), "%a %b %e %H:%M:%S", local_time);
+    return std::string(text.data(), length);
+}
+
+// Formats the trailing text of a log line, substituting "(null)" when text is null.
+std::string log_line_end(const char* text)
+{
+    if (text == nullptr) {
+        return " :: (null)\n";
+    }
+    return std::string(" :: ") + text + "\n";
+}
+
 } // namespace
 
 //============================================================================
@@ -67,12 +105,27 @@ void write_server_log(std::string_view line)
 
     LogWriteTimer* const timer = write_timer;
     if (timer != nullptr) {
-        timer->start_write();
+        timer->time_write(write_standard_error_line, &line);
+        return;
     }
     standard_error_log.write(line);
-    if (timer != nullptr) {
-        timer->end_write();
-    }
+}
+
+//============================================================================
+void write_timestamped_server_log(const char* text)
+{
+    const std::string timestamp = log_time_text();
+    const std::string line_end = log_line_end(text);
+    write_server_log(timestamp + line_end);
+}
+
+//============================================================================
+void write_mudlog_to_server_log(char type, const char* text)
+{
+    const std::string type_text = std::to_string(type);
+    const std::string timestamp = log_time_text();
+    const std::string line_end = log_line_end(text);
+    write_server_log(type_text + ", " + timestamp + line_end);
 }
 
 //============================================================================
@@ -91,7 +144,7 @@ void open_last_commands()
     std::filesystem::rename(LAST_COMMANDS_PATH, CRASH_COMMANDS_PATH, error);
     if (error && error != std::errc::no_such_file_or_directory) {
         const std::string message = "SYSERR: could not keep the last run's commands: " + error.message();
-        log(message.c_str());
+        write_timestamped_server_log(message.c_str());
     }
     last_commands_log().start_over();
 }
@@ -138,11 +191,11 @@ void start_background_log(LogDestination& server_log, LogDestination& last_comma
         started = std::make_unique<LogWriter>(server_log, last_commands);
     } catch (const std::system_error& error) {
         const std::string message = std::string("SYSERR: the background log could not start: ") + error.what();
-        log(message.c_str());
+        write_timestamped_server_log(message.c_str());
         return;
     }
 
-    log("Writing the logs in the background.");
+    write_timestamped_server_log("Writing the logs in the background.");
     line_writer = started.get();
     background_log = started.release();
 }
@@ -184,13 +237,15 @@ void report_background_log()
     if (report.lost_lines > 0) {
         const std::string message = "SYSERR: " + std::to_string(report.lost_lines)
             + " log lines were lost because the disk was too slow.";
-        log(message.c_str());
+        write_timestamped_server_log(message.c_str());
     }
 }
 
 //============================================================================
 void finish_background_log_in_signal_handler(std::chrono::milliseconds limit)
 {
+    // Stop calling into the timer from signal context before handing writes to standard error.
+    write_timer.store(nullptr);
     // The writer is not destroyed: the code the signal interrupted may be inside it.
     LogWriter* const writer = line_writer.exchange(nullptr);
     if (writer != nullptr) {

@@ -3,6 +3,7 @@
 
 #include "interpre.h"
 #include "rots/net/rots_net.h"
+#include "rots/pulse_timing/network_health.h"
 #include "rots/pulse_timing/perf_stats.h"
 #include "rots/pulse_timing/perf_text.h"
 #include "rots/pulse_timing/script_place.h"
@@ -18,6 +19,7 @@ using rots::pulse_timing::PerfScriptKind;
 using rots::pulse_timing::PerfServerUse;
 using rots::pulse_timing::PerfStep;
 using rots::pulse_timing::PerfWindow;
+using rots::pulse_timing::PlayerReading;
 
 // The performance timer: times each game-loop pulse by step and logs the slow ones. The
 // perf_timer game option switches it on and off at once. Its log lines go to the game log and, with
@@ -176,13 +178,6 @@ PerfServerCounters perf_read_server_counters();
 PerfServerUse perf_server_use(const PerfServerCounters& before, const PerfServerCounters& after,
     int64_t elapsed_us);
 
-// One player's connection at one reading.
-struct PlayerReading {
-    int now_ms;
-    // Their usual round trip before this reading, and how many readings it comes from.
-    int usual_ms;
-    int readings;
-};
 // Sums up a reading of count players.
 PerfNetwork perf_judge_network(const PlayerReading* readings, int count);
 // True when enough players are well above their usual time together to blame the network.

@@ -228,6 +228,31 @@ private:
     std::string contents;
 };
 
+// A LogWriteTimer that records how many synchronous writes it wrapped and invokes the callback.
+class RecordingLogWriteTimer final : public LogWriteTimer {
+public:
+    void time_write(void (*write_function)(void*), void* context) override
+    {
+        ASSERT_NE(write_function, nullptr);
+        ++timed_writes;
+        write_function(context);
+    }
+
+    void add_background_writes(
+        std::chrono::microseconds, std::chrono::microseconds) override
+    {
+    }
+
+    [[nodiscard]] int timed_write_count() const
+    {
+        return timed_writes;
+    }
+
+private:
+    // Number of synchronous write calls observed by time_write().
+    int timed_writes = 0;
+};
+
 } // namespace
 
 TEST_F(ServerLogTest, LogWritesTheTimeAndTheText)
@@ -556,4 +581,72 @@ TEST_F(ServerLogTest, ACrashWithOneThreadCleansUp)
             end_crashed_program(0);
         },
         ::testing::ExitedWithCode(CLEANED_UP_STATUS), "");
+}
+
+TEST_F(ServerLogTest, TimeWriteWrapsSynchronousWrites)
+{
+    RecordingLogWriteTimer timer;
+    set_log_write_timer(&timer);
+    testing::internal::CaptureStderr();
+    write_server_log("timed line\n");
+    const std::string written = testing::internal::GetCapturedStderr();
+    set_log_write_timer(nullptr);
+
+    EXPECT_EQ(timer.timed_write_count(), 1);
+    EXPECT_EQ(written, "timed line\n");
+}
+
+TEST_F(ServerLogTest, FinishInSignalHandlerClearsWriteTimer)
+{
+    RecordingLogWriteTimer timer;
+    set_log_write_timer(&timer);
+    finish_background_log_in_signal_handler(SHORT_LIMIT);
+
+    testing::internal::CaptureStderr();
+    write_server_log("after signal\n");
+    const std::string written = testing::internal::GetCapturedStderr();
+    set_log_write_timer(nullptr);
+
+    EXPECT_EQ(timer.timed_write_count(), 0);
+    EXPECT_EQ(written, "after signal\n");
+}
+
+// ::testing::KilledBySignal is unavailable on Windows.
+#ifndef _WIN32
+// Tests non-abort() SIGABRT delivery (such as kill -ABRT) so the test confirms handle_abort()
+// terminates with SIGABRT instead of returning to _Exit(HUNG_STATUS).
+TEST_F(ServerLogTest, AnAbortWithAStalledLogStillTerminates)
+{
+    constexpr std::chrono::seconds STALLED_WRITE(60);
+    constexpr std::chrono::seconds STALL_TIMEOUT(30);
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    EXPECT_EXIT(
+        {
+            log_a_last_line(STALLED_WRITE);
+            std::raise(SIGABRT);
+            std::_Exit(HUNG_STATUS);
+        },
+        ::testing::KilledBySignal(SIGABRT), "");
+    const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - started;
+    const std::chrono::milliseconds elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    EXPECT_LT(elapsed_ms, STALL_TIMEOUT) << "elapsed_ms=" << elapsed_ms.count();
+}
+#endif
+
+// Verifies stop_log_at_exit() forfeits exit(0)'s status after a crash handler gave up, rather than hanging.
+TEST_F(ServerLogTest, ExitingAfterGivingUpOnAStalledLogExitsWithFailure)
+{
+    constexpr std::chrono::seconds STALLED_WRITE(60);
+    constexpr std::chrono::seconds STALL_TIMEOUT(30);
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    EXPECT_EXIT(
+        {
+            log_a_last_line(STALLED_WRITE);
+            finish_background_log_in_signal_handler(SHORT_LIMIT);
+            std::exit(0);
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "");
+    const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - started;
+    const std::chrono::milliseconds elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    EXPECT_LT(elapsed_ms, STALL_TIMEOUT) << "elapsed_ms=" << elapsed_ms.count();
 }
