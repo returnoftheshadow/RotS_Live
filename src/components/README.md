@@ -746,8 +746,6 @@ Some damage is not found this way:
 
 #### Differences from the live functions
 
-* Renaming refuses a name that any account lists. The live command checks only
-  the character's own account.
 * Renaming stores the new name in the character record at once, where the server
   does so at the next save. The host still adds the name-change event.
 * Renaming takes a migration backup along to the new name. The server leaves it

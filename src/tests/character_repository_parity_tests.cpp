@@ -1297,9 +1297,17 @@ TEST_F(SetAsideParity, TwoCharactersWithOnePlayerIdBothWorkOnBothSides)
 // The server refuses to boot over these files. The repository refuses only the name.
 TEST_F(SetAsideParity, ANameTwoAccountsListIsRefusedOnBothOfThem)
 {
+    // The server refuses to rename onto a name it can see on another account, so the second account
+    // is out of its sight during the rename.
+    const std::string hidden_folder = SERVER_ROOT + "/hidden-account";
+    std::error_code error;
+    std::filesystem::rename(SECOND_FOLDER, hidden_folder, error);
+    ASSERT_FALSE(error) << error.message();
     ASSERT_TRUE(account::admin_rename_linked_character(
         SERVER_ROOT, "one", "aragorn", "gimli", NOW, nullptr, &server_error))
         << server_error;
+    std::filesystem::rename(hidden_folder, SECOND_FOLDER, error);
+    ASSERT_FALSE(error) << error.message();
     EXPECT_EQ(open_repository(), (std::vector<std::string> { "legolas 2 20" }));
     EXPECT_EQ(problem_kinds(),
         (std::vector<ScanProblem::Kind> { ScanProblem::Kind::SHARED_CHARACTER_NAME,

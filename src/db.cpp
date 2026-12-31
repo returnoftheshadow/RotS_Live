@@ -669,7 +669,7 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
     const int listed_index = find_player_table_index_by_name(stored_character.name);
     if (listed_index >= 0) {
         const player_index_element& listed = player_table[listed_index];
-        if (has_suffix(listed.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+        if (ascii::ends_with(listed.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
             // The paths are left out of the log, because they hold email addresses.
             const std::string this_account = "account '" + account_name + "'";
             fail_duplicate_player_index_entry(stored_character.name, "an earlier account", this_account.c_str());
@@ -1072,7 +1072,7 @@ static bool archive_character_file_copy(const char* source_path, const char* nam
 bool may_delete_player_character(int index)
 {
     const player_index_element& entry = player_table[index];
-    if (!has_suffix(entry.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
+    if (!ascii::ends_with(entry.ch_file, rots::storage_keys::CHARACTER_SUFFIX)) {
         return true;
     }
 
