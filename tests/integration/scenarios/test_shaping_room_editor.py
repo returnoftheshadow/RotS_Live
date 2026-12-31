@@ -63,7 +63,7 @@ STAT_NO_AFFECTIONS = "Affections: None."
 # The /3 room-flag prompt with the room's flags, 0 (DIGITCHANGEL, shaperom.cpp).
 ROOM_FLAGS_PROMPT = "Enter room flags [0]:"
 # An answer that sets SHADOWY (bit 6), then stops at a word that is not a flag, so bit 7
-# (NO_MAGIC) after it is not set.
+# (NO_BLINK) after it is not set.
 MULTI_FLAG_ANSWER = "p6 pause p7"
 # What shape_flag_value (shapemob.cpp) prints for MULTI_FLAG_ANSWER.
 MULTI_FLAG_STOPPED_REPLY = "Stopped at 'pause': it and the rest were not applied."

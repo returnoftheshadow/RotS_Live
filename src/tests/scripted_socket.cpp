@@ -68,6 +68,15 @@ void ScriptedSocket::queue_input(std::string_view bytes)
     m_read_steps.push_back({ StepKind::Bytes, std::string(bytes) });
 }
 
+size_t ScriptedSocket::unread_bytes() const
+{
+    size_t byte_count = 0;
+    for (const Step& step : m_read_steps) {
+        byte_count += step.bytes.size();
+    }
+    return byte_count;
+}
+
 void ScriptedSocket::queue_end_of_file()
 {
     m_read_steps.push_back({ StepKind::EndOfFile, std::string() });

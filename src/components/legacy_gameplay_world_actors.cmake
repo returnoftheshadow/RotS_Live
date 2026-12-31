@@ -56,9 +56,14 @@ rots_component(
         tests/act_wiz_tests.cpp
         tests/valid_name_tests.cpp
         tests/quiet_gear_change_tests.cpp
+        tests/split_gold_tests.cpp
         tests/mob_walker_tests.cpp
         tests/script_flow_tests.cpp
         tests/script_command_tests.cpp
+        tests/script_object_move_tests.cpp
+        tests/script_operand_tests.cpp
+        tests/script_room_walk_tests.cpp
+        tests/script_signal_tests.cpp
         tests/shop_tests.cpp
         tests/object_trigger_extract_tests.cpp
         tests/character_trigger_extract_tests.cpp

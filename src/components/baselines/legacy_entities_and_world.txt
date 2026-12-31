@@ -264,11 +264,13 @@ handler.cpp -> legacy_session_and_transport include interpre.h
 handler.cpp -> legacy_session_and_transport include msdp_mode.h
 handler.cpp -> legacy_session_and_transport include platdef.h
 handler.cpp -> legacy_session_and_transport include protocol.h
+handler.cpp -> legacy_session_and_transport symbol _Z10end_snoopsR15descriptor_data # upstream: ends snoops and clears waiting input as a character leaves the game, and scripts warn builders
 handler.cpp -> legacy_session_and_transport symbol _Z11abort_delayP9char_data
 handler.cpp -> legacy_session_and_transport symbol _Z12close_socketP15descriptor_datai
 handler.cpp -> legacy_session_and_transport symbol _Z12search_blockPcPS_c
 handler.cpp -> legacy_session_and_transport symbol _Z12send_to_charPKcPK9char_data
 handler.cpp -> legacy_session_and_transport symbol _Z13vsend_to_charPK9char_dataPKcz
+handler.cpp -> legacy_session_and_transport symbol _Z17clear_queue_afterR5txt_qi # upstream: ends snoops and clears waiting input as a character leaves the game, and scripts warn builders
 handler.cpp -> legacy_session_and_transport symbol _Z19show_character_menuP15descriptor_data
 handler.cpp -> legacy_session_and_transport symbol _Z3actPKciP9char_dataPK8obj_dataPvic
 handler.cpp -> legacy_session_and_transport symbol descriptor_list

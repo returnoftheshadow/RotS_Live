@@ -69,7 +69,7 @@ def numbered(first: int, *names: str) -> tuple[tuple[str, int], ...]:
 
 # Room flags, the second number of a room's header ('room_flags', structs.h).
 ROOM_FLAGS = NameTable("structs.h", "", bits(
-    "DARK", "DEATH", "NO_MOB", "INDOORS", "NORIDE", "PERMAFFECT", "SHADOWY", "NO_MAGIC", "TUNNEL",
+    "DARK", "DEATH", "NO_MOB", "INDOORS", "NORIDE", "PERMAFFECT", "SHADOWY", "NO_BLINK", "TUNNEL",
     "PRIVATE", "GODROOM", "BFS_MARK", "DRINK_WATER", "DRINK_POISON", "SECURITYROOM", "PEACEROOM",
     "NO_TELEPORT", "HIDE_VNUM",
 ))
@@ -144,7 +144,7 @@ AFFECT_FLAGS = NameTable("structs.h", "AFF_", bits(
 SCRIPT_TRIGGERS = NameTable("script.h", "", numbered(
     11, "ON_ENTER", "ON_BEFORE_ENTER", "ON_BEFORE_DIE", "ON_DIE", "ON_RECEIVE", "ON_EXAMINE_OBJECT",
     "ON_HEAR_SAY", "ON_DAMAGE", "ON_EAT", "ON_DRINK", "ON_WEAR", "ON_PULL", "ON_HEAR_YELL",
-    "ON_PATH_END",
+    "ON_PATH_END", "ON_HEAR_SIGNAL",
 ))
 # Every table, for the test that checks them against the headers.
 ALL_TABLES = (

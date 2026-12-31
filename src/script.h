@@ -14,6 +14,8 @@
 
 #include "structs.h" /* For the char_data structure */
 
+#include <string>
+
 // defines: 1-9: flow control, 10-29: triggers, 29- script commands
 
 inline constexpr int SCRIPT_BEGIN = 1; //  Marks the beginning of a block
@@ -45,6 +47,7 @@ inline constexpr int ON_WEAR = 21; //  When a character places an object into th
 inline constexpr int ON_PULL = 22; //  When a character pulls a lever (return FALSE - lever is not pulled)
 inline constexpr int ON_HEAR_YELL = 23; // When a character hears another yell
 inline constexpr int ON_PATH_END = 24; // When a walker mob completes its route (mob_walker.cpp). Return value is ignored.
+inline constexpr int ON_HEAR_SIGNAL = 25; // When a script signals the mob (SIGNAL_ROOM, SIGNAL_CHAR). Return value is ignored.
 
 inline constexpr int SCRIPT_DO_SAY = 30; //  Script command do_say - similar to ACMD
 inline constexpr int SCRIPT_ASSIGN_STR = 31; //  Assign the contents of param1 to script variable str1
@@ -97,6 +100,8 @@ inline constexpr int SCRIPT_IF_INT_FALSE = 76; //  Test to see whether one integ
 inline constexpr int SCRIPT_LOAD_OBJ_X = 77; //  Load an object from another object - note this object is not placed in the game
 inline constexpr int SCRIPT_SECTION = 78; //  A title row for the editor's list: text is "title | comment", does nothing when run
 inline constexpr int SCRIPT_RESTYLE_OBJ = 79; //  Change an object, in place, into another look of its family
+inline constexpr int SCRIPT_SIGNAL_ROOM = 80; //  Set off ON_HEAR_SIGNAL on every mob in a room; players see nothing
+inline constexpr int SCRIPT_SIGNAL_CHAR = 81; //  Set off ON_HEAR_SIGNAL on one mob, wherever it is
 
 inline constexpr int SCRIPT_COMMAND_NONE = 99; //  Given to new or unused commands
 // 999 - reserved for script loading - do not use
@@ -162,9 +167,49 @@ inline constexpr int SCRIPT_PARAM_CH1_RANK = 114;
 inline constexpr int SCRIPT_PARAM_CH2_RANK = 215;
 inline constexpr int SCRIPT_PARAM_CH3_RANK = 314;
 
+// The side a character's race is on, a SCRIPT_SIDE_ number. Read only.
+inline constexpr int SCRIPT_PARAM_CH1_SIDE = 120;
+inline constexpr int SCRIPT_PARAM_CH2_SIDE = 220;
+inline constexpr int SCRIPT_PARAM_CH3_SIDE = 320;
+
+/* What chN.side holds. Builders type these numbers in scripts, so they never change. Two players
+ * are on the same side by these numbers exactly when other_side() (handler.h) says they are. */
+inline constexpr int SCRIPT_SIDE_NONE = 0; // gods, and helper mobs of race god
+inline constexpr int SCRIPT_SIDE_LIGHT = 1;
+inline constexpr int SCRIPT_SIDE_DARK = 2;
+inline constexpr int SCRIPT_SIDE_THIRD = 3; // Uruk-lhuth and Haradrim
+inline constexpr int SCRIPT_SIDE_EASTERLING = 4; // mobs only
+
 inline constexpr int SCRIPT_PARAM_OB1_VNUM = 402;
 inline constexpr int SCRIPT_PARAM_OB2_VNUM = 502;
 inline constexpr int SCRIPT_PARAM_OB3_VNUM = 602;
+
+/* A number typed into a field that also takes a variable (the IF_INT_EQUAL, _LESS and _GREATER
+ * fields, and the two numbers of the SET_INT_ math commands) is stored plus SCRIPT_NUMBER_BASE, so that 110 is never read as ch1.level and 0 is never read
+ * as an empty field. In a world file a typed 31 is 1000000031. The limit keeps the stored value,
+ * and the span between any two typed ends of a SET_INT_RANDOM, inside an int. */
+inline constexpr int SCRIPT_NUMBER_BASE = 1000000000;
+inline constexpr int SCRIPT_NUMBER_LIMIT = 900000000;
+
+// Whether <param> is a stored typed number.
+constexpr bool is_script_typed_number(int param)
+{
+    return param >= SCRIPT_NUMBER_BASE - SCRIPT_NUMBER_LIMIT && param <= SCRIPT_NUMBER_BASE + SCRIPT_NUMBER_LIMIT;
+}
+// How <number>, from -SCRIPT_NUMBER_LIMIT to SCRIPT_NUMBER_LIMIT, is stored in a row.
+constexpr int script_typed_number(int number) { return SCRIPT_NUMBER_BASE + number; }
+
+// Whether <param> is a variable that holds a number: int1-3, chN.level/.hit/.race/.exp/.rank/.side, obN.vnum.
+bool is_script_number_variable(int param);
+// Whether <param> is a variable that holds a room: rm1-3, chN.room.
+bool is_script_room_variable(int param);
+/* Whether <param> is a room vnum typed into a room field, which is stored as it is. The numbers
+ * that stand for a variable (102 is ch1.room) are never a typed room. */
+bool is_script_typed_room(int param);
+// The room field of a command that acts on a room, as an index into param[]; -1 for the others.
+int script_room_field(int command_type);
+// 1 if a script may write to this number variable, 0 if it is read only (chN.level, obN.vnum...).
+int is_int_param_writable(int param);
 
 // Returns the 0-based table index for script vnum `number`, or -1 if not found.
 int find_script_by_number(int number);
@@ -186,6 +231,7 @@ inline constexpr int MAX_SCRIPT_RUNS_PER_EVENT = 10000;
  *     script does not run, and 0 is returned: no damage is to be dealt.
  *   - ON_HEAR_SAY, ON_HEAR_YELL: once the mob is freed its yell script does not run; once the
  *     speaker is, the yell script is told nobody spoke.
+ *   - ON_HEAR_SIGNAL: as ON_HEAR_SAY, without the yell script.
  *
  * A script refused at either limit does not run (one SYSERR per event and limit) and counts as
  * returning 1, or 0 for ON_BEFORE_ENTER and ON_DAMAGE. */
@@ -229,6 +275,13 @@ char_data* next_person_after_trigger(const room_data& room, char_data* current,
 /* The same for a loop over <room>'s contents. */
 obj_data* next_content_after_trigger(const room_data& room, obj_data* current,
     bool current_freed, obj_data* following);
+
+/* Sets off <trigger_type> (ON_HEAR_SAY or ON_HEAR_SIGNAL) on every mob in <room> but <speaker>, who
+ * may be elsewhere: each hears <text>. Once a script has freed the speaker, the rest hear it from
+ * nobody. A signal reaches each mob that was there when it was sent, if it is still there at its
+ * turn; a say ends early after a listener that left the room. The caller must not use <speaker>
+ * afterwards without a freed_watch of its own. */
+void trigger_room_hear(int trigger_type, room_data& room, char_data* speaker, char* text);
 /* True if <object> is on the next_content list that starts with <first>: a room's contents, an
  * inventory or a container's contents. <object> is compared by address and never read, so it may
  * be one that has been freed: the answer is then false, unless an object made since at the same
@@ -241,6 +294,10 @@ void continue_char_script(char_data* ch);
 
 /* Report script lines whose vnums name nothing -- informational only. */
 void check_script_vnums(int script_index, struct char_data* to);
+/* Tells <to>, the builder implementing the script, about each row that uses chN.room for a mob that
+ * LOAD_MOB made and no row before it has placed, once for each LOAD_MOB. It reads the rows from top
+ * to bottom, so a mob placed in only one branch of an IF counts as placed. */
+void warn_of_unplaced_mob_rooms(int script_index, const struct char_data* to);
 bool is_restyle_target_param(int param); /* int1-3 or obN.vnum */
 // Validates vnums and index ranges across all loaded scripts at boot, logging mismatches
 // without modifying any script.

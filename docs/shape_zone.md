@@ -91,6 +91,9 @@ owners/implementors.
    only matching commands: `M` for every `M` row, `G * 6023` for every `G` row
    giving object 6023, `=` for every section, `*` for the whole list again.
    The list's first line shows the filter (`Filter is: M * * * * * * * *`).
+   `/52` limits `/50` to a range of command numbers: `40 80` lists 40 to 80,
+   `40` lists from 40 to the end, `0` lists everything again, blank keeps the
+   range. It works together with the filters and lasts until you stop shaping.
 8. **Save / exit**: `/save` writes the `.zon` file (after copying the old one
    to `world/zon/oldzons/`), `/implement` syncs the live world, `/done` does both
    and exits, `/free` abandons the session without saving. If the save fails,
@@ -115,8 +118,9 @@ owners/implementors.
 
 ## If-flag reference
 
-Every command except `A` uses an if-flag to decide whether it runs. The base
-values are:
+Every command uses an if-flag to decide whether it runs, except a section
+(`=`), which does nothing at reset. On an `A` the editor always sets it to `1`.
+The base values are:
 
 | Flag | Meaning |
 |------|---------|
@@ -124,7 +128,7 @@ values are:
 | `1` | Perform if the previous command ran. |
 | `2` | Perform if the last mobile was loaded. |
 | `4` | Perform if the last object was loaded. |
-| `8` | Invert the conditions (turns “if previous ran” into “if previous did *not* run”). |
+| `8` | On its own, always runs (same as `0`). Added to other flags, inverts them (turns “if previous ran” into “if previous did *not* run”). |
 | `9` | Shorthand for “previous command did NOT run” (`1 + 8`). |
 | `10` | Last mobile was NOT loaded (`2 + 8`). |
 | `12` | Last object was NOT loaded (`4 + 8`). |
@@ -134,10 +138,22 @@ values are:
 | `40` | Total darkie fame ≤ whitie fame (`32 + 8`). |
 | `64` | Sun is up. |
 | `72` | Sun is not up (`64 + 8`). |
+| `128` | A player is in the zone (immortals count). |
+| `136` | No player is in the zone (`128 + 8`). |
 
 Because the flag is a bitvector, add the values you need (except the “invert”
 options, which already include 8). Example: `if_flag 3` means “run if previous
 command succeeded AND the last mobile loaded”.
+
+Flags `4` and `12` can go by an older object:
+
+- An `O` that is skipped by its if-flag, or fails on max-in-world or chance, leaves
+  the answer from an earlier object as it was. Failing on max-in-room sets it to no.
+- `G` sets it to yes when it loads its object, `K` sets it to no, and `P` and `E`
+  never change it.
+
+To test the `O` right before a command, use `1` or `9`. Flags `2` and `10` do not
+have this problem: an `M` that is skipped or fails always sets the answer to no.
 
 ## Zone command reference
 
@@ -236,21 +252,22 @@ common pattern is `M` → `G` (key) → `D` (lock door).
 
 ### `A` — Auxiliary commands
 
-`A` ignores if-flags and uses a subcommand number:
+`A` takes a subcommand number. The editor does not ask for an if-flag: it always
+stores `1`, so an `A` runs only if the command before it ran.
 
 | Subcmd | Effect |
 |--------|--------|
 | `1` | Set gold on the last mobile to value `(b)`. |
 | `2` | Set difficulty coefficient (XP modifier) on the last mobile. |
 | `3` | Set trophy coefficient on the last mobile. |
-| `4` | Make the last mobile follow the Nth mobile in the room (`b`). |
+| `4` | Make the last mobile follow the `b`th mobile with vnum `c` in the room (`A 4 2 1107` follows the 2nd mobile 1107). |
 | `5` | Set the last object's value number `b` (0-4) to `c`. |
 | `6` | Change what later if-flags see: bit 1 of `b` marks the last command as not run (without it, as run), bit 2 forgets the last mobile, bit 4 forgets the last object. |
 | `7` | Assign a special procedure ID to the last mobile. |
 | `8` | Toggle mobile flags on the last mobile (`A 8 1 <flag#>` sets, `A 8 0 <flag#>` clears; flag numbers match the `shape mob` table). |
 | `9` | Set the butcher item vnum for the last mobile. |
 | `10` | Remove the last loaded mobile (`b=1`) or object (`b=2`). |
-| `11` | Set race aggression for the last mobile; pass the bitmask that matches the target `RACE_*` value from `src/structs.h` (e.g., `1 << RACE_HUMAN`). |
+| `11` | Set race aggression for the last mobile; pass the bitmask that matches the target `RACE_*` value from `src/structs.h` (e.g., `1 << RACE_HUMAN`). Values above 65535 are lost at the next reboot, so undead, olog-hai, haradrim and troll must be set on the mob itself (`shape mob` `/20`, simple `/11`). |
 | `12` | Set the script number for the last mobile. |
 
 Use these sparingly; most behaviour should come from `shape mob` definitions.
@@ -322,15 +339,14 @@ without a comment only the title row shows.
 
 ### Other command letters
 
-- `N`, `H`, `Q` are reserved variants of `M`/`E` for special systems; consult an
-  implementor before using them.
+- `N`, `H`, `Q`: the editor accepts them, but they do nothing when the zone resets.
 
 ## Examples
 
 ### Guard with a partial kit and rare drop
 
 ```
-M 0 1205 1201 0 100 100 2 1      ; load two town guards in room 1201
+M 0 1205 1201 0 100 100 2 1      ; load a town guard in room 1201, one per reset, up to 2
 K 2 4001 4002 -1 -1 -1 -1 -1    ; wear tunic + helm
 E 2 4003 16 0 100                ; wield spear (100%)
 E 2 5200 11 0 15                 ; 15% chance to wear a tower shield
@@ -347,12 +363,13 @@ actually loaded.
 O 0 7001 1610 0 100 1            ; place an oak chest in room 1610
 D 0 1610 1 2                     ; keep the eastern door locked
 P 0 1610 7105 7001 0 100 1       ; put the ritual scroll inside the chest
-P 0 -1 7302 -1 0 50 3            ; 50% chance to add up to 3 gems (uses last object)
+P 0 1610 7302 7001 0 50 3        ; 50% chance to add a gem each reset, up to 3
 ```
 
-The first `P` references the chest explicitly; the second sets both room and
-container to `-1`, so it reuses the “last loaded object” (the chest). Adjust the
-probabilities and counts to taste.
+Both `P` rows name the chest. With `-1` for room and container, a `P` uses the
+“last loaded object” instead. A `P` that loads its object makes that the last
+loaded object, so a second `-1` row would put the gem inside the scroll. Adjust
+the probabilities and counts to taste.
 
 ### Mount maintenance via `L`
 
