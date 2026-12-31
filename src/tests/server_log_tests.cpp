@@ -1,4 +1,5 @@
 #include "../comm.h"
+#include "../program_end.h"
 #include "../server_log.h"
 #include "../structs.h"
 #include "../utils.h"
@@ -29,6 +30,7 @@
 
 int process_input(struct descriptor_data* descriptor);
 void flush_queues(struct descriptor_data* descriptor);
+void diesig(int signal_number);
 extern int iCommands;
 
 namespace {
@@ -136,6 +138,10 @@ constexpr std::chrono::seconds SLOW_WRITE(2);
 constexpr std::chrono::milliseconds SHORT_LIMIT(200);
 // What the restart script reads as a reboot.
 constexpr int REBOOT_STATUS = 52;
+// What a test's program ends with when it ends through exit() and so runs its exit handlers.
+constexpr int CLEANED_UP_STATUS = 77;
+// What a test's program ends with when nothing ended it while it hung.
+constexpr int HUNG_STATUS = 78;
 
 // Standard error on a disk that takes delay for each write.
 class SlowErrorLog final : public log_writer::LogDestination {
@@ -172,7 +178,9 @@ void log_a_last_line(std::chrono::seconds delay)
     // They outlive the writer, which the end of the program may leave running.
     static SlowErrorLog slow_log(delay);
     static NoLog no_log;
-    start_background_log(slow_log, no_log);
+    if (prepare_for_background_threads()) {
+        start_background_log(slow_log, no_log);
+    }
     log(LAST_LINE);
 }
 
@@ -388,12 +396,10 @@ TEST_F(ServerLogTest, StoppingGivesUpOnAStalledDiskAndKeepsTheLinesForLater)
     start_background_log(held_log, no_log);
     log("one");
     EXPECT_FALSE(stop_background_log(SHORT_LIMIT));
-    EXPECT_TRUE(background_log_thread_runs());
     log("two");
 
     held_log.release();
     EXPECT_TRUE(stop_background_log());
-    EXPECT_FALSE(background_log_thread_runs());
     EXPECT_NE(held_log.text().find(" :: one\n"), std::string::npos) << held_log.text();
     EXPECT_NE(held_log.text().find(" :: two\n"), std::string::npos) << held_log.text();
 }
@@ -465,6 +471,29 @@ TEST_F(ServerLogTest, ACrashWritesTheLastLines)
         LAST_LINE);
 }
 
+// The signals that save the players first, such as SIGFPE, end the program as a normal stop does.
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersWritesTheLastLinesAndEndsWithSuccess)
+{
+    EXPECT_EXIT(
+        {
+            std::signal(SIGFPE, diesig);
+            log_a_last_line(SLOW_WRITE);
+            std::raise(SIGFPE);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersEndsWithSuccessWithoutTheBackgroundLog)
+{
+    EXPECT_EXIT(
+        {
+            std::signal(SIGFPE, diesig);
+            log(LAST_LINE);
+            std::raise(SIGFPE);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
 TEST_F(ServerLogTest, AnAbortWritesTheLastLines)
 {
     EXPECT_DEATH(
@@ -476,13 +505,55 @@ TEST_F(ServerLogTest, AnAbortWritesTheLastLines)
 }
 
 // diesig() takes the lines away from the writer and then saves the players, which can crash too.
-TEST_F(ServerLogTest, ACrashHandlerStillKnowsOfTheThreadAfterAnotherGaveUpOnIt)
+// The second handler must still end the program without exit(), whose handlers would run here.
+TEST_F(ServerLogTest, ACrashWhileHandlingACrashStillEndsWithoutCleaningUp)
 {
     EXPECT_EXIT(
         {
             log_a_last_line(SLOW_WRITE);
-            finish_background_log_in_signal_handler();
-            std::_Exit(background_log_thread_runs() && !stop_background_log() ? 0 : 1);
+            std::atexit([]() { std::_Exit(CLEANED_UP_STATUS); });
+            begin_crash(CrashWork::SAVE_PLAYERS);
+            begin_crash(CrashWork::REPORT);
+            end_crashed_program(0);
         },
         ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
+// The restart script waits for the program to end, so a crash report that hangs must not keep it.
+// Takes 10 seconds, the time a report gets.
+TEST_F(ServerLogTest, ACrashWhoseReportHangsIsEnded)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(std::chrono::seconds(0));
+            begin_crash(CrashWork::REPORT);
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            std::_Exit(HUNG_STATUS);
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), LAST_LINE);
+}
+
+// Saving every player can take longer than a report, and ending it early would cut a file short.
+TEST_F(ServerLogTest, ACrashThatSavesThePlayersGetsLongerThanAReport)
+{
+    EXPECT_EXIT(
+        {
+            log_a_last_line(std::chrono::seconds(0));
+            begin_crash(CrashWork::SAVE_PLAYERS);
+            std::this_thread::sleep_for(std::chrono::seconds(12));
+            end_crashed_program(0);
+        },
+        ::testing::ExitedWithCode(0), LAST_LINE);
+}
+
+// Without a second thread a crash ends through exit(), as it always has.
+TEST_F(ServerLogTest, ACrashWithOneThreadCleansUp)
+{
+    EXPECT_EXIT(
+        {
+            std::atexit([]() { std::_Exit(CLEANED_UP_STATUS); });
+            begin_crash(CrashWork::REPORT);
+            end_crashed_program(0);
+        },
+        ::testing::ExitedWithCode(CLEANED_UP_STATUS), "");
 }

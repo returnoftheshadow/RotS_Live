@@ -28,6 +28,7 @@
 #include "interpre.h"
 #include "limits.h"
 #include "mudlle.h"
+#include "new_character_names.h"
 #include "object_skins.h"
 #include "pkill.h"
 #include "profs.h"
@@ -3234,8 +3235,7 @@ ACMD(do_wizset)
             send_to_char("You can only rename online characters.", ch);
             return;
         }
-        extern int valid_name(char*);
-        if (!valid_name(val_arg)) {
+        if (new_character_name_refusal(val_arg)) {
             send_to_char("Invalid name, please try another.", ch);
             return;
         }

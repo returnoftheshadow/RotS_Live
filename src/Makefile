@@ -113,6 +113,7 @@ SOURCES := \
     player_id_record.cpp \
     profession_points.cpp \
     profs.cpp \
+    program_end.cpp \
     prompt_marker.cpp \
     protocol.cpp \
     ranger.cpp \

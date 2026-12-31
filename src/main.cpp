@@ -2,7 +2,7 @@
 #include "game_run_settings.h"
 #include "password_login_only.h"
 #include "real_time_tick_schedule.h"
-#include "server_log.h"
+#include "program_end.h"
 #include "server_startup.h"
 #include "utils.h"
 

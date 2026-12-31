@@ -69,7 +69,6 @@ rots_component(
         character_creation
         account_domain
         boot_options
-        log_writer
         net
         legacy_entities_and_world
 )

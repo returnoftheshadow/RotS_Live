@@ -5,7 +5,7 @@
 
 namespace rots::diagnostic_log {
 
-// Importance of a synchronous diagnostic.
+// Importance of a diagnostic.
 enum class Severity {
     DEBUG, // Development detail.
     INFO, // Normal operational event.
@@ -17,8 +17,9 @@ enum class Severity {
 class DiagnosticLogger {
 public:
     virtual ~DiagnosticLogger() = default;
-    // Delivers message unchanged at severity before returning, without retaining a view of it.
-    // Implementations absorb sink failures.
+    // Accepts message unchanged, without keeping a view of it. The host may write it after this
+    // returns, and may lose it when its disk cannot keep up, but it keeps the order of the messages
+    // it writes. Implementations absorb sink failures.
     virtual void log(Severity severity, std::string_view message) noexcept = 0;
 };
 

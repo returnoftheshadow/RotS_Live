@@ -1256,6 +1256,26 @@ TEST(ActWiz, WizsetNameSaysOnlyThatTheRenameSucceeded)
     free_char(implementor);
 }
 
+// The rule for a new character's name holds for a rename as well.
+TEST(ActWiz, WizsetNameNoLongerAcceptsAFillerWord)
+{
+    const rots_tests::TemporaryWorkingDirectory no_forbidden_words;
+    ScopedDescriptorList descriptor_list_guard;
+    ScopedCharacterList character_list_guard;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    descriptor_data descriptor = make_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+    char_data* implementor = make_account_native_implementor(&descriptor, "alpha-admin", "player@example.com", "A-E");
+
+    char command[] = "player aragorn name From";
+    do_wizset(implementor, command, nullptr, 0, 0);
+
+    EXPECT_EQ(std::string(descriptor.output), "Invalid name, please try another.");
+    EXPECT_STREQ(implementor->player.name, "aragorn");
+
+    free_char(implementor);
+}
+
 TEST(ActWiz, WizsetNameRefusesATooLongNameWhenTheForbiddenWordsCannotBeRead)
 {
     // The list of forbidden words is read from the working directory, which is empty here.

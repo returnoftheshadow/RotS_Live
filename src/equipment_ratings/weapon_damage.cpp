@@ -1,7 +1,6 @@
 #include "rots/equipment_ratings/weapon_damage.h"
 
 #include "checked_multiply.h"
-#include "rots/class_catalog/profession_coefficient.h"
 #include "rots/equipment_ratings/swing_speed.h"
 
 #include <algorithm>
@@ -86,11 +85,10 @@ namespace {
 
     // Returns the energy a rated wielder regains, about 100 on average, or 0 when the weapon cannot
     // be swung.
-    int swing_energy(const WeaponStats& weapon)
+    int rated_swing_energy(const WeaponStats& weapon)
     {
         const int swing_speed = weapon_swing_speed(RATED_STRENGTH, weapon.weight, weapon.bulk);
-        const int speed = combined_swing_speed(swing_speed, RATED_SPEED_LIMIT);
-        return class_catalog::doubled_square_root_coefficient(speed / 100) / 20;
+        return swing_energy(combined_swing_speed(swing_speed, RATED_SPEED_LIMIT));
     }
 
     // Returns damage with only three quarters of what exceeds limit.
@@ -121,7 +119,7 @@ std::optional<int> weapon_damage_tenths(const WeaponStats& weapon)
         return fit_into_int(static_cast<std::int64_t>(weapon.level / 3) + weapon.offense + weapon.bulk);
     }
 
-    const int energy = swing_energy(weapon);
+    const int energy = rated_swing_energy(weapon);
     if (energy == 0) {
         return std::nullopt;
     }

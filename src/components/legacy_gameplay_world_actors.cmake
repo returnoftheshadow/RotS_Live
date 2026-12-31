@@ -37,6 +37,7 @@ rots_component(
         mob_progs/shopkeeper.h
         mob_walker.h
         mudlle.h
+        new_character_names.h
         note_writing.h
         script.h
         shop_data.h
