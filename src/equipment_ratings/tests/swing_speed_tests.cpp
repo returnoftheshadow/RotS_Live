@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <limits>
 
 using rots::equipment_ratings::combined_swing_speed;
@@ -121,4 +122,90 @@ TEST(SwingSpeed, ExtremeStrengthClampsWieldedSpeedToIntMax)
     weapon.two_handed = true;
 
     EXPECT_EQ(wielded_swing_speed(weapon), std::numeric_limits<int>::max());
+}
+
+TEST(SwingSpeed, WeaponSwingSpeedClampsOutsideIntRange)
+{
+    EXPECT_EQ(weapon_swing_speed(900, 1, -2), std::numeric_limits<int>::max());
+    EXPECT_EQ(weapon_swing_speed(-900, 1, -2), std::numeric_limits<int>::min());
+}
+
+TEST(SwingSpeed, CombinedSpeedHandlesLargeNullSpeedWithoutOverflowOrZeroDivide)
+{
+    // 65536 * 65536 overflows 32-bit int to 0; 50000 * 50000 overflows signed 32-bit int.
+    EXPECT_EQ(combined_swing_speed(33333, 65536), 33333);
+    EXPECT_EQ(combined_swing_speed(33333, 50000), 33333);
+}
+
+TEST(SwingSpeed, WieldedSpeedClampsExtremeAbilitiesAtLightAndMaxDexterityBulk)
+{
+    constexpr int INT_MAX_VALUE = std::numeric_limits<int>::max();
+    constexpr int INT_MIN_VALUE = std::numeric_limits<int>::min();
+
+    WieldedWeapon light_max;
+    light_max.strength = INT_MAX_VALUE;
+    light_max.dexterity = INT_MAX_VALUE;
+    light_max.weight = 1;
+    light_max.bulk = -2;
+    EXPECT_EQ(wielded_swing_speed(light_max), INT_MAX_VALUE);
+
+    WieldedWeapon light_min;
+    light_min.strength = INT_MIN_VALUE;
+    light_min.dexterity = INT_MIN_VALUE;
+    light_min.weight = 1;
+    light_min.bulk = -2;
+    EXPECT_EQ(wielded_swing_speed(light_min), INT_MIN_VALUE);
+
+    WieldedWeapon max_dexterity_bulk_max;
+    max_dexterity_bulk_max.strength = INT_MAX_VALUE;
+    max_dexterity_bulk_max.dexterity = INT_MAX_VALUE;
+    max_dexterity_bulk_max.weight = 1;
+    max_dexterity_bulk_max.bulk = 3;
+    EXPECT_EQ(wielded_swing_speed(max_dexterity_bulk_max), INT_MAX_VALUE);
+
+    WieldedWeapon max_dexterity_bulk_min;
+    max_dexterity_bulk_min.strength = INT_MIN_VALUE;
+    max_dexterity_bulk_min.dexterity = INT_MIN_VALUE;
+    max_dexterity_bulk_min.weight = 1;
+    max_dexterity_bulk_min.bulk = 3;
+    EXPECT_EQ(wielded_swing_speed(max_dexterity_bulk_min), INT_MIN_VALUE);
+
+    // At bulk -2, the negative strength term flips positive in the blend, exceeding speed.
+    WieldedWeapon light_min_strength_zero_dexterity;
+    light_min_strength_zero_dexterity.strength = INT_MIN_VALUE;
+    light_min_strength_zero_dexterity.dexterity = 0;
+    light_min_strength_zero_dexterity.weight = 1;
+    light_min_strength_zero_dexterity.bulk = -2;
+    EXPECT_EQ(wielded_swing_speed(light_min_strength_zero_dexterity), INT_MAX_VALUE);
+}
+
+TEST(SwingSpeed, SwingEnergyMatchesSquareRootReferenceValues)
+{
+    // Matches doubled_square_root_coefficient(303/678/714) / 20 = 3481/20, 5207/20, 5344/20.
+    EXPECT_EQ(swing_energy(30300), 174);
+    EXPECT_EQ(swing_energy(67800), 260);
+    EXPECT_EQ(swing_energy(71400), 267);
+}
+
+TEST(SwingSpeed, SwingEnergyRoundsDownTenTimesSquareRootOfHundreds)
+{
+    const auto expect_rounded_down = [](std::int64_t hundreds) -> void {
+        const std::int64_t energy = swing_energy(static_cast<int>(hundreds * 100));
+        EXPECT_LE(energy * energy, hundreds * 100) << hundreds;
+        EXPECT_GT((energy + 1) * (energy + 1), hundreds * 100) << hundreds;
+    };
+
+    for (std::int64_t hundreds = 0; hundreds <= 10000; ++hundreds) {
+        expect_rounded_down(hundreds);
+    }
+
+    // Rounding is hardest beside a perfect square; 4634^2 * 100 stays below INT_MAX.
+    constexpr std::int64_t LARGEST_ROOT = 4634;
+    for (std::int64_t root = 101; root <= LARGEST_ROOT; ++root) {
+        expect_rounded_down(root * root - 1);
+        expect_rounded_down(root * root);
+        expect_rounded_down(root * root + 1);
+    }
+    constexpr std::int64_t MAX_HUNDREDS = std::numeric_limits<int>::max() / 100;
+    expect_rounded_down(MAX_HUNDREDS);
 }

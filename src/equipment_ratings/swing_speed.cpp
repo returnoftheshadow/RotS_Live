@@ -1,9 +1,7 @@
 #include "rots/equipment_ratings/swing_speed.h"
 
-#include "checked_multiply.h"
-#include "rots/class_catalog/profession_coefficient.h"
-
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -20,16 +18,30 @@ namespace {
         return static_cast<int>(std::clamp(value, LOWEST, HIGHEST));
     }
 
+    // Returns the unclamped raw swing speed, or 0 when weight is 0 or bulk is -3.
+    // Uses 64-bit math because object shaping allows weights and bulks whose product overflows int.
+    std::int64_t raw_weapon_swing_speed(int ability, int weight, int bulk)
+    {
+        const std::int64_t resistance = static_cast<std::int64_t>(weight) * (static_cast<std::int64_t>(bulk) + 3);
+        if (resistance == 0) {
+            return 0;
+        }
+        return static_cast<std::int64_t>(ability) * 2500000 / resistance;
+    }
+
+    // Returns 200 times the square root of value, rounded down. Precondition: value >= 0.
+    int doubled_square_root_coefficient(int value)
+    {
+        const double root = std::sqrt(static_cast<double>(value));
+        return static_cast<int>(root * 200.0);
+    }
+
 } // namespace
 
 int weapon_swing_speed(int ability, int weight, int bulk)
 {
-    // Use 64-bit math because object shaping allows weights and bulks whose product overflows int.
-    const std::int64_t resistance = static_cast<std::int64_t>(weight) * (static_cast<std::int64_t>(bulk) + 3);
-    if (resistance == 0) {
-        return 0;
-    }
-    return static_cast<int>(static_cast<std::int64_t>(ability) * 2500000 / resistance);
+    const std::int64_t raw_speed = raw_weapon_swing_speed(ability, weight, bulk);
+    return clamp_to_int(raw_speed);
 }
 
 int combined_swing_speed(int swing_speed, int null_speed)
@@ -38,14 +50,18 @@ int combined_swing_speed(int swing_speed, int null_speed)
         return 0;
     }
 
+    const std::int64_t null_squared = static_cast<std::int64_t>(null_speed) * static_cast<std::int64_t>(null_speed);
     // A negative swing_speed (such as from bulk < -3) can cancel out or flip the combined slowness.
-    const int slowness = 1000000 / swing_speed + 1000000 / (null_speed * null_speed);
-    return slowness > 0 ? 1000000 / slowness : 0;
+    const std::int64_t slowness = (1000000 / static_cast<std::int64_t>(swing_speed)) + (1000000 / null_squared);
+    if (slowness <= 0) {
+        return 0;
+    }
+    return static_cast<int>(1000000 / slowness);
 }
 
 int wielded_swing_speed(const WieldedWeapon& weapon)
 {
-    std::int64_t speed = weapon_swing_speed(weapon.strength, weapon.weight, weapon.bulk);
+    std::int64_t speed = raw_weapon_swing_speed(weapon.strength, weapon.weight, weapon.bulk);
     if (weapon.two_handed) {
         speed *= 2;
     }
@@ -55,19 +71,13 @@ int wielded_swing_speed(const WieldedWeapon& weapon)
     }
 
     // The lighter the weapon, the more dexterity counts.
-    const std::int64_t dexterity_speed = weapon_swing_speed(weapon.dexterity, weapon.weight, weapon.bulk);
+    const std::int64_t dexterity_speed = raw_weapon_swing_speed(weapon.dexterity, weapon.weight, weapon.bulk);
     const std::int64_t bulk = weapon.bulk;
-    std::int64_t strength_part = 0;
-    std::int64_t dexterity_part = 0;
-    const bool strength_fits = checked_multiply(speed, bulk, strength_part);
-    const bool dexterity_fits = checked_multiply(dexterity_speed, 5 - bulk, dexterity_part);
-    // Fall back to the unblended speed if either weighted term overflows int64_t.
-    if (strength_fits && dexterity_fits) {
-        const std::int64_t blended_speed = (strength_part / 5) + (dexterity_part / 5);
-        speed = std::max(speed, blended_speed);
-    }
-
-    return clamp_to_int(speed);
+    // For all 32-bit int inputs with bulk <= 3 and non-zero resistance, |speed * bulk| <= 4.3e16
+    // and |dexterity_speed * (5 - bulk)| <= 4.8e16, well within int64_t.
+    const std::int64_t blended_speed = (speed * bulk / 5) + (dexterity_speed * (5 - bulk) / 5);
+    const std::int64_t effective_speed = std::max(speed, blended_speed);
+    return clamp_to_int(effective_speed);
 }
 
 int swing_speed_limit(int dexterity, int attack_skill, int stealth_skill)
@@ -83,7 +93,7 @@ int swing_energy(int combined_speed)
         return 0;
     }
 
-    return class_catalog::doubled_square_root_coefficient(combined_speed / 100) / 20;
+    return doubled_square_root_coefficient(combined_speed / 100) / 20;
 }
 
 } // namespace rots::equipment_ratings

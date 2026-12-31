@@ -8,7 +8,6 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(equipment_ratings
     LAYER 2
-    PRIVATE_DEPENDS class_catalog
     SOURCES
         armor_absorb.cpp
         swing_speed.cpp
